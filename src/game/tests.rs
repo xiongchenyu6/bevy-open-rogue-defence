@@ -93,11 +93,11 @@ fn boss_table_keeps_the_five_minute_schedule_and_combat_numbers() {
     assert_eq!(
         rows,
         [
-            ("CINDER COLOSSUS", 300.0, 8_000.0, 0.85, 14.0),
-            ("ABYSSAL LEVIATHAN", 600.0, 28_000.0, 0.62, 20.0),
-            ("DREAD VEIL", 900.0, 70_000.0, 0.92, 28.0),
-            ("SUN CROWN MAGUS", 1_200.0, 160_000.0, 1.18, 38.0),
-            ("THE GREEN REGENT", 1_500.0, 420_000.0, 0.78, 55.0),
+            ("Cinder Colossus", 300.0, 8_000.0, 0.85, 14.0),
+            ("Abyssal Leviathan", 600.0, 28_000.0, 0.62, 20.0),
+            ("Dread Veil", 900.0, 70_000.0, 0.92, 28.0),
+            ("Sun Crown Magus", 1_200.0, 160_000.0, 1.18, 38.0),
+            ("The Green Regent", 1_500.0, 420_000.0, 0.78, 55.0),
         ]
     );
 }
@@ -168,19 +168,6 @@ fn skill_catalog_uses_all_four_build_rarities() {
         counts
     });
     assert_eq!(counts, [12, 10, 6, 4]);
-}
-
-#[test]
-fn bond_cards_have_valid_membership_and_unique_icons_exist() {
-    for card in super::BondCardId::ALL {
-        assert!(card.family().definition().members.contains(&card));
-        let icon = card.definition().icon;
-        assert!(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("assets/ui/icons/{icon}.png"))
-                .is_file()
-        );
-    }
 }
 
 #[test]

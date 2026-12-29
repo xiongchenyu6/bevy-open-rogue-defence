@@ -1,7 +1,6 @@
 use bevy::prelude::*;
 
 use super::content::{BOSSES, HEROES};
-use super::hero_abilities::ultimate_profile;
 use super::{BondCardId, BondId, HeroKind, SkillId};
 
 /// The two faces of the interface. Both hold every Latin and Chinese character the player reads,
@@ -95,22 +94,38 @@ fn apply_ui_font(
     }
 }
 
+/// "storm_savant" as "Storm Savant"
+pub fn title_case(id: &str) -> String {
+    let mut name = String::with_capacity(id.len());
+    for word in id.split('_') {
+        if !name.is_empty() {
+            name.push(' ');
+        }
+        let (first, rest) = word.split_at(word.len().min(1));
+        name.push_str(&first.to_ascii_uppercase());
+        name.push_str(rest);
+    }
+    name
+}
+
+/// The six gates along the road.
+pub fn chapter_name(language: GameLanguage, stage: usize) -> &'static str {
+    let (english, chinese) = [
+        ("The Dawn Pass", "曙光山口"),
+        ("The Tidal Causeway", "潮汐堤道"),
+        ("The Ember Foundry", "余烬铸场"),
+        ("The Frozen Bridge", "冰封长桥"),
+        ("The Green Cloister", "苍翠回廊"),
+        ("The Rift Citadel", "裂隙王城"),
+    ][stage.min(super::CHAPTER_COUNT - 1)];
+    language.pick(english, chinese)
+}
+
 pub fn hero_name(language: GameLanguage, hero: HeroKind) -> String {
     if language.is_chinese() {
         HEROES[hero.index()].name.to_string()
     } else {
-        HEROES[hero.index()]
-            .id
-            .replace('_', " ")
-            .to_ascii_uppercase()
-    }
-}
-
-pub fn hero_ultimate_name(language: GameLanguage, hero: HeroKind) -> String {
-    if language.is_chinese() {
-        HEROES[hero.index()].ultimate.name.to_string()
-    } else {
-        ultimate_profile(hero).name.to_string()
+        title_case(HEROES[hero.index()].id)
     }
 }
 
@@ -119,20 +134,20 @@ pub fn skill_name(language: GameLanguage, skill: SkillId) -> String {
         skill.definition().name.to_string()
     } else {
         match skill.0 {
-            0 => "VIOLET CHAIN",
-            1 => "FIRE ARROW",
-            2 => "FROST ARROW",
-            3 => "BOUNDLESS SEA",
-            4 => "RAISE DEAD",
-            6 => "RETURNING WIND BLADE",
-            7 => "ARCHERY",
-            12 => "THUNDER STORM",
-            14 => "FALLING ICE",
-            15 => "TORNADO",
-            16 => "WATER ELEMENTAL",
-            26 => "FROST BONE DRAGON",
-            30 => "FLAME RAY",
-            31 => "GOBLIN MINE",
+            0 => "Violet Chain",
+            1 => "Fire Arrow",
+            2 => "Frost Arrow",
+            3 => "Boundless Sea",
+            4 => "Raise Dead",
+            6 => "Returning Wind Blade",
+            7 => "Archery",
+            12 => "Thunder Storm",
+            14 => "Falling Ice",
+            15 => "Tornado",
+            16 => "Water Elemental",
+            26 => "Frost Bone Dragon",
+            30 => "Flame Ray",
+            31 => "Goblin Mine",
             _ => return skill.title(),
         }
         .to_string()
@@ -150,87 +165,6 @@ pub fn bond_name(language: GameLanguage, bond: BondId) -> String {
 pub fn bond_card_name(language: GameLanguage, card: BondCardId) -> String {
     let def = card.definition();
     language.pick(def.name_en, def.name).to_string()
-}
-
-pub fn bond_family_detail(
-    language: GameLanguage,
-    family: BondId,
-    build: &super::PlayerBuild,
-) -> String {
-    let def = family.definition();
-    let members = def
-        .members
-        .iter()
-        .map(|card| {
-            format!(
-                "{} {}",
-                if build.owned_bond_cards[card.index()] {
-                    "✓"
-                } else {
-                    "○"
-                },
-                bond_card_name(language, *card)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let next_bonus = def
-        .bonuses
-        .iter()
-        .find(|bonus| bonus.required > build.bond(family));
-    let current_bonus = def
-        .bonuses
-        .iter()
-        .rev()
-        .find(|bonus| bonus.required <= build.bond(family));
-    let bonuses = next_bonus
-        .or(current_bonus)
-        .into_iter()
-        .map(|bonus| {
-            format!(
-                "{}: {}",
-                bonus.required,
-                language.pick(bonus.description_en, bonus.description)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let unlocks = super::BondId::ALL
-        .iter()
-        .filter(|id| id.definition().prerequisite == Some(family))
-        .map(|id| bond_name(language, *id))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut result = format!(
-        "{} · {}/{}\n{}",
-        bond_name(language, family),
-        build.bond(family),
-        family.required(),
-        members
-    );
-    if !bonuses.is_empty() {
-        result.push_str(&format!("\n{bonuses}"));
-    }
-    if build.bond_complete(family) {
-        result = format!(
-            "{} · {}\n{}\n{}",
-            bond_name(language, family),
-            language.pick("COMPLETE", "已集齐"),
-            language.pick("Effects active · Slot released", "效果生效 · 已释放羁绊槽"),
-            bonuses,
-        );
-    }
-    if !unlocks.is_empty() {
-        result.push_str(&format!(
-            "\n{}: {unlocks}",
-            if build.bond_complete(family) {
-                language.pick("Pools unlocked", "已解锁卡池")
-            } else {
-                language.pick("Completion unlocks", "集齐解锁")
-            }
-        ));
-    }
-    result
 }
 
 pub fn boss_name(language: GameLanguage, index: usize) -> String {
@@ -258,36 +192,41 @@ mod tests {
         include_str!("skill_evolution.rs"),
         include_str!("ur_evolution.rs"),
         include_str!("campaign_ui.rs"),
-        include_str!("survival_ui.rs"),
+        include_str!("campaign_ui/road.rs"),
+        include_str!("campaign_ui/training.rs"),
+        include_str!("campaign_ui/report.rs"),
         include_str!("hero.rs"),
         include_str!("hero_draft.rs"),
         include_str!("localization.rs"),
         include_str!("market.rs"),
-        include_str!("market/presentation.rs"),
+        include_str!("market/stall.rs"),
         include_str!("progression.rs"),
-        include_str!("progression_ui.rs"),
-        include_str!("ui.rs"),
-        include_str!("boss_status.rs"),
-        include_str!("ui_art.rs"),
-        include_str!("bond_collection_ui.rs"),
-        include_str!("hero_stats_ui.rs"),
+        include_str!("progression/draft.rs"),
+        include_str!("kit.rs"),
+        include_str!("hud.rs"),
+        include_str!("hud/tell.rs"),
+        include_str!("hud/herald.rs"),
+        include_str!("hero_abilities/words.rs"),
+        include_str!("commander.rs"),
+        include_str!("commander/attributes.rs"),
+        include_str!("commander/bonds.rs"),
+        include_str!("commander/armoury.rs"),
         include_str!("basic_attack_details.rs"),
         include_str!("basic_relics.rs"),
         include_str!("encounter_bosses.rs"),
-        include_str!("encounter_boss_ui.rs"),
-        include_str!("equipment_ui.rs"),
-        include_str!("equipment_ui/panel.rs"),
+        include_str!("camps.rs"),
         include_str!("crafting.rs"),
-        include_str!("hero_fusion_ui.rs"),
         include_str!("settings.rs"),
-        include_str!("settings/audio_controls.rs"),
-        include_str!("settings/run_actions.rs"),
-        include_str!("settings/display_controls.rs"),
-        include_str!("selection_detail.rs"),
         include_str!("skill_details.rs"),
         include_str!("debug_menu.rs"),
         include_str!("encounters.rs"),
+        include_str!("campaign/config.rs"),
+        include_str!("finale.rs"),
+        include_str!("resources.rs"),
         include_str!("../../web/index.html"),
+        include_str!("../../web/downloads.js"),
+        include_str!("../../web/game-cache.js"),
+        include_str!("../../web/pwa.js"),
     ];
 
     #[test]
@@ -312,7 +251,7 @@ mod tests {
         );
         assert_eq!(
             skill_name(GameLanguage::English, SkillId(0)),
-            "VIOLET CHAIN"
+            "Violet Chain"
         );
         assert_eq!(
             bond_name(GameLanguage::SimplifiedChinese, BondId::Journey),
@@ -326,7 +265,7 @@ mod tests {
         for source in PLAYER_FACING_SOURCES {
             assert!(!source.contains(retired_name));
         }
-        assert!(include_str!("ui.rs").contains("金币挑战"));
+        assert!(include_str!("hud/tell.rs").contains("金币挑战"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 """Figure files of the game: one binary with mesh, skeleton and clips, one webp skin (see src/game/figures/file.rs for the reader).
 
 fig.py clips <library.glb> <out.fig> name[=as][:loop][@contact]...   shared clips; contact is the moment of the blow in seconds, @auto finds the fastest moment of a hand
-fig.py figure <name> <body.glb> <outdir> [--skin body.webp] [--size 768] [--glow ff7a20[:hue reach[:x,y,z,radius]]]... [--weapon w.glb w.webp hand_r]... [--clips name[:loop][@contact] ...]
+fig.py figure <name> <body.glb> <outdir> [--skin body.webp] [--size 768] [--glow ff7a20[:hue reach[:x,y,z,radius]]]... [--lift 1.3] [--weapon w.glb w.webp hand_r]... [--clips name[:loop][@contact] ...]
 Strong colours of that hue shine by themselves (only within the radius of a point, if one is given); the skin's alpha is 0 there.
 A figure without own clips plays the shared human ones. Model axes: y up, facing +z, metres."""
 import argparse, json, os, struct, sys
@@ -89,6 +89,7 @@ def figure(a):
         parts.append(dict(P=w["P"] @ at[:3, :3].T + at[:3, 3], N=w["N"] @ at[:3, :3].T, U=w["U"], F=w["F"], J=np.tile([bone, 0, 0, 0], (n, 1)), W=np.tile([1., 0, 0, 0], (n, 1)), image=cv2.imread(tex), sharp=True)); tips.append([bone, [round(float(v), 4) for v in w["P"][w["P"][:, 2] >= np.quantile(w["P"][:, 2], .985)].mean(0)]])
     m, page, places = chart.page(parts, a.size); P, N, U, J, W, F = (m[k] for k in "PNUJWF"); solid = np.full(page.shape[:2], 255, np.uint8); top = float(s["P"][:, 1].max())
     for glow in a.glow or []: solid = np.minimum(solid, ((1 - shining(page, places, glow)) * 255).astype(np.uint8))
+    lit = solid[..., None] / 255; page = np.uint8(np.round(255 * (page / 255) ** (1 / a.lift) * lit + page * (1 - lit)))
     cv2.imwrite(f"{a.outdir}/{a.name}.mips.webp", np.dstack([page, solid]), [cv2.IMWRITE_WEBP_QUALITY, 90])
     # places as shares of the farthest coordinate; the game adds the ink line around the figure by itself
     span = float(np.abs(P).max()); w8 = np.round(W * 255).astype(int); w8[:, 0] += 255 - w8.sum(1); assert len(P) < 65536
@@ -100,5 +101,5 @@ def figure(a):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); sub = ap.add_subparsers(dest="do"); c = sub.add_parser("clips"); c.add_argument("library"); c.add_argument("out"); c.add_argument("names", nargs="+")
-    f = sub.add_parser("figure"); f.add_argument("name"); f.add_argument("body"); f.add_argument("outdir"); f.add_argument("--skin"); f.add_argument("--size", type=int, default=768); f.add_argument("--glow", action="append"); f.add_argument("--weapon", nargs=3, action="append", default=[]); f.add_argument("--clips", nargs="+"); f.add_argument("--mover", default="root")
+    f = sub.add_parser("figure"); f.add_argument("name"); f.add_argument("body"); f.add_argument("outdir"); f.add_argument("--skin"); f.add_argument("--size", type=int, default=768); f.add_argument("--glow", action="append"); f.add_argument("--lift", type=float, default=1, help="brighter (above 1) or darker (below 1) middle tones of what does not shine"); f.add_argument("--weapon", nargs=3, action="append", default=[]); f.add_argument("--clips", nargs="+"); f.add_argument("--mover", default="root")
     a = ap.parse_args(); globals()[a.do](a)

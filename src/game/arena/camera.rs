@@ -23,6 +23,8 @@ pub(crate) const UPRIGHT_FIELD: f32 = 0.6;
 /// the painting.
 const REST: Vec2 = Vec2::new(-0.8, 0.8);
 const FOLLOW: Vec2 = Vec2::new(0.5, 0.4);
+/// By so much it closes in at the end.
+const CLOSER: f32 = 0.2;
 /// How quickly it catches up, per second.
 const QUICK: f32 = 5.0;
 const CHEST: Vec3 = Vec3::new(0.0, 1.2, 0.0);
@@ -36,6 +38,8 @@ pub struct BattleCamera {
     pub(crate) shake: Vec2,
     /// And pull it closer: 0.05 is five percent.
     pub(crate) punch: f32,
+    /// How far it has closed in on the hero at the end of a battle, 0..1.
+    pub(crate) close: f32,
 }
 
 /// How the battlefield is shown: colours exactly as they were painted, and a halo around whatever
@@ -101,7 +105,7 @@ pub(super) fn update_battle_camera(
     };
     let size = Vec2::new(window.width().max(1.0), window.height().max(1.0));
     for (mut transform, mut projection, mut camera) in &mut cameras {
-        let tall = framing(size).0.y * (1.0 - camera.punch);
+        let tall = framing(size).0.y * (1.0 - camera.punch) * (1.0 - CLOSER * camera.close);
         // Dereferencing alone marks a projection changed, and the 2D camera on the same window
         // would then see another size for a frame.
         let stale = match projection.as_ref() {
@@ -119,8 +123,11 @@ pub(super) fn update_battle_camera(
         let goal = heroes
             .single()
             .ok()
-            .filter(|_| vitals.alive)
-            .map(|hero| aim(&stage.place, size, hero.translation));
+            .filter(|_| vitals.alive || camera.close > 0.0)
+            .map(|hero| {
+                let there = on_painting(&stage.place, hero.translation + CHEST);
+                aim(&stage.place, size, hero.translation).lerp(there, camera.close)
+            });
         let middle = match (camera.middle, goal) {
             (None, None) => REST,
             (None, Some(goal)) => goal,

@@ -179,7 +179,7 @@ fn melee_whoosh_survives_same_frame_short_windup_and_real_miss() {
 
 #[test]
 fn melee_whoosh_cancel_and_suppressed_windows_never_replay() {
-    for mode in 0..6 {
+    for mode in 0..5 {
         let (mut app, hero, _) = produced_whoosh_app(HeroKind::StoneWarden);
         match mode {
             0 => {
@@ -192,9 +192,6 @@ fn melee_whoosh_cancel_and_suppressed_windows_never_replay() {
                 app.world_mut().resource_mut::<GameSession>().finished = true;
             }
             3 => {
-                app.insert_resource(crate::game::Autoplay);
-            }
-            4 => {
                 app.init_resource::<bevy::audio::AudioOutputStatus>();
             }
             _ => {
@@ -213,7 +210,6 @@ fn melee_whoosh_cancel_and_suppressed_windows_never_replay() {
         app.world_mut().resource_mut::<GameSession>().paused = false;
         app.world_mut().resource_mut::<GameSession>().finished = false;
         app.world_mut().resource_mut::<HeroVitals>().kind = HeroKind::StoneWarden;
-        app.world_mut().remove_resource::<crate::game::Autoplay>();
         app.world_mut()
             .remove_resource::<bevy::audio::AudioOutputStatus>();
         whoosh_frame(&mut app, 0.5, 1.0);

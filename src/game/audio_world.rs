@@ -25,7 +25,6 @@ pub(super) fn play_world_feedback(
     session: Res<GameSession>,
     raid: Res<RaidWarning>,
     mut state: ResMut<WorldAudioState>,
-    autoplay: Option<Res<Autoplay>>,
     output: Option<Res<bevy::audio::AudioOutputStatus>>,
 ) {
     if session.paused {
@@ -35,8 +34,7 @@ pub(super) fn play_world_feedback(
         session.core_hp > 0.0 && session.gate_revive_remaining <= 0.0,
         raid.remaining_secs > 0.0,
     );
-    if session.finished || autoplay.is_some() || output.as_ref().is_some_and(|o| !o.is_available())
-    {
+    if session.finished || output.as_ref().is_some_and(|o| !o.is_available()) {
         return;
     }
     if let Some(rebuilt) = gate {

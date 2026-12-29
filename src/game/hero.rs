@@ -4,20 +4,16 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::combat::SurvivalSet;
-#[cfg(test)]
-use super::content::Attribute;
 use super::content::{ContentId, HEROES, Rarity, SKILLS};
 use super::figures::{Figure, cast};
-#[cfg(test)]
-use super::localization::hero_name;
+use super::kit;
 use super::{
-    Autoplay, GameLanguage, GameSession, Hero, HeroIdentity, HeroKind, HeroProgressionDelta,
-    HeroVitals, PlayerBuild, RecruitmentProgress, RecruitmentSource, RunRng, RunSeed, SelectedHero,
+    GameSession, Hero, HeroIdentity, HeroKind, HeroProgressionDelta, HeroVitals, PlayerBuild,
+    RecruitmentProgress, RecruitmentSource, RunRng, RunSeed, SelectedHero,
 };
 
 #[path = "hero_draft.rs"]
 pub(super) mod draft;
-use draft::spawn_hero_selector;
 
 /// The figure of a commander.
 pub(crate) fn look(kind: HeroKind) -> &'static cast::Look {
@@ -57,47 +53,66 @@ pub(crate) const fn colour(kind: HeroKind) -> Vec3 {
 
 pub struct HeroPlugin;
 
-const HERO_OFFER_COUNT: usize = 6;
+const HERO_OFFER_COUNT: usize = 3;
 const HERO_OFFER_SEED_SALT: u64 = 0x4845_524F_5F4F_4646;
 
 impl Plugin for HeroPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GameLanguage>()
-            .init_resource::<HeroState>()
+        app.init_resource::<HeroState>()
             .init_resource::<RecruitmentProgress>()
             .init_resource::<HeroFusion>()
-            .add_systems(Startup, draft::load_art)
+            .init_resource::<super::asset_readiness::Needed>()
+            .add_systems(Startup, draft::invite)
             .add_systems(
                 Update,
                 (
                     open_hero_selector,
-                    draft::update_layout,
                     handle_hero_choice,
-                    draft::update_feedback,
-                    draft::refresh_language,
                     synchronize_hero_growth,
                     trigger_recruitment,
                 )
                     .chain()
                     .before(super::progression::ProgressionSet)
                     .before(SurvivalSet),
-            );
+            )
+            .add_systems(PostUpdate, draft::lay.before(kit::Look));
     }
 }
 
 #[derive(Resource)]
-struct HeroState {
+pub(super) struct HeroState {
     selected: HeroKind,
+    /// who offers themselves
+    offers: Vec<HeroOffer>,
+    /// the one who is looked at
     preview: Option<HeroOffer>,
     locked: bool,
     root: Option<Entity>,
     offer_generation: u32,
 }
 
+impl HeroState {
+    /// Those who stand there to be chosen from.
+    pub(super) fn offered(&self) -> Option<&[HeroOffer]> {
+        self.root.map(|_| &self.offers[..])
+    }
+
+    fn open(&mut self, commands: &mut Commands, offers: Vec<HeroOffer>) {
+        self.preview = offers.first().copied();
+        self.offers = offers;
+        self.root = Some(
+            commands
+                .spawn((Name::new("Commander recruitment"), kit::veil(100)))
+                .id(),
+        );
+    }
+}
+
 impl Default for HeroState {
     fn default() -> Self {
         Self {
             selected: HeroKind::StormSavant,
+            offers: Vec::new(),
             preview: None,
             locked: false,
             root: None,
@@ -106,38 +121,25 @@ impl Default for HeroState {
     }
 }
 
+/// Gives the command to somebody.
 #[derive(Component)]
-pub(super) struct HeroSelectorRoot;
-
-#[derive(Component)]
-pub(super) struct HeroChoiceButton(HeroOffer);
-impl HeroChoiceButton {
-    pub(super) fn kind(&self) -> HeroKind {
-        self.0.kind
-    }
-}
-#[derive(Component)]
-struct HeroChoiceOrdinal(usize);
+pub(super) struct HeroChoiceButton(pub(super) HeroOffer);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct HeroOffer {
-    kind: HeroKind,
+pub(super) struct HeroOffer {
+    pub(super) kind: HeroKind,
     starting_skill: ContentId,
 }
 
 fn open_hero_selector(
     mut commands: Commands,
-    autoplay: Option<Res<Autoplay>>,
     campaign_menu: Option<Res<super::campaign_ui::CampaignMenu>>,
-    art: Res<draft::DraftArt>,
     run_seed: Res<RunSeed>,
-    language: Res<GameLanguage>,
     selected_hero: Res<SelectedHero>,
     mut session: ResMut<GameSession>,
     mut state: ResMut<HeroState>,
 ) {
     if campaign_menu.is_some_and(|menu| menu.0)
-        || autoplay.is_some()
         || selected_hero.locked
         || state.locked
         || state.root.is_some()
@@ -148,8 +150,7 @@ fn open_hero_selector(
     }
     session.paused = true;
     let offers = roll_hero_offers(run_seed.0, state.offer_generation);
-    state.preview = Some(offers[0]);
-    state.root = Some(spawn_hero_selector(&mut commands, &offers, &art, *language));
+    state.open(&mut commands, offers);
 }
 
 #[derive(SystemParam)]
@@ -159,20 +160,14 @@ struct RecruitmentInheritance<'w> {
 }
 
 #[derive(SystemParam)]
-struct HeroChoiceInput<'w> {
+struct HeroChoiceInput<'w, 's> {
     keyboard: Option<ResMut<'w, ButtonInput<KeyCode>>>,
-    mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
-    touches: Option<Res<'w, Touches>>,
+    choices: Query<'w, 's, (&'static kit::Tap, &'static HeroChoiceButton)>,
+    folded: Query<'w, 's, (&'static kit::Tap, &'static draft::Unfold)>,
     readiness: Option<Res<'w, super::AssetReadiness>>,
-    tutorial: Option<Res<'w, super::OnboardingState>>,
 }
 fn handle_hero_choice(
     mut commands: Commands,
-    (interactions, focused): (
-        Query<(&Interaction, &HeroChoiceButton), Changed<Interaction>>,
-        Query<&HeroChoiceButton, With<super::controller_input::ControllerFocused>>,
-    ),
-    ordinals: Query<(&HeroChoiceButton, &HeroChoiceOrdinal)>,
     mut input: HeroChoiceInput,
     mut session: ResMut<GameSession>,
     mut build: ResMut<PlayerBuild>,
@@ -183,75 +178,27 @@ fn handle_hero_choice(
     mut figures: Query<&mut Figure, With<Hero>>,
     mut progress: ResMut<RecruitmentProgress>,
     mut runtime: Option<ResMut<super::bonds::BondRuntime>>,
-    autoplay: Option<Res<Autoplay>>,
     mut inheritance: RecruitmentInheritance,
 ) {
-    if input
-        .tutorial
-        .as_ref()
-        .is_some_and(|guide| guide.input_blocked)
-    {
-        return;
-    }
     if state.root.is_none() || input.readiness.as_ref().is_some_and(|gate| !gate.ready) {
         return;
     }
-    if input.readiness.as_ref().is_some_and(|gate| {
-        ordinals
-            .iter()
-            .any(|(button, _)| !gate.heroes.contains(&button.kind()))
-    }) {
-        return;
+    if let Some((_, card)) = input.folded.iter().find(|(tap, _)| tap.0) {
+        state.preview = Some(card.0);
     }
-    let held = input
-        .mouse
-        .as_ref()
-        .is_some_and(|mouse| mouse.pressed(MouseButton::Left))
-        || input
-            .touches
-            .as_ref()
-            .is_some_and(|touches| touches.iter().next().is_some());
-    let fresh = input
-        .mouse
-        .as_ref()
-        .is_some_and(|mouse| mouse.just_pressed(MouseButton::Left))
-        || input
-            .touches
-            .as_ref()
-            .is_some_and(|touches| touches.iter_just_pressed().next().is_some());
-    if let Some(choice) = focused.iter().next()
-        && state.preview != Some(choice.0)
-    {
-        state.preview = Some(choice.0);
-    }
-    let mut clicked = interactions.iter().find_map(|(interaction, choice)| {
-        if *interaction == Interaction::Hovered {
-            state.preview = Some(choice.0);
-        }
-        (*interaction == Interaction::Pressed && (!held || fresh)).then_some(choice.0)
-    });
-    if let Some(keys) = input.keyboard.as_deref_mut()
-        && let Some(index) = [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-            KeyCode::Digit6,
-        ]
+    let mut chosen = input
+        .choices
         .iter()
-        .position(|key| keys.just_pressed(*key))
+        .find_map(|(tap, card)| tap.0.then_some(card.0));
+    if let Some(keys) = input.keyboard.as_deref_mut()
+        && let Some(index) = kit::number_pressed(keys)
     {
-        clicked = ordinals
-            .iter()
-            .find(|(_, ordinal)| ordinal.0 == index)
-            .map(|(choice, _)| choice.0);
+        chosen = state.offers.get(index).copied();
         keys.clear();
     }
-    if let Some(offer) = clicked {
-        state.preview = Some(offer);
-    }
-    if clicked.is_none() && !(autoplay.is_some() && progress.pending.is_some()) {
+    if chosen.is_some() {
+        state.preview = chosen;
+    } else {
         return;
     }
     let Some(offer) = state.preview else {
@@ -331,9 +278,7 @@ fn handle_hero_choice(
 
 fn trigger_recruitment(
     mut commands: Commands,
-    art: Res<draft::DraftArt>,
     run_seed: Res<RunSeed>,
-    language: Res<GameLanguage>,
     selected: Res<SelectedHero>,
     fusion: Res<HeroFusion>,
     mut session: ResMut<GameSession>,
@@ -364,9 +309,8 @@ fn trigger_recruitment(
     state.offer_generation = state.offer_generation.saturating_add(1);
     let offers =
         roll_recruitment_offers(run_seed.0, state.offer_generation, selected.kind, &fusion);
-    state.preview = Some(offers[0]);
     session.paused = true;
-    state.root = Some(spawn_hero_selector(&mut commands, &offers, &art, *language));
+    state.open(&mut commands, offers);
 }
 
 fn absorb_and_recruit(
@@ -502,6 +446,36 @@ fn apply_hero_stats(
     }
 }
 
+/// The expedition begins with this commander, whoever was offered: for pictures and trials.
+pub fn lead_with(world: &mut World, kind: HeroKind) {
+    let skill = SKILLS
+        .iter()
+        .position(|skill| skill.id == HEROES[kind.index()].starting_skill)
+        .expect("valid starting skill");
+    let mut state = world.resource_mut::<HeroState>();
+    (state.selected, state.locked, state.preview) = (kind, true, None);
+    if let Some(root) = state.root.take() {
+        world.entity_mut(root).despawn();
+    }
+    *world.resource_mut::<SelectedHero>() = SelectedHero { kind, locked: true };
+    world
+        .resource_mut::<HeroFusion>()
+        .register_starting_skill(kind, SkillId(skill as u8));
+    let mut session = world.resource_mut::<GameSession>();
+    session.paused = false;
+    let level = session.level;
+    world.resource_scope(|world, mut build: Mut<PlayerBuild>| {
+        let mut vitals = world.resource_mut::<HeroVitals>();
+        apply_hero_stats(kind, SKILLS[skill].id, level, &mut build, &mut vitals);
+        build.skills[skill] = build.skills[skill].max(1);
+    });
+    let mut heroes = world.query_filtered::<(&mut HeroIdentity, &mut Figure), With<Hero>>();
+    for (mut identity, mut figure) in heroes.iter_mut(world) {
+        identity.0 = kind;
+        figure.change(look(kind));
+    }
+}
+
 fn close_overlay(commands: &mut Commands, session: &mut GameSession, state: &mut HeroState) {
     if let Some(root) = state.root.take() {
         commands.entity(root).despawn();
@@ -582,6 +556,7 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+    use crate::game::{GameLanguage, content::Attribute};
 
     fn recruitment_app(level: u32) -> App {
         let mut app = App::new();
@@ -590,7 +565,6 @@ mod tests {
             .init_resource::<RecruitmentProgress>()
             .init_resource::<HeroFusion>()
             .init_resource::<GameLanguage>()
-            .init_resource::<draft::DraftArt>()
             .init_resource::<RunSeed>()
             .init_resource::<SelectedHero>()
             .init_resource::<GameSession>()
@@ -602,19 +576,19 @@ mod tests {
         app
     }
 
-    fn click_recruit(app: &mut App) {
-        let root = app.world().resource::<HeroState>().root.unwrap();
+    /// Takes the card that is looked at.
+    fn take(app: &mut App) {
         let offer = app.world().resource::<HeroState>().preview.unwrap();
-        let button = app
+        let card = app
             .world_mut()
-            .spawn((HeroChoiceButton(offer), Interaction::Pressed))
+            .spawn((HeroChoiceButton(offer), kit::Tap(true)))
             .id();
-        app.world_mut().entity_mut(root).add_child(button);
         app.update();
+        app.world_mut().despawn(card);
     }
 
     #[test]
-    fn loading_gate_blocks_recruitment_button_and_keyboard_until_ready() {
+    fn nobody_is_chosen_before_everything_is_loaded() {
         let mut app = recruitment_app(10);
         app.update();
         let old = app.world().resource::<SelectedHero>().kind;
@@ -622,29 +596,49 @@ mod tests {
         let mut keys = ButtonInput::<KeyCode>::default();
         keys.press(KeyCode::Digit1);
         app.insert_resource(keys);
-        click_recruit(&mut app);
+        take(&mut app);
         assert_eq!(app.world().resource::<SelectedHero>().kind, old);
         assert!(app.world().resource::<HeroState>().root.is_some());
         assert!(app.world().resource::<GameSession>().paused);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .clear();
-        let heroes: Vec<_> = app
-            .world_mut()
-            .query::<&HeroChoiceButton>()
-            .iter(app.world())
-            .map(|button| button.kind())
-            .collect();
-        {
-            let mut gate = app
-                .world_mut()
-                .resource_mut::<super::super::AssetReadiness>();
-            gate.ready = true;
-            gate.heroes = heroes;
-        }
-        click_recruit(&mut app);
+        app.world_mut()
+            .resource_mut::<super::super::AssetReadiness>()
+            .ready = true;
+        take(&mut app);
         assert_ne!(app.world().resource::<SelectedHero>().kind, old);
     }
+
+    #[test]
+    fn a_number_key_takes_the_card_with_that_number() {
+        let mut app = recruitment_app(10);
+        app.update();
+        let third = app.world().resource::<HeroState>().offers[2].kind;
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Digit3);
+        app.insert_resource(keys);
+        app.update();
+        assert_eq!(app.world().resource::<SelectedHero>().kind, third);
+    }
+
+    #[test]
+    fn unfolding_a_card_only_shows_it() {
+        let mut app = recruitment_app(10);
+        app.update();
+        let second = app.world().resource::<HeroState>().offers[1];
+        app.world_mut()
+            .spawn((draft::Unfold(second), kit::Tap(true)));
+        app.update();
+        let state = app.world().resource::<HeroState>();
+        assert_eq!(state.preview, Some(second));
+        assert!(state.root.is_some());
+        assert_eq!(
+            app.world().resource::<SelectedHero>().kind,
+            HeroKind::StormSavant
+        );
+    }
+
     #[test]
     fn milestone_recruitment_queues_ten_twenty_forty_once_each() {
         let mut app = recruitment_app(40);
@@ -659,7 +653,7 @@ mod tests {
                 app.world().resource::<HeroState>().preview.unwrap().kind,
                 old
             );
-            click_recruit(&mut app);
+            take(&mut app);
         }
         let progress = app.world().resource::<RecruitmentProgress>();
         assert_eq!(progress.claimed_milestones, 0b111);
@@ -686,7 +680,7 @@ mod tests {
             .unwrap();
         assert!(index >= 6);
         app.world_mut().resource_mut::<HeroState>().preview = Some(offer);
-        click_recruit(&mut app);
+        take(&mut app);
         let build = app.world().resource::<PlayerBuild>();
         assert!(build.skills[..6].iter().all(|rank| *rank == 5));
         assert!(build.skills[index] > 0);
@@ -752,7 +746,7 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<RecruitmentProgress>().fruit_count, 1);
         assert!(app.world().resource::<GameSession>().paused);
-        click_recruit(&mut app);
+        take(&mut app);
         let progress = app.world().resource::<RecruitmentProgress>();
         assert_eq!(progress.fruit_count, 0);
         let original = HeroVitals::for_hero(HeroKind::StormSavant, 1);
@@ -842,7 +836,7 @@ mod tests {
         for seed in 1..20 {
             let offers =
                 roll_recruitment_offers(seed, 1, HeroKind::StormSavant, &HeroFusion::default());
-            assert_eq!(offers.len(), 6);
+            assert_eq!(offers.len(), HERO_OFFER_COUNT);
             assert!(
                 offers
                     .iter()
@@ -854,7 +848,7 @@ mod tests {
                     .map(|offer| offer.kind)
                     .collect::<HashSet<_>>()
                     .len(),
-                6
+                HERO_OFFER_COUNT
             );
         }
     }
@@ -971,32 +965,7 @@ mod tests {
     }
 
     #[test]
-    fn held_pointer_on_new_hero_card_does_not_commit() {
-        let mut app = recruitment_app(10);
-        app.update();
-        let root = app.world().resource::<HeroState>().root.unwrap();
-        let offer = app.world().resource::<HeroState>().preview.unwrap();
-        let mut mouse = ButtonInput::<MouseButton>::default();
-        mouse.press(MouseButton::Left);
-        mouse.clear();
-        app.insert_resource(mouse);
-        app.world_mut()
-            .spawn((HeroChoiceButton(offer), Interaction::Pressed));
-        app.update();
-        assert_eq!(app.world().resource::<HeroState>().root, Some(root));
-        assert_eq!(
-            app.world().resource::<SelectedHero>().kind,
-            HeroKind::StormSavant
-        );
-        assert!(
-            app.world()
-                .resource::<RecruitmentProgress>()
-                .pending
-                .is_some()
-        );
-    }
-    #[test]
-    fn card_click_immediately_commits_initial_hero() {
+    fn a_tap_on_a_card_begins_the_expedition_with_that_commander() {
         let mut app = App::new();
         app.init_resource::<HeroState>()
             .init_resource::<RecruitmentProgress>()
@@ -1011,7 +980,7 @@ mod tests {
         app.world_mut().resource_mut::<GameSession>().paused = true;
         let offer = roll_hero_offers(0xA11CE, 0)[0];
         app.world_mut()
-            .spawn((HeroChoiceButton(offer), Interaction::Pressed));
+            .spawn((HeroChoiceButton(offer), kit::Tap(true)));
         app.update();
         let selected = app.world().resource::<SelectedHero>();
         assert!(selected.locked);
@@ -1105,107 +1074,4 @@ mod tests {
             );
         }
     }
-}
-
-#[cfg(test)]
-mod live_language_tests {
-    use super::*;
-
-    #[test]
-    fn language_switch_keeps_existing_recruits_and_preview() {
-        let mut app = App::new();
-        app.init_resource::<GameLanguage>()
-            .init_resource::<PlayerBuild>()
-            .init_resource::<HeroVitals>()
-            .init_resource::<HeroState>()
-            .init_resource::<SelectedHero>()
-            .init_resource::<draft::DraftArt>()
-            .init_resource::<RecruitmentProgress>()
-            .init_resource::<HeroFusion>()
-            .init_resource::<GameSession>()
-            .init_resource::<RunRng>()
-            .add_systems(Update, (draft::refresh_language, draft::update_feedback));
-        let offers = roll_hero_offers(0xA11CE, 2);
-        let root = {
-            let mut commands = app.world_mut().commands();
-            spawn_hero_selector(
-                &mut commands,
-                &offers,
-                &draft::DraftArt::default(),
-                GameLanguage::English,
-            )
-        };
-        app.world_mut().flush();
-        {
-            let mut state = app.world_mut().resource_mut::<HeroState>();
-            state.root = Some(root);
-            state.preview = Some(offers[1]);
-            state.offer_generation = 2;
-        }
-        app.world_mut().resource_mut::<GameSession>().paused = true;
-        let rng = app.world().resource::<RunRng>().0;
-        for language in [GameLanguage::SimplifiedChinese, GameLanguage::English] {
-            *app.world_mut().resource_mut::<GameLanguage>() = language;
-            app.update();
-            let state = app.world().resource::<HeroState>();
-            assert_eq!(state.root, Some(root));
-            assert_eq!(state.preview, Some(offers[1]));
-            assert_eq!(state.offer_generation, 2);
-            assert!(app.world().resource::<GameSession>().paused);
-            assert_eq!(app.world().resource::<RunRng>().0, rng);
-            let choices: Vec<_> = app
-                .world_mut()
-                .query::<&HeroChoiceButton>()
-                .iter(app.world())
-                .map(|button| button.0)
-                .collect();
-            assert_eq!(choices.len(), offers.len());
-            assert!(offers.iter().all(|offer| choices.contains(offer)));
-            let headings: Vec<_> = app
-                .world_mut()
-                .query_filtered::<&Text, With<draft::DraftHeading>>()
-                .iter(app.world())
-                .map(|text| text.0.clone())
-                .collect();
-            assert_eq!(
-                headings,
-                [language.pick("Click a basic commander to begin", "点击基础指挥官开始远征")]
-            );
-            let names: Vec<_> = app
-                .world_mut()
-                .query_filtered::<&Text, With<draft::DraftCardName>>()
-                .iter(app.world())
-                .map(|text| text.0.clone())
-                .collect();
-            assert!(
-                offers
-                    .iter()
-                    .all(|offer| names.contains(&hero_name(language, offer.kind)))
-            );
-        }
-        app.insert_resource(crate::game::ControlScheme::Controller);
-        for language in [GameLanguage::English, GameLanguage::SimplifiedChinese] {
-            *app.world_mut().resource_mut::<GameLanguage>() = language;
-            app.update();
-            let headings: Vec<_> = app
-                .world_mut()
-                .query_filtered::<&Text, With<draft::DraftHeading>>()
-                .iter(app.world())
-                .map(|text| text.0.clone())
-                .collect();
-            assert_eq!(
-                headings,
-                [language.pick("Choose a commander · A (South)", "选择指挥官 · A（下键）")]
-            );
-            assert_eq!(app.world().resource::<HeroState>().preview, Some(offers[1]));
-            assert_eq!(app.world().resource::<RunRng>().0, rng);
-        }
-    }
-}
-
-pub(super) fn initial_offer_kinds(seed: u64) -> Vec<HeroKind> {
-    roll_hero_offers(seed, 0)
-        .into_iter()
-        .map(|offer| offer.kind)
-        .collect()
 }

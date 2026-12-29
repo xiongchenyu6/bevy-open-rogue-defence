@@ -87,9 +87,6 @@ pub struct GameSession {
     pub gold_income_accum: f32,
     pub wood: u32,
     pub bond_draws: u32,
-    /// Lets autoplay open F drafts. Capture scenarios switch it off to keep
-    /// bond drafts out of frame; manual F is unaffected.
-    pub auto_bond_draws: bool,
     pub kills: u32,
     pub total_kills: u32,
     pub bosses_defeated: u8,
@@ -103,6 +100,11 @@ pub struct GameSession {
 }
 
 impl GameSession {
+    /// Everybody stands still. After the end they do not: the last moments are played out.
+    pub fn still(&self) -> bool {
+        self.paused && !self.finished
+    }
+
     /// A collapsed gate must finish rebuilding; healing cannot skip its downtime.
     pub fn heal_gate(&mut self, amount: f32) -> f32 {
         if self.core_hp <= 0.0 || self.gate_revive_remaining > 0.0 {
@@ -131,7 +133,6 @@ impl Default for GameSession {
             gold_income_accum: 0.0,
             wood: 60,
             bond_draws: 0,
-            auto_bond_draws: true,
             kills: 0,
             total_kills: 0,
             bosses_defeated: 0,
@@ -146,59 +147,37 @@ impl Default for GameSession {
     }
 }
 
-pub const DAMAGE_WINDOW_SECONDS: usize = 10;
-
-/// Fixed one-second buckets for the run's measured damage output.
-///
-/// Damage is recorded by combat after mitigation and overkill clamping. The
-/// clock is advanced only while gameplay is running, so pausing preserves the
-/// exact contents of the ten-second window.
-#[derive(Resource, Debug, Clone)]
-pub struct DamageMeter {
-    buckets: [f32; DAMAGE_WINDOW_SECONDS],
-    current: usize,
-    bucket_elapsed: f32,
+/// Who did the damage of this expedition: what reached somebody, not what was too much for them.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct DamageLedger {
+    pub weapon: f32,
+    pub ultimate: f32,
+    pub skills: [f32; SkillId::COUNT],
+    /// what bonds and equipment do by themselves
+    pub bonds: f32,
+    pub equipment: f32,
 }
 
-impl Default for DamageMeter {
-    fn default() -> Self {
-        Self {
-            buckets: [0.0; DAMAGE_WINDOW_SECONDS],
-            current: 0,
-            bucket_elapsed: 0.0,
-        }
-    }
-}
-
-impl DamageMeter {
-    pub fn record(&mut self, damage: f32) {
-        if damage > 0.0 {
-            self.buckets[self.current] += damage;
-        }
-    }
-
-    pub fn advance(&mut self, delta_seconds: f32) {
-        self.bucket_elapsed += delta_seconds.max(0.0);
-        // Frame deltas are f32; tolerate their sub-microsecond representation
-        // error so an exact logical second always rotates the bucket.
-        let elapsed_buckets = (self.bucket_elapsed + 0.000_01).floor() as usize;
-        if elapsed_buckets == 0 {
-            return;
-        }
-        self.bucket_elapsed = (self.bucket_elapsed - elapsed_buckets as f32).max(0.0);
-        if elapsed_buckets >= DAMAGE_WINDOW_SECONDS {
-            self.buckets.fill(0.0);
-            self.current = (self.current + elapsed_buckets) % DAMAGE_WINDOW_SECONDS;
-            return;
-        }
-        for _ in 0..elapsed_buckets {
-            self.current = (self.current + 1) % DAMAGE_WINDOW_SECONDS;
-            self.buckets[self.current] = 0.0;
-        }
+impl DamageLedger {
+    pub(crate) fn record(&mut self, profile: super::bonds::DamageProfile, damage: f32) {
+        use super::bonds::DamageClass;
+        let account = if let Some(skill) = profile.skill_index {
+            &mut self.skills[usize::from(skill)]
+        } else if profile.market_proc {
+            &mut self.equipment
+        } else if profile.card_proc {
+            &mut self.bonds
+        } else if profile.ultimate || profile.class != DamageClass::Attack {
+            &mut self.ultimate
+        } else {
+            &mut self.weapon
+        };
+        *account += damage;
     }
 
-    pub fn recent_dps(&self) -> f32 {
-        self.buckets.iter().sum::<f32>() / DAMAGE_WINDOW_SECONDS as f32
+    pub fn whole(&self) -> f32 {
+        let skills: f32 = self.skills.iter().sum();
+        self.weapon + self.ultimate + skills + self.bonds + self.equipment
     }
 }
 
@@ -513,7 +492,8 @@ pub struct TrialState {
     pub active: bool,
     pub remaining: f32,
     pub cooldown: f32,
-    pub auto: bool,
+    /// The next one follows as long as the last one was won.
+    pub series: bool,
     pub entity: Option<Entity>,
     pub command_points: u32,
     pub growth_ranks: [u8; CommandGrowth::COUNT],
@@ -526,7 +506,8 @@ pub struct GoldChallengeState {
     pub active: bool,
     pub remaining: f32,
     pub cooldown: f32,
-    pub auto: bool,
+    /// The next one follows as long as the last one was won.
+    pub series: bool,
     pub entity: Option<Entity>,
     pub remaining_targets: u8,
 }
@@ -557,11 +538,12 @@ impl CommandGrowth {
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    /// What a won floor of the tower gives.
+    pub(crate) fn words(self, language: super::GameLanguage) -> &'static str {
         match self {
-            Self::Attack => "ATTACK",
-            Self::Vitality => "MAX HP",
-            Self::Insight => "XP EFF",
+            Self::Attack => language.pick("+8% attack", "攻击 +8%"),
+            Self::Vitality => language.pick("+10% life", "生命 +10%"),
+            Self::Insight => language.pick("+10% experience", "经验 +10%"),
         }
     }
 }
@@ -573,7 +555,7 @@ impl Default for TrialState {
             active: false,
             remaining: 0.0,
             cooldown: 0.0,
-            auto: false,
+            series: false,
             entity: None,
             command_points: 0,
             growth_ranks: [0; CommandGrowth::COUNT],
@@ -589,7 +571,7 @@ impl Default for GoldChallengeState {
             active: false,
             remaining: 0.0,
             cooldown: 0.0,
-            auto: false,
+            series: false,
             entity: None,
             remaining_targets: 0,
         }
@@ -637,7 +619,7 @@ impl SkillId {
     }
 
     pub fn title(self) -> String {
-        self.definition().id.replace('_', " ").to_ascii_uppercase()
+        super::localization::title_case(self.definition().id)
     }
 }
 
@@ -797,22 +779,59 @@ pub enum DraftKind {
     Encounter,
 }
 
+impl DraftKind {
+    /// What the button is called that this hand came from: giving a family up makes room for a bond.
+    fn drawn_as(self) -> Self {
+        match self {
+            Self::BondReplacement => Self::Bond,
+            kind => kind,
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct DraftState {
     pub choices: Vec<DraftChoice>,
     pub root: Option<Entity>,
-    pub opened_for: f32,
     pub kind: Option<DraftKind>,
     /// The new family already selected from a full seven-slot bond hand.
     /// It is applied only after the player chooses an existing family to remove.
     pub pending_bond_replacement: Option<BondCardId>,
+    /// Hands put off for later while another kind of hand is on the table.
+    pub(super) aside: Vec<(DraftKind, Vec<DraftChoice>, Option<BondCardId>)>,
+}
+
+impl DraftState {
+    /// Lays the hand that is up aside and takes up the one that waits for `kind`, if there is one.
+    pub(super) fn turn_to(&mut self, kind: DraftKind) {
+        if self.kind.is_some_and(|up| up.drawn_as() == kind) {
+            return;
+        }
+        if let Some(up) = self.kind.take() {
+            self.aside.push((
+                up,
+                std::mem::take(&mut self.choices),
+                self.pending_bond_replacement.take(),
+            ));
+        }
+        if let Some(place) = (self.aside.iter()).position(|(up, ..)| up.drawn_as() == kind) {
+            let (up, choices, replacement) = self.aside.swap_remove(place);
+            self.kind = Some(up);
+            self.choices = choices;
+            self.pending_bond_replacement = replacement;
+        }
+    }
+
+    /// Is there a hand of `kind` that is paid for and not yet decided?
+    pub fn waits(&self, kind: DraftKind) -> bool {
+        (self.aside.iter().map(|(up, ..)| *up))
+            .chain(self.kind)
+            .any(|up| up.drawn_as() == kind)
+    }
 }
 
 #[derive(Resource)]
 pub struct CaptureTarget(pub Handle<Image>);
-
-#[derive(Resource, Default)]
-pub struct Autoplay;
 
 pub const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
 
@@ -890,26 +909,6 @@ mod survival_tests {
 
     fn close(left: f32, right: f32) {
         assert!((left - right).abs() < 0.001, "{left} != {right}");
-    }
-
-    #[test]
-    fn damage_meter_uses_an_exact_ten_second_fixed_bucket_window() {
-        let mut meter = DamageMeter::default();
-        meter.record(100.0);
-        close(meter.recent_dps(), 10.0);
-        meter.advance(9.999);
-        close(meter.recent_dps(), 10.0);
-        // A paused frame does not call advance; the window therefore remains exact.
-        close(meter.recent_dps(), 10.0);
-        meter.advance(0.001);
-        close(meter.recent_dps(), 0.0);
-
-        meter.record(25.0);
-        meter.advance(1.0);
-        meter.record(75.0);
-        close(meter.recent_dps(), 10.0);
-        meter.advance(20.0);
-        close(meter.recent_dps(), 0.0);
     }
 
     #[test]

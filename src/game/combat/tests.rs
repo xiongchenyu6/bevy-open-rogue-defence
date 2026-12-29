@@ -1,6 +1,6 @@
 use bevy::ecs::system::RunSystemOnce;
 
-use super::super::{figures::Corpse, roster::Roster};
+use super::super::roster::Roster;
 use super::*;
 
 include!("collision_order_tests.rs");
@@ -147,7 +147,7 @@ fn projectile_test_app() -> App {
     app.add_plugins(MinimalPlugins)
         .add_message::<EnemyAttackCue>()
         .init_resource::<GameSession>()
-        .init_resource::<DamageMeter>()
+        .init_resource::<DamageLedger>()
         .init_resource::<ArchiveState>()
         .init_resource::<TrialState>()
         .init_resource::<GoldChallengeState>()
@@ -1437,19 +1437,19 @@ fn a_brood_waits_for_room_and_then_shares_the_only_body() {
 #[test]
 fn forged_bloodreaver_really_increases_armor_damage_and_inherited_lifesteal() {
     let mut app = projectile_test_app();
-    let (build, mut vitals, effects) =
+    let (build, mut vitals, mut effects) =
         super::super::market::purchased_attribute_equipment_for_test();
+    assert!(super::super::CraftingState::default().craft(
+        super::super::RecipeId::Bloodreaver,
+        &mut effects,
+        &mut vitals
+    ));
     vitals.health = vitals.max_health - 100.0;
     let before = vitals.health;
     app.insert_resource(build)
         .insert_resource(vitals)
         .insert_resource(effects)
-        .init_resource::<super::super::crafting::CraftingState>()
         .add_plugins(super::super::bonds::BondsPlugin);
-    assert!(super::super::crafting::craft_recipe(
-        app.world_mut(),
-        super::super::crafting::RecipeId::Bloodreaver
-    ));
     app.update();
     let enemy = app
         .world_mut()
@@ -1736,38 +1736,26 @@ fn landed_hits_report_kill_weight_and_survivors_to_hit_feedback() {
 }
 
 #[test]
-fn when_the_fight_is_over_nothing_flies_and_a_victory_fells_everybody() {
-    for victory in [false, true] {
-        let mut app = App::new();
-        app.init_resource::<Roster>()
-            .init_resource::<Fx>()
-            .insert_resource(GameSession {
-                finished: true,
-                paused: true,
-                victory,
-                ..default()
-            });
-        let enemy = fill(&mut app, Rank::Special, 1)[0];
-        app.world_mut()
-            .entity_mut(enemy)
-            .insert((test_enemy(10.0), BossEnemy { index: 4 }));
-        let projectile = app
-            .world_mut()
-            .spawn(Projectile {
-                velocity: Vec3::ZERO,
-                damage: 1.0,
-                radius: 0.1,
-                remaining_hits: 0,
-                lifetime: 5.0,
-            })
-            .id();
-        app.world_mut()
-            .run_system_once(clear_finished_field)
-            .unwrap();
-        assert!(app.world().get::<Projectile>(projectile).is_none());
-        assert_eq!(app.world().get::<Enemy>(enemy).is_none(), victory);
-        assert_eq!(app.world().get::<Corpse>(enemy).is_some(), victory);
-    }
+fn when_the_fight_is_over_nothing_flies() {
+    let mut app = App::new();
+    app.insert_resource(GameSession {
+        finished: true,
+        ..default()
+    });
+    let projectile = app
+        .world_mut()
+        .spawn(Projectile {
+            velocity: Vec3::ZERO,
+            damage: 1.0,
+            radius: 0.1,
+            remaining_hits: 0,
+            lifetime: 5.0,
+        })
+        .id();
+    app.world_mut()
+        .run_system_once(clear_finished_field)
+        .unwrap();
+    assert!(app.world().get::<Projectile>(projectile).is_none());
 }
 
 fn test_budget(archetype: usize, elite: bool) -> SpawnBudget {
@@ -1829,12 +1817,12 @@ fn damage_resolution_reports_only_actual_hp_loss_for_blood_leech() {
     let mut enemy = test_enemy(100.0);
     let mut affix = EliteAffix::new(EliteAffixKind::Bulwark);
     affix.shield = 25.0;
-    let resolution = apply_enemy_damage(&mut enemy, Some(&mut affix), 40.0, None);
+    let resolution = apply_enemy_damage(&mut enemy, Some(&mut affix), 40.0);
     assert_eq!(resolution.outcome, DamageOutcome::Alive);
     assert!((resolution.hp_damage - 15.0).abs() < 0.001);
 
     enemy.hp = 10.0;
-    let lethal = apply_enemy_damage(&mut enemy, None, 999.0, None);
+    let lethal = apply_enemy_damage(&mut enemy, None, 999.0);
     assert_eq!(lethal.outcome, DamageOutcome::Defeated);
     assert!((lethal.hp_damage - 10.0).abs() < 0.001);
 }
@@ -2022,13 +2010,13 @@ fn bulwark_refreshes_at_eight_seconds_and_absorbs_damage_first() {
     assert!((affix.shield - 25.0).abs() < 0.001);
 
     assert_eq!(
-        apply_enemy_damage(&mut enemy, Some(&mut affix), 20.0, None).outcome,
+        apply_enemy_damage(&mut enemy, Some(&mut affix), 20.0).outcome,
         DamageOutcome::Alive
     );
     assert_eq!(enemy.hp, 100.0);
     assert!((affix.shield - 5.0).abs() < 0.001);
     assert_eq!(
-        apply_enemy_damage(&mut enemy, Some(&mut affix), 12.0, None).outcome,
+        apply_enemy_damage(&mut enemy, Some(&mut affix), 12.0).outcome,
         DamageOutcome::Alive
     );
     assert_eq!(enemy.hp, 93.0);
@@ -2040,13 +2028,13 @@ fn regeneration_prevents_only_the_first_lethal_hit() {
     let mut enemy = test_enemy(10.0);
     let mut affix = EliteAffix::new(EliteAffixKind::Regeneration);
     assert_eq!(
-        apply_enemy_damage(&mut enemy, Some(&mut affix), 20.0, None).outcome,
+        apply_enemy_damage(&mut enemy, Some(&mut affix), 20.0).outcome,
         DamageOutcome::Regenerated
     );
     assert!((enemy.hp - 35.0).abs() < 0.001);
     assert!(affix.regenerated);
     assert_eq!(
-        apply_enemy_damage(&mut enemy, Some(&mut affix), 40.0, None).outcome,
+        apply_enemy_damage(&mut enemy, Some(&mut affix), 40.0).outcome,
         DamageOutcome::Defeated
     );
 }
@@ -2056,36 +2044,45 @@ fn volatile_enters_one_warning_state_before_settlement() {
     let mut enemy = test_enemy(10.0);
     let mut affix = EliteAffix::new(EliteAffixKind::Volatile);
     assert_eq!(
-        apply_enemy_damage(&mut enemy, Some(&mut affix), 20.0, None).outcome,
+        apply_enemy_damage(&mut enemy, Some(&mut affix), 20.0).outcome,
         DamageOutcome::VolatileStarted
     );
     assert_eq!(affix.volatile_remaining, VOLATILE_WARNING_SECONDS);
     assert!(enemy.hp > 0.0);
     assert_eq!(
-        apply_enemy_damage(&mut enemy, Some(&mut affix), 999.0, None).outcome,
+        apply_enemy_damage(&mut enemy, Some(&mut affix), 999.0).outcome,
         DamageOutcome::Pending
     );
     assert_eq!(affix.volatile_remaining, VOLATILE_WARNING_SECONDS);
 }
 
 #[test]
-fn damage_meter_records_mitigated_non_overkill_damage_at_the_entry_point() {
+fn a_blow_counts_for_what_it_took_from_life_and_shield() {
     let mut enemy = test_enemy(10.0);
-    let mut meter = DamageMeter::default();
-    assert_eq!(
-        apply_enemy_damage(&mut enemy, None, 999.0, Some(&mut meter)).outcome,
-        DamageOutcome::Defeated
-    );
-    assert!((meter.recent_dps() - 1.0).abs() < 0.001);
+    let hit = apply_enemy_damage(&mut enemy, None, 999.0);
+    assert_eq!(hit.outcome, DamageOutcome::Defeated);
+    assert_eq!((hit.hp_damage, hit.absorbed), (10.0, 0.0));
 
     let mut shielded = test_enemy(100.0);
     let mut affix = EliteAffix::new(EliteAffixKind::Bulwark);
     affix.shield = 25.0;
-    assert_eq!(
-        apply_enemy_damage(&mut shielded, Some(&mut affix), 20.0, Some(&mut meter),).outcome,
-        DamageOutcome::Alive
-    );
-    assert!((meter.recent_dps() - 3.0).abs() < 0.001);
+    let hit = apply_enemy_damage(&mut shielded, Some(&mut affix), 40.0);
+    assert_eq!(hit.outcome, DamageOutcome::Alive);
+    assert_eq!((hit.hp_damage, hit.absorbed), (15.0, 25.0));
+}
+
+#[test]
+fn the_ledger_knows_who_did_it() {
+    let mut ledger = DamageLedger::default();
+    let blow = DamageProfile::PHYSICAL_ATTACK.as_melee();
+    ledger.record(blow, 5.0);
+    ledger.record(DamageProfile::for_skill(2), 7.0);
+    ledger.record(blow.as_ultimate(), 11.0);
+    ledger.record(blow.as_card_proc(), 13.0);
+    ledger.record(blow.as_market_proc(), 17.0);
+    assert_eq!((ledger.weapon, ledger.ultimate), (5.0, 11.0));
+    assert_eq!((ledger.bonds, ledger.equipment), (13.0, 17.0));
+    assert_eq!((ledger.skills[2], ledger.whole()), (7.0, 53.0));
 }
 
 #[test]

@@ -13,10 +13,14 @@ use bevy::{
     },
 };
 use rogue_commander::game::{
-    AssetReadiness, AssetReadinessPlugin, Autoplay, BattleCamera, BondId, CampaignMenu,
-    CampaignProgress, CaptureTarget, Enemy, GameLanguage, GamePlugin, GameSession, Hero, HeroKind,
-    HeroVitals, OnboardingPlugin, OnboardingState, PlayerBuild, RunRequest, RunRng, RunSeed,
-    SelectedHero, SkillId, SpawnDirector, content::HEROES, fx::Fx, parse_run_seed,
+    AssetReadiness, AssetReadinessPlugin, BattleCamera, BondId, CampaignMenu, CampaignProgress,
+    CaptureTarget, Enemy, GameLanguage, GamePlugin, GameSession, Hero, HeroKind, HeroVitals,
+    OnboardingPlugin, OnboardingState, PlayerBuild, RunRequest, RunRng, RunSeed, SkillId,
+    SpawnDirector,
+    content::HEROES,
+    fx::Fx,
+    lead_with, parse_run_seed,
+    pilot::{self, Pilot},
 };
 use std::{path::PathBuf, time::Duration, time::Instant};
 
@@ -28,6 +32,7 @@ First, in any order
   size 1280x720      seed 7      lang zh      touch (fingers instead of a mouse)
   hero storm_savant  chapter 2   auto (the game plays itself)
   menu               begins with the menus instead of the battle
+  lessons            the player is new and gets the lessons of the first battle
 Then
   wait S             skip S (the same without drawing)
   until WHAT         draft, boss, dead, back, broken, finished
@@ -42,23 +47,28 @@ Then
 /// Sixty steps a second, as on the screen of a player.
 const STEP: f32 = 1.0 / 60.0;
 
-const KEYS: [(&str, KeyCode); 26] = [
+const KEYS: &[(&str, KeyCode)] = &[
     ("1", KeyCode::Digit1),
     ("2", KeyCode::Digit2),
     ("3", KeyCode::Digit3),
     ("4", KeyCode::Digit4),
     ("5", KeyCode::Digit5),
+    ("a", KeyCode::KeyA),
     ("b", KeyCode::KeyB),
     ("c", KeyCode::KeyC),
+    ("d", KeyCode::KeyD),
     ("e", KeyCode::KeyE),
     ("f", KeyCode::KeyF),
     ("g", KeyCode::KeyG),
     ("h", KeyCode::KeyH),
     ("i", KeyCode::KeyI),
     ("m", KeyCode::KeyM),
+    ("p", KeyCode::KeyP),
     ("q", KeyCode::KeyQ),
     ("r", KeyCode::KeyR),
+    ("s", KeyCode::KeyS),
     ("t", KeyCode::KeyT),
+    ("w", KeyCode::KeyW),
     ("space", KeyCode::Space),
     ("enter", KeyCode::Enter),
     ("escape", KeyCode::Escape),
@@ -544,7 +554,7 @@ fn main() {
 
     let mut size = UVec2::new(1280, 720);
     let (mut seed, mut language, mut hero, mut chapter) = (1, GameLanguage::English, None, 0);
-    let (mut auto, mut touch, mut menu) = (false, false, false);
+    let (mut auto, mut touch, mut menu, mut lessons) = (false, false, false, false);
     let mut steps = Vec::new();
     for step in script
         .split(';')
@@ -567,6 +577,7 @@ fn main() {
             "auto" => auto = true,
             "touch" => touch = true,
             "menu" => menu = true,
+            "lessons" => lessons = true,
             _ => steps.push(step),
         }
     }
@@ -594,13 +605,14 @@ fn main() {
         });
     app.insert_resource(language);
     if auto {
-        app.insert_resource(Autoplay);
+        app.insert_resource(Pilot::new(seed, true))
+            .add_plugins(pilot::plugin);
     }
     {
         let world = app.world_mut();
         let mut progress = world.resource_mut::<CampaignProgress>();
         progress.unlocked = progress.unlocked.max(chapter as u8 + 1);
-        world.resource_mut::<OnboardingState>().dismissed = !menu;
+        world.resource_mut::<OnboardingState>().known = if lessons { 0 } else { u8::MAX };
     }
     let picture = offscreen::picture(&mut app, size);
     app.insert_resource(CaptureTarget(picture.clone()));
@@ -641,10 +653,7 @@ fn main() {
         world.resource_mut::<RunRequest>().0 = Some(chapter);
         show.wait(STEP * 3.0);
         if let Some(kind) = hero {
-            let world = show.world();
-            let mut selected = world.resource_mut::<SelectedHero>();
-            (selected.kind, selected.locked) = (kind, true);
-            world.resource_mut::<GameSession>().paused = false;
+            lead_with(show.world(), kind);
         }
         show.wait(STEP * 3.0);
     }

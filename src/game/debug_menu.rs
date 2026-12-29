@@ -325,7 +325,7 @@ fn request_label(request: DebugSpawnRequest, language: GameLanguage) -> String {
             let name = if language.is_chinese() {
                 enemy.name.to_string()
             } else {
-                enemy.id.replace('_', " ").to_ascii_uppercase()
+                super::localization::title_case(enemy.id)
             };
             let mut label = format!("{:02}/{:02} {}", archetype + 1, DEBUG_ENEMY_COUNT, name);
             if let Some(index) = elite_affix {

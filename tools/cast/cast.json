@@ -1,6 +1,7 @@
 {
  "style_human": "Hero of a stylised fantasy action game, sculpted in 3D and painted by hand like a high-end collectible figurine: bold simple shapes that still read when the figure is two centimetres tall, chunky heroic proportions five and a half heads tall, big hands and big boots, exaggerated shoulders and one oversized signature shape, broad clean planes of clear saturated middle-value colour with soft brush strokes and dark ink accents in the seams, no large black areas, one vivid glowing accent colour, fully clothed with a closed collar. Full-body front view, standing straight in a symmetrical A-pose, both arms held out from the body at 45 degrees with empty hands in loose fists, legs slightly apart, whole figure from head to boots inside the frame with margin, plain flat neutral grey background, even soft light, no cast shadow, nothing in the hands, no text.",
  "style_foe": "Monster of a stylised fantasy action game, sculpted in 3D and painted by hand like a high-end collectible figurine: bold simple shapes that still read when the figure is two centimetres tall, exaggerated chunky proportions with big head and big hands, dark weathered body of charcoal chitin, bone and scorched iron, broad clean planes with dark ink accents in the seams, one vivid glowing accent of hot orange-red in the eyes and cracks. Full-body front view, standing upright in a symmetrical A-pose, both arms held out from the body at 45 degrees with empty hands, legs apart, whole figure inside the frame with margin, plain flat neutral grey background, even soft light, no cast shadow, nothing in the hands, no text.",
+ "style_ally": "Guardian spirit of a stylised fantasy action game, sculpted in 3D and painted by hand like a high-end collectible figurine: bold simple shapes that still read when the figure is two centimetres tall, chunky proportions with big head and big hands, bright pale body in clear light colours, no black skin, no orange, broad clean planes with soft brush strokes and dark ink accents in the seams, one vivid glowing accent of cyan. Full-body front view, standing upright in a symmetrical A-pose, both arms held out from the body at 45 degrees with empty hands, legs apart, whole figure inside the frame with margin, plain flat neutral grey background, even soft light, no cast shadow, nothing in the hands, no text.",
  "style_beast": "Creature of a stylised fantasy action game, sculpted in 3D and painted by hand like a high-end collectible figurine: bold simple shapes that still read when the figure is two centimetres tall, exaggerated chunky proportions, broad clean planes with soft brush strokes and dark ink accents in the seams, one vivid glowing accent. Whole creature inside the frame with margin, plain flat neutral grey background, even soft light, no cast shadow, no text.",
  "cast": {
   "storm_savant": {
@@ -164,9 +165,9 @@
    "text": "A plague crocodile-toad elder standing on two thick hind legs with a heavy tail: gigantic wide jaw with crooked teeth dripping, warty swamp-green and purple hide, back covered in swollen glowing yellow-green spore pods, short strong forearms with claws. Exact side view facing left, whole body and tail visible."
   },
   "bone_sentry": {
-   "style": "foe",
+   "style": "ally",
    "height": 1.75,
-   "text": "A friendly undead gate guard: clean ivory skeleton warrior in a dented teal-blue half-plate cuirass and open helmet with a teal plume, glowing cyan eyes and glowing cyan ribs, round teal shoulder guards, teal cloth skirt, bony legs in greaves. The glow is cyan, not orange."
+   "text": "An undead gate guard on our side: clean ivory-white skeleton warrior with bare ivory bones, dented light teal half-plate cuirass, open teal helmet with a plume, two glowing cyan eyes, glowing cyan ribs, round teal shoulder guards, teal cloth skirt, bony legs in teal greaves."
   },
   "spirit_hound": {
    "style": "beast",
@@ -174,19 +175,19 @@
    "text": "A noble ghost wolf standing on four legs: thick flowing mane, sleek pale jade-white fur with swirling glowing cyan-green spirit markings, pointed ears, long bushy tail like mist. Exact side view facing left, all four legs visible and apart, mouth closed."
   },
   "tide_elemental": {
-   "style": "foe",
+   "style": "ally",
    "height": 1.9,
-   "text": "A friendly water elemental: broad-shouldered body made of swirling translucent blue-green water waves with white foam edges, shell mask face with two glowing cyan eyes, big wave-shaped forearms and hands, coral and pearls on the shoulders, lower body of swirling water forming two thick legs. The glow is cyan, not orange."
+   "text": "A living wave in the shape of a giant: the whole body, head, arms and legs are made of swirling bright turquoise sea water with thick white foam along every edge, a smooth white shell as face mask with two glowing cyan eyes, forearms that swell into curling breakers, a few pieces of pink coral and pearls on the shoulders. No skin, no muscles, no clothes: only water."
   },
   "ancestor_colossus": {
-   "style": "foe",
+   "style": "ally",
    "height": 3.0,
-   "text": "A friendly ancestral stone guardian: giant statue warrior of pale carved jade and white marble with golden inlays, stern bearded face under a tall ceremonial helmet, layered stone armour plates, glowing cyan runes across the chest and arms, enormous square shoulders, pillar legs. The glow is cyan, not orange."
+   "text": "A giant statue of an ancestral king come to life: the whole body is carved from pale green jade and white marble with golden inlays, stern bearded stone face under a tall ceremonial crown helmet, layered stone armour plates, glowing cyan runes across chest and arms, enormous square shoulders, pillar legs."
   },
   "frost_wyrm": {
    "style": "beast",
    "height": 1.8,
-   "text": "A friendly ice dragon standing on four legs with two large raised wings: slender white and ice-blue body, crystal horns, glowing cyan eyes and chest, translucent icy wing membranes, long tail. Front three-quarter view, wings spread symmetrically."
+   "text": "A majestic adult ice dragon, fierce and noble, not cute: long body standing on four strong clawed legs, very long arched neck with a spiny crest, small narrow horned head with closed jaws, two huge bat wings raised and spread to both sides, very long tail, white and ice-blue scales, sharp ice crystals along the back, glowing cyan eyes and chest. Front three-quarter view from slightly above, everything visible."
   }
  }
 }

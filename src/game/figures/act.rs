@@ -260,6 +260,11 @@ impl Figure {
         self.dissolve >= 1.0
     }
 
+    /// How much of it is there: less of somebody who fades or dissolves.
+    pub fn solid(&self) -> f32 {
+        (1.0 - self.ghost) * (1.0 - self.dissolve).max(0.0)
+    }
+
     pub fn acting(&self) -> bool {
         self.wish.is_some() || self.act.is_some()
     }

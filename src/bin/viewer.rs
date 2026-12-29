@@ -5,7 +5,7 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use rogue_commander::game::{
-    DamageElement, GameSession, Needed, battle_view,
+    CampaignRun, DamageElement, GameSession, Needed, air, battle_view,
     figures::{self, Figure, cast},
     fx::{self, Fx},
     stage::{self, CAMERA_DISTANCE, Stage},
@@ -15,7 +15,7 @@ use std::{path::PathBuf, time::Duration};
 #[path = "shared/offscreen.rs"]
 mod offscreen;
 
-const HELP: &str = "viewer OUTPUT_DIR SCENE FRAMES EVERY [WIDTHxHEIGHT] [X,Y,METRES]
+const HELP: &str = "viewer OUTPUT_DIR SCENE FRAMES EVERY [WIDTHxHEIGHT] [X,Y,METRES] [CHAPTER]
 Saves every EVERY-th of FRAMES thirtieths of a second.
 X,Y,METRES: middle of the view on the painting and how much of it is seen from top to bottom.
 Scenes: cast:NAME,NAME..  each goes through all of its moves
@@ -230,13 +230,21 @@ fn main() {
             .collect()
     });
 
+    let run = CampaignRun {
+        stage: args
+            .get(6)
+            .map_or(0, |chapter| chapter.parse().expect("CHAPTER")),
+        ..default()
+    };
+
     let mut app = App::new();
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
+        .insert_resource(run)
         .insert_resource(Scene(scene.clone()))
         .init_resource::<Clock>()
         .init_resource::<GameSession>()
         .add_plugins(offscreen::plugins(None))
-        .add_plugins((figures::plugin, stage::plugin, fx::plugin))
+        .add_plugins((figures::plugin, stage::plugin, fx::plugin, air::plugin))
         .add_systems(Startup, set_up)
         .add_systems(Update, perform.run_if(|clock: Res<Clock>| clock.0 > 0.0));
 

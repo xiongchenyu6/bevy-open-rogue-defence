@@ -1,6 +1,7 @@
-//! Six one-time recipes retain ingredient effects and consume inventory entries.
-use super::market::{MarketEffects, MarketItem};
-use super::{GameLanguage, HeroVitals};
+//! Six greater pieces of equipment. Whoever has all parts of one has the piece: the smith at the gate
+//! joins them at once. It keeps what its parts do and adds something of its own.
+use super::market::{MarketEffects, MarketItem, MarketState};
+use super::{GameLanguage, HeroVitals, hud::Herald};
 use bevy::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,20 +36,25 @@ impl RecipeId {
         };
         language.pick(en, zh)
     }
-    pub(crate) fn image_node(self, assets: &AssetServer) -> ImageNode {
-        let path = "ui/recipes/recipe-atlas.png";
-        let image = assets.get_handle(path).unwrap_or_else(|| assets.load(path));
-        let origin = Vec2::new(
-            (self.index() % 3) as f32 * 256.0,
-            (self.index() / 3) as f32 * 256.0,
-        );
-        ImageNode {
-            rect: Some(Rect::from_corners(origin, origin + Vec2::splat(256.0))),
-            ..ImageNode::new(image)
+    /// Its picture in `assets/ui/tiles`.
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Bloodreaver => "bloodreaver",
+            Self::AstralPrism => "astral_prism",
+            Self::StormBastion => "storm_bastion",
+            Self::Suncoil => "suncoil",
+            Self::NightCrown => "night_crown",
+            Self::WorldEngine => "world_engine",
         }
     }
-    pub(crate) fn art_size(self, max: f32) -> Vec2 {
-        Vec2::splat(max)
+    /// The piece that `item` is a part of.
+    pub(crate) fn with(item: MarketItem) -> Option<Self> {
+        Self::ALL.into_iter().find(|recipe| {
+            recipe
+                .ingredients()
+                .iter()
+                .any(|part| matches!(part, Ingredient::Gear(gear) if *gear == item))
+        })
     }
     pub(crate) fn rarity(self) -> super::content::Rarity {
         if self.index() >= 4 {
@@ -59,54 +65,27 @@ impl RecipeId {
     }
     pub fn bonus(self, language: GameLanguage) -> &'static str {
         let (en, zh) = match self {
-            Self::Bloodreaver => (
-                "Extra: +3 armor penetration, +5% lifesteal",
-                "额外：物理穿透+3点，吸血+5%",
-            ),
+            Self::Bloodreaver => ("+3 armor pierced, +5% lifesteal", "护甲穿透 +3，吸血 +5%"),
             Self::AstralPrism => (
-                "Extra: +10% magic penetration, +15% spell power",
-                "额外：法术穿透+10%，法术威力+15%",
+                "+10% resistance pierced, +15% spell power",
+                "法术穿透 +10%，法术强度 +15%",
             ),
-            Self::StormBastion => ("Extra: +4 armor, +5% evasion", "额外：护甲+4，闪避+5%"),
+            Self::StormBastion => ("+4 armor, +5% evasion", "护甲 +4，闪避 +5%"),
             Self::Suncoil => (
-                "Extra: +5% critical chance, +15% spell power",
-                "额外：暴击率+5%，法术威力+15%",
+                "+5% critical chance, +15% spell power",
+                "暴击率 +5%，法术强度 +15%",
             ),
             Self::NightCrown => (
-                "Extra: +4 armor penetration, +5% lifesteal, +4 armor",
-                "额外：物理穿透+4点，吸血+5%，护甲+4",
+                "+4 armor pierced, +5% lifesteal, +4 armor",
+                "护甲穿透 +4，吸血 +5%，护甲 +4",
             ),
             Self::WorldEngine => (
-                "Extra: +10% magic penetration, +10% skill echo chance",
-                "额外：法术穿透+10%，技能回响概率+10%",
+                "+10% resistance pierced, +10% chance that a spell echoes",
+                "法术穿透 +10%，技能回响概率 +10%",
             ),
         };
         language.pick(en, zh)
     }
-    pub fn full_effect(self, language: GameLanguage) -> String {
-        let mut effects = Vec::new();
-        for item in self.ingredients() {
-            match item {
-                Ingredient::Gear(item) => effects.push(format!(
-                    "{}: {}",
-                    item.name(language),
-                    item.effect_text(language)
-                )),
-                Ingredient::Crafted(recipe) => effects.push(format!(
-                    "{}\n{}",
-                    recipe.name(language),
-                    recipe.full_effect(language)
-                )),
-            }
-        }
-        format!(
-            "{}\n{}\n{}",
-            self.bonus(language),
-            language.pick("All ingredient effects inherited:", "继承全部材料效果："),
-            effects.join("\n")
-        )
-    }
-
     pub(crate) fn ingredients(self) -> &'static [Ingredient] {
         use Ingredient::{Crafted, Gear};
         match self {
@@ -143,10 +122,10 @@ pub(crate) enum Ingredient {
     Crafted(RecipeId),
 }
 impl Ingredient {
-    pub(crate) fn image_node(self, assets: &AssetServer) -> ImageNode {
+    pub(crate) fn id(self) -> &'static str {
         match self {
-            Self::Gear(item) => item.image_node(assets),
-            Self::Crafted(recipe) => recipe.image_node(assets),
+            Self::Gear(item) => item.id(),
+            Self::Crafted(recipe) => recipe.id(),
         }
     }
     pub(crate) fn name(self, language: GameLanguage) -> &'static str {
@@ -160,7 +139,6 @@ impl Ingredient {
 pub struct CraftingState {
     active: u8,
     acquired: u8,
-    pub(crate) revision: u32,
 }
 impl CraftingState {
     pub fn owns(&self, recipe: RecipeId) -> bool {
@@ -168,6 +146,10 @@ impl CraftingState {
     }
     pub fn acquired(&self, recipe: RecipeId) -> bool {
         self.acquired & (1 << recipe.index()) != 0
+    }
+    /// How many were ever made.
+    pub(crate) fn made(&self) -> u32 {
+        self.acquired.count_ones()
     }
     pub fn equipment(&self) -> Vec<RecipeId> {
         RecipeId::ALL
@@ -182,13 +164,25 @@ impl CraftingState {
                 .iter()
                 .all(|item| self.has_ingredient(*item, market))
     }
+    /// Whether `item` is the last part of `recipe` that is missing.
+    pub(crate) fn lacks_only(
+        &self,
+        recipe: RecipeId,
+        item: MarketItem,
+        market: &MarketEffects,
+    ) -> bool {
+        recipe.ingredients().iter().all(|part| {
+            matches!(part, Ingredient::Gear(gear) if *gear == item)
+                || self.has_ingredient(*part, market)
+        })
+    }
     pub(crate) fn has_ingredient(&self, ingredient: Ingredient, market: &MarketEffects) -> bool {
         match ingredient {
-            Ingredient::Gear(item) => market.equipment().contains(&item),
+            Ingredient::Gear(item) => market.has(item),
             Ingredient::Crafted(recipe) => self.owns(recipe),
         }
     }
-    fn craft(
+    pub(crate) fn craft(
         &mut self,
         recipe: RecipeId,
         market: &mut MarketEffects,
@@ -206,16 +200,33 @@ impl CraftingState {
         self.active |= 1 << recipe.index();
         self.acquired |= 1 << recipe.index();
         market.apply_crafting_bonus(recipe, vitals);
-        self.revision += 1;
         true
     }
 }
-pub fn craft_recipe(world: &mut World, recipe: RecipeId) -> bool {
-    world.resource_scope(|world, mut state: Mut<CraftingState>| {
-        world.resource_scope(|world, mut market: Mut<MarketEffects>| {
-            state.craft(recipe, &mut market, &mut world.resource_mut::<HeroVitals>())
-        })
-    })
+
+/// Joins the parts of every piece that is complete.
+pub(super) fn forge(
+    language: Res<GameLanguage>,
+    mut forge: ResMut<CraftingState>,
+    mut market: ResMut<MarketEffects>,
+    mut vitals: ResMut<HeroVitals>,
+    mut stall: ResMut<MarketState>,
+    mut herald: Option<ResMut<Herald>>,
+) {
+    for recipe in RecipeId::ALL {
+        if forge.ready(recipe, &market) && forge.craft(recipe, &mut market, &mut vitals) {
+            let name = recipe.name(*language);
+            stall.tell(
+                herald.as_deref_mut(),
+                if language.is_chinese() {
+                    format!("铸成「{name}」")
+                } else {
+                    format!("{name} is forged")
+                },
+                recipe.bonus(*language),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -250,7 +261,6 @@ mod tests {
         assert!((market.life_leech() - 0.15).abs() < 0.0001);
         assert_eq!(vitals.armor, 14.0);
         assert!((market.spell_echo_chance() - 0.30).abs() < 0.0001);
-        assert_eq!(state.revision, 6);
     }
 
     #[test]

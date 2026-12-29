@@ -229,7 +229,7 @@ fn animate(
     mut figures: Query<(&mut Figure, &Transform, &MeshTag)>,
 ) {
     // a pause stops everybody; before the first second there is nothing to stop yet
-    let paused = session.is_some_and(|session| session.paused && session.elapsed > 0.0);
+    let paused = session.is_some_and(|session| session.still() && session.elapsed > 0.0);
     let dt = if paused { 0.0 } else { time.delta_secs() };
     let Wardrobe { people, clothes } = &mut *wardrobe;
     let mut skin = [Affine3A::IDENTITY; MAX_BONES];

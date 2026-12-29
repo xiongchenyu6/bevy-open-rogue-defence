@@ -1,0 +1,266 @@
+//! The whole game without a window, for tests that need everything at once.
+use bevy::{
+    camera::RenderTargetInfo,
+    input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+        mouse::MouseButtonInput,
+    },
+    prelude::*,
+    time::TimeUpdateStrategy,
+    ui::UiGlobalTransform,
+    window::{ExitCondition, WindowPlugin, WindowResolution},
+};
+use std::time::{Duration, Instant};
+
+/// Everything is loaded and the first commanders offer themselves. A step is a sixtieth of a second.
+pub fn whole_game(window: Vec2) -> App {
+    let size = window.as_uvec2();
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(AssetPlugin {
+                file_path: format!("{}/assets", env!("CARGO_MANIFEST_DIR")),
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    resolution: WindowResolution::new(size.x, size.y),
+                    ..default()
+                }),
+                exit_condition: ExitCondition::DontExit,
+                ..default()
+            })
+            .disable::<bevy::log::LogPlugin>()
+            .disable::<bevy::app::TerminalCtrlCHandlerPlugin>()
+            .disable::<bevy::render::RenderPlugin>()
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::audio::AudioPlugin>()
+            .disable::<bevy::core_pipeline::CorePipelinePlugin>()
+            .disable::<bevy::post_process::PostProcessPlugin>()
+            .disable::<bevy::anti_alias::AntiAliasPlugin>()
+            .disable::<bevy::sprite_render::SpriteRenderPlugin>()
+            .disable::<bevy::ui_render::UiRenderPlugin>()
+            .disable::<bevy::pbr::PbrPlugin>()
+            .disable::<bevy::gizmos_render::GizmoRenderPlugin>()
+            .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
+    )
+    .init_asset::<StandardMaterial>()
+    // the renderer would register the loader for pictures
+    .insert_resource(bevy::image::CompressedImageFormatSupport(
+        bevy::image::CompressedImageFormats::NONE,
+    ))
+    .register_asset_loader(bevy::image::ImageLoader::new(
+        bevy::image::CompressedImageFormats::NONE,
+    ))
+    .init_asset::<bevy::audio::AudioSource>()
+    .init_asset_loader::<bevy::audio::AudioLoader>()
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+        1.0 / 60.0,
+    )))
+    .insert_resource(super::RunSeed(0xA11CE))
+    .add_plugins((
+        super::GamePlugin,
+        super::AssetReadinessPlugin,
+        super::OnboardingPlugin,
+    ));
+    app.world_mut().resource_mut::<super::CampaignMenu>().0 = false;
+    app.world_mut()
+        .resource_mut::<super::OnboardingState>()
+        .known = u8::MAX;
+    app.finish();
+    app.cleanup();
+    let start = Instant::now();
+    loop {
+        app.update();
+        let gate = app.world().resource::<super::AssetReadiness>();
+        if gate.ready {
+            break;
+        }
+        assert!(
+            start.elapsed().as_secs() < 40,
+            "{} of {} files are loaded, {} failed",
+            gate.loaded,
+            gate.total,
+            gate.failed
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // nothing a test does is saved
+    app.insert_resource(super::CampaignProgress::default());
+    app.insert_resource(super::CampaignReward::default());
+    app
+}
+
+pub fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
+    let window = app
+        .world_mut()
+        .query_filtered::<Entity, With<Window>>()
+        .single(app.world())
+        .unwrap();
+    app.world_mut().write_message(KeyboardInput {
+        key_code,
+        logical_key: Key::Character("".into()),
+        state,
+        text: None,
+        repeat: false,
+        window,
+    });
+}
+
+/// A key goes down and up again.
+fn press(app: &mut App, key_code: KeyCode) {
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        key(app, key_code, state);
+        app.update();
+    }
+}
+
+/// Gives the window another size. Without the renderer nobody else tells the cameras.
+pub fn resize(app: &mut App, window: Vec2) {
+    let world = app.world_mut();
+    let size = window.as_uvec2();
+    for mut window in world.query::<&mut Window>().iter_mut(world) {
+        window.resolution = WindowResolution::new(size.x, size.y);
+    }
+    for mut camera in world.query::<&mut Camera>().iter_mut(world) {
+        camera.computed.target_info = Some(RenderTargetInfo {
+            physical_size: size,
+            scale_factor: 1.0,
+        });
+    }
+}
+
+/// Puts the pointer into the window, or takes it away.
+pub fn point(app: &mut App, at: Option<Vec2>) {
+    let world = app.world_mut();
+    for mut window in world.query::<&mut Window>().iter_mut(world) {
+        window.set_physical_cursor_position(at.map(|at| at.as_dvec2()));
+    }
+}
+
+/// Clicks the button called `name`.
+fn click(app: &mut App, name: &str) {
+    let world = app.world_mut();
+    let at = world
+        .query::<(&Name, &UiGlobalTransform, &InheritedVisibility)>()
+        .iter(world)
+        .find(|(own, _, seen)| own.as_str() == name && seen.get())
+        .unwrap_or_else(|| panic!("no {name}"))
+        .1
+        .translation;
+    let window = world
+        .query_filtered::<Entity, With<Window>>()
+        .single(world)
+        .unwrap();
+    point(app, Some(at));
+    app.update();
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state,
+            window,
+        });
+        app.update();
+    }
+    point(app, None);
+}
+
+/// Every screen of the battle, with as much on it as there can be.
+mod screens {
+    use super::*;
+    use crate::game::{
+        BondCardId, BondId, ControlScheme, EncounterState, GameLanguage, GameSession, PlayerBuild,
+        RecruitmentProgress, SpawnDirector,
+        kit::{Shape, bench},
+    };
+
+    /// The screen called `named` fits into every window in both languages, and so does every
+    /// explanation on it.
+    fn fits(app: &mut App, named: &str) {
+        for window in bench::WINDOWS {
+            resize(app, window);
+            let wide = Shape::of(window) == Shape::Wide;
+            app.world_mut()
+                .resource_mut::<ControlScheme>()
+                .set_if_neq(if wide {
+                    ControlScheme::Keyboard
+                } else {
+                    ControlScheme::Touch
+                });
+            for language in GameLanguage::ALL {
+                app.insert_resource(language);
+                bench::check(app, named);
+                if wide {
+                    bench::point_at_everything(app, named);
+                }
+            }
+        }
+        resize(app, bench::WINDOWS[0]);
+        app.insert_resource(ControlScheme::Keyboard);
+        bench::settle(app);
+    }
+
+    /// Late in a battle that goes well; nobody comes up the road.
+    fn late() -> App {
+        let mut app = whole_game(bench::WINDOWS[0]);
+        resize(&mut app, bench::WINDOWS[0]);
+        press(&mut app, KeyCode::Digit1);
+        let world = app.world_mut();
+        world.resource_mut::<SpawnDirector>().enabled = false;
+        let mut session = world.resource_mut::<GameSession>();
+        (session.gold, session.wood, session.kills) = (12_480, 1_265, 2_348);
+        (session.level, session.xp, session.elapsed) = (38, 612, 512.0);
+        let mut recruits = world.resource_mut::<RecruitmentProgress>();
+        (recruits.fruit_count, recruits.claimed_milestones) = (2, u8::MAX);
+        world.resource_mut::<EncounterState>().banked = 3;
+        let mut build = world.resource_mut::<PlayerBuild>();
+        build.skills[..6].copy_from_slice(&[5, 4, 3, 2, 1, 1]);
+        for card in (0..BondCardId::COUNT).step_by(3) {
+            build.owned_bond_cards[card] = true;
+        }
+        for card in BondId::ALL[0].definition().members {
+            build.owned_bond_cards[card.index()] = true;
+        }
+        app
+    }
+
+    #[test]
+    fn the_hud_fits() {
+        let mut app = late();
+        fits(&mut app, "HUD");
+    }
+
+    #[test]
+    fn drafts_fit_and_wait_for_later() {
+        let mut app = late();
+        for (key, button) in [
+            (KeyCode::KeyG, "Learn a skill"),
+            (KeyCode::KeyF, "Draw a bond"),
+        ] {
+            press(&mut app, key);
+            fits(&mut app, "Draft");
+            click(&mut app, "Later");
+            app.update();
+            assert!(!bench::shows(&mut app, "Draft"), "{button}");
+        }
+    }
+
+    #[test]
+    fn pages_fit_and_close_with_the_key_that_opened_them() {
+        let mut app = late();
+        for (key, page) in [
+            (KeyCode::KeyB, "Market"),
+            (KeyCode::KeyC, "Commander"),
+            (KeyCode::KeyH, "Commander"),
+            (KeyCode::KeyI, "Commander"),
+            (KeyCode::KeyP, "Settings"),
+        ] {
+            press(&mut app, key);
+            fits(&mut app, page);
+            press(&mut app, key);
+            app.update();
+            assert!(!bench::shows(&mut app, page), "{page}");
+        }
+    }
+}

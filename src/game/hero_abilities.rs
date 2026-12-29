@@ -18,9 +18,11 @@ use super::{
 mod show;
 pub(crate) use show::UltimateCues;
 mod ultimates;
+mod words;
 #[cfg(test)]
 use ultimates::automatic_ultimate_useful;
 use ultimates::{observe_ultimate_cast, tick_ultimate_sequence};
+pub(crate) use words::{passive_effect, passive_name, ultimate_effect, ultimate_name};
 
 pub struct HeroAbilitiesPlugin;
 
@@ -62,67 +64,9 @@ impl Plugin for HeroAbilitiesPlugin {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct UltimateProfile {
-    pub(crate) name: &'static str,
-    pub(crate) cooldown_secs: f32,
-}
-
-pub(crate) const fn ultimate_profile(kind: HeroKind) -> UltimateProfile {
-    match kind {
-        HeroKind::StormSavant => UltimateProfile {
-            name: "THUNDER DOMAIN",
-            cooldown_secs: 50.0,
-        },
-        HeroKind::EmberRanger => UltimateProfile {
-            name: "SCARLET VOLLEY",
-            cooldown_secs: 45.0,
-        },
-        HeroKind::StoneWarden => UltimateProfile {
-            name: "MOUNTAIN ANCHOR",
-            cooldown_secs: 50.0,
-        },
-        HeroKind::SpiritKeeper => UltimateProfile {
-            name: "SPIRIT MARCH",
-            cooldown_secs: 55.0,
-        },
-        HeroKind::TideWalker => UltimateProfile {
-            name: "STILL SEA",
-            cooldown_secs: 52.0,
-        },
-        HeroKind::StarWagerer => UltimateProfile {
-            name: "LOADED FATE",
-            cooldown_secs: 48.0,
-        },
-        HeroKind::FrostOracle => UltimateProfile {
-            name: "ABSOLUTE ZERO",
-            cooldown_secs: 54.0,
-        },
-        HeroKind::IronBerserker => UltimateProfile {
-            name: "IRON RAMPAGE",
-            cooldown_secs: 48.0,
-        },
-        HeroKind::RiftDancer => UltimateProfile {
-            name: "PHASE TEMPEST",
-            cooldown_secs: 46.0,
-        },
-        HeroKind::GroveArtificer => UltimateProfile {
-            name: "OVERDRIVE CITADEL",
-            cooldown_secs: 58.0,
-        },
-        HeroKind::SolarVanguard => UltimateProfile {
-            name: "DAWN BASTION",
-            cooldown_secs: 52.0,
-        },
-        HeroKind::VoidReaper => UltimateProfile {
-            name: "EVENT HORIZON",
-            cooldown_secs: 50.0,
-        },
-    }
-}
-
 pub(crate) fn effective_ultimate_cooldown(kind: HeroKind) -> f32 {
-    ultimate_profile(kind).cooldown_secs * HEROES[kind.index()].rarity.hero_cooldown_multiplier()
+    let hero = HEROES[kind.index()];
+    hero.ultimate_cooldown * hero.rarity.hero_cooldown_multiplier()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1024,7 +968,7 @@ const fn rift_dancer_attack_speed_multiplier(movement_squared: f32) -> f32 {
 }
 
 const fn ability_damage_profile(kind: HeroKind) -> DamageProfile {
-    match kind {
+    let profile = match kind {
         HeroKind::StormSavant => DamageProfile::new(DamageElement::Storm, DamageClass::Spell),
         HeroKind::EmberRanger => DamageProfile::new(DamageElement::Flame, DamageClass::Attack),
         HeroKind::StoneWarden => DamageProfile::new(DamageElement::Physical, DamageClass::Attack),
@@ -1037,7 +981,8 @@ const fn ability_damage_profile(kind: HeroKind) -> DamageProfile {
         HeroKind::GroveArtificer => DamageProfile::new(DamageElement::Storm, DamageClass::Summon),
         HeroKind::SolarVanguard => DamageProfile::new(DamageElement::Flame, DamageClass::Spell),
         HeroKind::VoidReaper => DamageProfile::new(DamageElement::Arcane, DamageClass::Attack),
-    }
+    };
+    profile.as_ultimate()
 }
 
 fn merged_speed_effect(
@@ -1557,22 +1502,14 @@ mod tests {
     }
 
     #[test]
-    fn all_heroes_have_named_ultimate_profiles() {
-        let mut names = HashSet::new();
-        let cooldowns: Vec<f32> = HeroKind::ALL
-            .into_iter()
-            .map(|kind| {
-                let profile = ultimate_profile(kind);
-                assert!(names.insert(profile.name));
-                profile.cooldown_secs
-            })
-            .collect();
-        assert_eq!(
-            cooldowns,
-            [
-                50.0, 45.0, 50.0, 55.0, 52.0, 48.0, 54.0, 48.0, 46.0, 58.0, 52.0, 50.0,
-            ]
-        );
+    fn every_ultimate_has_its_own_name() {
+        for language in crate::game::GameLanguage::ALL {
+            let names: HashSet<_> = HeroKind::ALL
+                .into_iter()
+                .map(|kind| ultimate_name(language, kind))
+                .collect();
+            assert_eq!(names.len(), HeroKind::COUNT);
+        }
     }
 
     #[test]
@@ -1580,7 +1517,7 @@ mod tests {
         for kind in HeroKind::ALL {
             let rarity = HEROES[kind.index()].rarity;
             let expected_cooldown =
-                ultimate_profile(kind).cooldown_secs * rarity.hero_cooldown_multiplier();
+                HEROES[kind.index()].ultimate_cooldown * rarity.hero_cooldown_multiplier();
             assert!((effective_ultimate_cooldown(kind) - expected_cooldown).abs() < 0.0001);
             assert!(
                 (scaled_hero_ability_damage(kind, 100.0)
@@ -1591,7 +1528,7 @@ mod tests {
         }
         assert!(
             effective_ultimate_cooldown(HeroKind::SpiritKeeper)
-                < ultimate_profile(HeroKind::SpiritKeeper).cooldown_secs
+                < HEROES[HeroKind::SpiritKeeper.index()].ultimate_cooldown
         );
     }
 

@@ -144,12 +144,6 @@ impl Roster {
         true
     }
 
-    pub(crate) fn fell_all(&mut self, commands: &mut Commands) {
-        for entity in self.foes.keys().copied().collect::<Vec<_>>() {
-            self.fell(commands, entity);
-        }
-    }
-
     /// Leaves without a fight.
     pub(crate) fn dismiss(&mut self, commands: &mut Commands, entity: Entity) -> bool {
         if self.foes.remove(&entity).is_none() && !self.summons.remove(&entity) {

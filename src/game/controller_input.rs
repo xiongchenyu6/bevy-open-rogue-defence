@@ -1,10 +1,13 @@
 //! Controller sampling and navigation of the same public controls used by pointers.
-use super::{GameLanguage, GameSession};
+use super::{
+    GameLanguage, GameSession,
+    kit::{self, Frame, Shape},
+};
 use bevy::{prelude::*, window::PrimaryWindow};
 #[path = "controller_navigation.rs"]
 mod navigation;
 
-#[derive(Component)]
+#[derive(Component, Default)]
 pub(super) struct ControllerDetailScroll;
 #[derive(Component, Clone, Copy)]
 pub struct ControllerScope(pub i32);
@@ -35,128 +38,81 @@ impl Plugin for ControllerInputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ControllerInput>()
             .init_resource::<ControllerFocus>()
-            .add_systems(Startup, setup_hint)
-            .add_systems(Update, update_hint)
+            .add_systems(Startup, set_up_plate)
+            .add_systems(PostUpdate, tell_buttons.before(kit::Look))
             .add_systems(
                 PreUpdate,
                 controller
                     .in_set(ControllerInputSet)
                     .after(bevy::input::InputSystems)
                     .after(bevy::ui::UiSystems::Focus)
-                    .after(super::mobile_layout::update_control_scheme)
+                    .after(super::control_scheme::update_control_scheme)
                     .before(super::AssetReadinessInputSet)
-                    .before(super::SettingsInputSet)
-                    .before(super::SettingsDepartureInputSet),
+                    .before(super::SettingsInputSet),
             );
     }
 }
 
 #[derive(Component)]
-struct ControllerHint;
-fn setup_hint(mut commands: Commands) {
-    commands.spawn((
-        ControllerHint,
-        Name::new("Controller guidance"),
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(12.),
-            ..default()
-        },
-        TextColor(Color::srgb(1., 0.88, 0.55)),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(12),
-            top: px(4),
-            display: Display::None,
-            ..default()
-        },
-        GlobalZIndex(1100),
-        Pickable::IGNORE,
-    ));
+struct ButtonPlate;
+#[derive(Component)]
+struct ButtonWords;
+
+/// Which button does what, as long as a controller is in the hand.
+fn set_up_plate(mut commands: Commands) {
+    commands
+        .spawn((
+            ButtonPlate,
+            Name::new("Controller buttons"),
+            Frame::Tooltip,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(12),
+                padding: UiRect::axes(px(13), px(7)),
+                ..default()
+            },
+            Visibility::Hidden,
+            GlobalZIndex(1100),
+            Pickable::IGNORE,
+        ))
+        .with_child((ButtonWords, kit::words("", 14.0, kit::PAPER)));
 }
-fn update_hint(
+
+fn tell_buttons(
     input: Res<ControllerInput>,
     focus: Res<ControllerFocus>,
-    mode: Res<super::ControlScheme>,
+    scheme: Res<super::ControlScheme>,
+    shape: Res<Shape>,
     language: Res<GameLanguage>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mut hints: Query<(&mut Text, &mut Node, &mut TextFont), With<ControllerHint>>,
+    mut plates: Query<(&mut Visibility, &mut Node), With<ButtonPlate>>,
+    mut words: Query<&mut Text, With<ButtonWords>>,
 ) {
-    let size = windows
-        .single()
-        .map(|w| Vec2::new(w.width(), w.height()))
-        .unwrap_or(Vec2::new(1280., 720.));
-    let compact = super::mobile_layout::hud_metrics(size.x, size.y).compact;
-    for (mut text, mut node, mut font) in &mut hints {
-        let display = if mode.controller() {
-            Display::Flex
-        } else {
-            Display::None
-        };
-        if node.display != display {
-            node.display = display;
-        }
-        let navigating = focus.scope > 0 || input.navigation;
-        node.reborrow()
-            .map_unchanged(|n| &mut n.top)
-            .set_if_neq(px(if compact && focus.scope == 0 { 54. } else { 0. }));
-        node.reborrow()
-            .map_unchanged(|n| &mut n.left)
-            .set_if_neq(px(if compact && focus.scope == 0 {
-                super::mobile_layout::hud_metrics(size.x, size.y).safe_x + 226.
-            } else {
-                12.
-            }));
-        node.reborrow()
-            .map_unchanged(|n| &mut n.max_width)
-            .set_if_neq(px(if compact && focus.scope == 0 {
-                (size.x - 2. * super::mobile_layout::hud_metrics(size.x, size.y).safe_x - 456.)
-                    .max(110.)
-            } else {
-                size.x - 24.
-            }));
-        font.reborrow()
-            .map_unchanged(|f| &mut f.font_size)
-            .set_if_neq(FontSize::Px(if compact { 10. } else { 11. }));
-        let copy = if compact && focus.scope == 0 {
-            if navigating {
-                language.pick("A Select · B Close", "A 选择 · B 关闭")
-            } else {
-                language.pick("A Dodge · B Menu", "A 闪避 · B 菜单")
-            }
-        } else if compact {
-            if focus.can_back {
-                language.pick(
-                    "D-pad Focus · A Confirm · B Back · R stick Scroll",
-                    "方向键移动 · A 确认 · B 返回 · 右摇杆滚动",
-                )
-            } else {
-                language.pick(
-                    "D-pad Focus · A Choose · R stick Scroll",
-                    "方向键移动 · A 选择 · 右摇杆滚动",
-                )
-            }
-        } else if focus.scope > 0 || input.navigation {
-            if focus.can_back {
-                language.pick(
-                    "D-pad · Navigate   A (South) · Confirm   B (East) · Back   R stick · Scroll",
-                    "方向键 · 移动焦点   A（下键）· 确认   B（右键）· 返回   右摇杆 · 滚动",
-                )
-            } else {
-                language.pick(
-                    "D-pad · Navigate   A (South) · Choose   R stick · Scroll",
-                    "方向键 · 移动焦点   A（下键）· 选择   右摇杆 · 滚动",
-                )
-            }
-        } else {
-            language.pick(
-                "L stick · Move   A (South) · Dodge   Start · Pause   LB/RB · Speed   B (East) · Menu",
-                "左摇杆 · 移动   A（下键）· 闪避   Start · 暂停   左肩/右肩 · 速度   B（右键）· 菜单",
-            )
-        };
-        if text.0 != copy {
-            text.0 = copy.to_owned();
-        }
+    let (Ok((mut visibility, mut node)), Ok(mut text)) = (plates.single_mut(), words.single_mut())
+    else {
+        return;
+    };
+    visibility.set_if_neq(if scheme.controller() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+    // the upper left is free on a monitor, the lower left on a phone nobody touches
+    let (top, bottom) = shape.pick((px(12), auto()), (auto(), px(10)), (auto(), px(10)));
+    if (node.top, node.bottom) != (top, bottom) {
+        (node.top, node.bottom) = (top, bottom);
+    }
+    let told = if focus.scope == 0 && !input.navigation {
+        language.pick(
+            "A  dodge     B  buttons     Start  pause",
+            "A  闪避     B  按钮     Start  暂停",
+        )
+    } else if focus.can_back {
+        language.pick("A  choose     B  back", "A  选择     B  返回")
+    } else {
+        language.pick("A  choose", "A  选择")
+    };
+    if text.0 != told {
+        text.0 = told.to_owned();
     }
 }
 
@@ -221,7 +177,9 @@ fn controller(world: &mut World) {
         .collect();
     if let Some(id) = deliberate {
         input.active = Some(id);
-        *world.resource_mut::<super::ControlScheme>() = super::ControlScheme::Controller;
+        world
+            .resource_mut::<super::ControlScheme>()
+            .set_if_neq(super::ControlScheme::Controller);
     }
     let disconnected = input
         .active

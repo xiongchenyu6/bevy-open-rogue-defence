@@ -51,55 +51,56 @@ impl SkillEvolution {
             && self.tiers[index] < self.unlocked_stage
     }
 }
-pub fn description(language: GameLanguage, skill: SkillId, tier: u8) -> String {
+/// What a mastered skill does besides once it has ascended; every stage does more of it.
+pub fn sentence(language: GameLanguage, skill: SkillId) -> &'static str {
     use super::bonds::{DamageElement, DamageProfile};
-    let mechanism = match skill.0 {
+    match skill.0 {
         6 => language.pick(
-            "Additional blades follow alternating inner and outer orbits.",
-            "增加环刃，交替沿内外双轨道切割敌人。",
+            "More blades, on an inner and an outer circle by turns.",
+            "环刃增多，交替沿内外两圈飞旋。",
         ),
         4 => language.pick(
-            "Bone sentries merge into one giant; its attacks cleave nearby foes.",
-            "骷髅哨兵合体为巨像，攻击劈砍周围敌人。",
+            "The skeletons grow together into one giant whose blows sweep through the crowd.",
+            "骷髅合为一具巨骨，挥击横扫敌群。",
         ),
         16 => language.pick(
-            "The water elemental grows and sends piercing tidal surges through foes.",
-            "水元素巨大化，发出贯穿敌群的潮汐冲击。",
+            "The elemental grows, and its waves pass through the whole crowd.",
+            "水元素体型暴涨，浪涛贯穿整片敌群。",
         ),
         _ => match DamageProfile::for_skill(usize::from(skill.0)).element {
             DamageElement::Flame => language.pick(
-                "Periodically focus fire into a piercing flame beam.",
-                "定期聚火成贯穿敌阵的烈焰射线。",
+                "From time to time a beam of fire cuts through the ranks as well.",
+                "不时追加一道贯穿敌阵的烈焰射线。",
             ),
             DamageElement::Frost => language.pick(
-                "Periodically freeze a wider formation with an ice eruption.",
-                "定期引爆冰阵，冻结更大范围的敌人。",
+                "From time to time ice breaks out of the ground and freezes a whole group.",
+                "不时有寒冰破土而出，冻结成片敌人。",
             ),
             DamageElement::Storm => language.pick(
-                "Periodically discharge a chain across additional enemies.",
-                "定期释放连锁电弧，传导至更多敌人。",
+                "From time to time lightning runs from enemy to enemy as well.",
+                "不时释放电弧，在敌人之间连环跳跃。",
             ),
             DamageElement::Tide => language.pick(
-                "Periodically drive a tidal fan through enemies and push them back.",
-                "定期释放贯穿潮汐扇面，击退敌人。",
+                "From time to time a wave rolls through the enemies and throws them back.",
+                "不时掀起巨浪，穿过敌群并将其击退。",
             ),
             DamageElement::Physical => language.pick(
-                "Periodically release a sweeping cleave across a formation.",
-                "定期释放横扫斩击，劈开成片敌群。",
+                "From time to time a great blow sweeps through the ranks.",
+                "不时挥出一记横扫，劈开成片敌群。",
             ),
             _ => language.pick(
-                "Periodically release homing echoes at several separate targets.",
-                "定期释放追踪回响，追击多个独立目标。",
+                "From time to time bolts seek out several enemies by themselves.",
+                "不时射出追踪飞弹，各寻其敌。",
             ),
         },
-    };
-    format!(
-        "{} {tier}/3\n{mechanism}\n{}",
-        language.pick("ASCENSION", "升华"),
-        language.pick(
-            "Stages: level 30 / 40 / 50; complete 2 / 3 / 4 bonds or clear tower 4 / 8 / 12.",
-            "阶段要求：等级30／40／50；完成2／3／4套羁绊，或通过塔4／8／12层。"
-        )
+    }
+}
+
+/// What the three stages ask for.
+pub fn stages(language: GameLanguage) -> &'static str {
+    language.pick(
+        "Three stages, at levels 30, 40 and 50, each with 2, 3 and 4 full bonds or 4, 8 and 12 floors of the tower.",
+        "共三阶：需 30 / 40 / 50 级，并集齐 2 / 3 / 4 组羁绊，或通过试炼塔 4 / 8 / 12 层。",
     )
 }
 

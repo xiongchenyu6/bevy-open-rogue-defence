@@ -42,8 +42,6 @@ jobs:
       - name: Verify game artwork
         run: |
           python3 tools/verify_campaign_data.py
-          python3 tools/verify_models.py
-          python3 tools/verify_ui_assets.py
           python3 -m unittest discover -s tools -p test_generate_web_manifest.py
           python3 -m unittest discover -s tools -p test_retain_web_releases.py
           python3 -m unittest discover -s tools -p test_web_engine_reuse.py

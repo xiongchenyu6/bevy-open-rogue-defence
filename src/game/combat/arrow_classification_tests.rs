@@ -222,25 +222,14 @@ fn piercing_arrow_loss(card: bool) -> (f32, Vec<bool>, u64) {
         * world
             .resource::<EncounterState>()
             .outgoing_damage_multiplier();
-    let text = super::super::skill_details::detailed(
-        super::super::GameLanguage::English,
-        super::super::SkillId(7),
-        1,
-        build,
-        vitals,
-        runtime,
-        super::super::skill_details::DamagePreviewContext {
-            bonds: world.resource::<BondRuntime>(),
-            market: world.resource::<MarketEffects>(),
-            encounters: world.resource::<EncounterState>(),
-        },
-    );
-    assert!(
-        text.contains(&format!(
-            "With current bonuses (non-critical): {expected:.1} → {expected:.1}"
-        )),
-        "{text}"
-    );
+    app.init_resource::<super::super::GameLanguage>();
+    let told = app
+        .world_mut()
+        .run_system_once(|book: super::super::skill_details::Book| {
+            book.damage(super::super::SkillId(7), 1, &book.build)
+        })
+        .unwrap();
+    assert_eq!(told, Some(expected));
     app.world_mut()
         .resource_mut::<Time>()
         .advance_by(std::time::Duration::from_millis(200));

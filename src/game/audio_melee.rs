@@ -2,7 +2,7 @@
 use super::AudioThrottle;
 use crate::game::basic_attacks::{BasicWeapon, PendingSwing, weapon};
 use crate::game::hero_fusion::FusionAttack;
-use crate::game::{Autoplay, GameSession, Hero, HeroVitals};
+use crate::game::{GameSession, Hero, HeroVitals};
 use bevy::prelude::*;
 
 // Exclusive only to keep private audio resources private. No event queue, and no
@@ -31,7 +31,7 @@ pub(crate) fn play_melee_swings(world: &mut World) {
     let available = world
         .get_resource::<bevy::audio::AudioOutputStatus>()
         .is_none_or(|s| s.is_available());
-    let suppressed = paused || finished || world.contains_resource::<Autoplay>() || !available;
+    let suppressed = paused || finished || !available;
     let mut eligible = [false; 3];
     let mut consumed = Vec::new();
     let mut swings = world.query::<(Entity, &PendingSwing, Option<&FusionAttack>)>();

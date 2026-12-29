@@ -71,8 +71,8 @@ fn begin_archive(
         field.roster.fell(&mut commands, entity);
     }
     commands.queue(clear_projectiles);
-    reset_challenge(&mut *tower);
-    reset_challenge(&mut *gold);
+    (tower.active, tower.series, tower.entity) = (false, false, None);
+    (gold.active, gold.series, gold.entity) = (false, false, None);
 
     let body = (cast::look("green_regent"), 1.1, ARRIVAL);
     let Some(echo) = field
@@ -114,31 +114,6 @@ fn show_arrival(fx: &mut Fx) {
     fx.smoke(ARRIVAL, 1.8, 10, Vec3::new(0.10, 0.05, 0.16), 0.9);
     fx.ray(ARRIVAL, ARRIVAL + Vec3::Y * 9.0, 1.8, light, 1.2);
     fx.flare(ARRIVAL + Vec3::Y * 3.0, 13.0, light * 3.0, 1.4);
-}
-
-trait ResettableChallenge {
-    fn clear_active(&mut self);
-}
-
-impl ResettableChallenge for TrialState {
-    fn clear_active(&mut self) {
-        self.active = false;
-        self.remaining = 0.0;
-        self.entity = None;
-    }
-}
-
-impl ResettableChallenge for GoldChallengeState {
-    fn clear_active(&mut self) {
-        self.active = false;
-        self.remaining = 0.0;
-        self.entity = None;
-        self.remaining_targets = 0;
-    }
-}
-
-fn reset_challenge(state: &mut impl ResettableChallenge) {
-    state.clear_active();
 }
 
 /// The clock of the last minute. The echo itself fights like everybody else.

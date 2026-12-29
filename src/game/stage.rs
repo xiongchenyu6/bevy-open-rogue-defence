@@ -2,7 +2,10 @@
 //! height of each of its pixels, so figures stand in it, throw shadows on it and disappear behind
 //! its walls. `tools/world` makes these files; the numbers here come from the same layout that was
 //! painted, so what blocks in the picture is what blocks in the rules.
-use super::{asset_readiness::Needed, figures::Rows, resources::GameSession};
+use super::{
+    AssetReadinessInputSet, CampaignMenu, CampaignRun, asset_readiness::Needed, figures::Rows,
+    resources::GameSession,
+};
 use bevy::{
     camera::visibility::NoFrustumCulling,
     image::ImageLoaderSettings,
@@ -88,6 +91,26 @@ pub struct PlaceLight {
     pub mist: Vec4,
     pub clouds: f32,
     pub wind: f32,
+    pub air: Air,
+}
+
+/// What drifts through the picture.
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct Air {
+    pub drift: Drift,
+    #[serde(deserialize_with = "vector")]
+    pub colour: Vec3,
+    /// How many of them come in a second.
+    pub rate: f32,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Drift {
+    Leaves,
+    Snow,
+    Embers,
+    Dust,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -134,11 +157,22 @@ pub struct Lamp {
     pub colour: Vec3,
 }
 
+/// The gate at which the expedition fights.
 #[derive(Resource)]
 pub struct Stage {
     pub place: Place,
     lamps: Vec<Lamp>,
 }
+
+impl Default for Stage {
+    fn default() -> Self {
+        Self::of(Place::of_chapter(0).1)
+    }
+}
+
+/// The painting of the gate of this chapter, and the light that throws the shadows on it.
+#[derive(Component)]
+struct Plate(usize);
 
 const MAX_LAMPS: usize = 14;
 
@@ -215,15 +249,28 @@ fn numbers(server: &AssetServer, path: String) -> Handle<Image> {
         .load(path)
 }
 
-fn build(
+/// Lays out the gate of the expedition when it is another one than before. Nothing is fetched
+/// while the player is still choosing.
+#[expect(clippy::too_many_arguments, reason = "everything a place is made of")]
+fn lay_out(
     mut commands: Commands,
     server: Res<AssetServer>,
     rows: Res<Rows>,
+    menu: Option<Res<CampaignMenu>>,
+    run: Option<Res<CampaignRun>>,
+    plates: Query<(Entity, &Plate)>,
     mut needed: ResMut<Needed>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<PlateMaterial>>,
 ) {
-    let (name, place) = Place::of_chapter(0);
+    let chapter = run.map_or(0, |run| run.stage);
+    if menu.is_some_and(|menu| menu.0) || plates.iter().any(|(_, plate)| plate.0 == chapter) {
+        return;
+    }
+    for (old, _) in &plates {
+        commands.entity(old).despawn();
+    }
+    let (name, place) = Place::of_chapter(chapter);
     let file = |what: &str| format!("places/{name}/{what}");
     let paint: Handle<Image> = server.load(file("plate.mips.webp"));
     let gate: Handle<Image> = server.load(file("gate.mips.webp"));
@@ -246,6 +293,7 @@ fn build(
     };
     commands.spawn((
         Name::new("Painted battlefield"),
+        Plate(chapter),
         Mesh3d(meshes.add(Rectangle::from_size(place.size))),
         MeshMaterial3d(materials.add(PlateMaterial {
             rows: rows.image(),
@@ -261,6 +309,7 @@ fn build(
     ));
     // its colour comes from `Stage`: this light only draws the shadows
     commands.spawn((
+        Plate(chapter),
         DirectionalLight {
             shadow_maps_enabled: true,
             shadow_depth_bias: 0.04,
@@ -364,7 +413,8 @@ pub fn plugin(app: &mut App) {
         .init_asset_loader::<super::mips::MipsLoader>()
         .init_resource::<GateLook>()
         .init_resource::<Needed>()
-        .add_systems(Startup, build)
+        .init_resource::<Stage>()
+        .add_systems(PreUpdate, lay_out.before(AssetReadinessInputSet))
         .add_systems(
             PostUpdate,
             (wear_gate, shine)

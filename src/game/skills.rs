@@ -12,7 +12,7 @@ use super::combat::{
     AttackVolleyRuntime, CombatSet, ENTRANCE, LANE_HEIGHT, SurvivalSet,
     restrict_projectile_to_target, strike_at,
 };
-use super::content::{SKILLS, Tag};
+use super::content::{SKILLS, SkillTrigger, Tag};
 use super::figures::{Figure, cast};
 use super::market::MarketEffects;
 use super::missiles::{Kind, Missile, muzzle};
@@ -1608,7 +1608,7 @@ fn cast_attack_procs(
     if ember_rank > 0
         && runtime
             .attack_count
-            .is_multiple_of(ember_attack_interval(ember_rank) as u64)
+            .is_multiple_of(attacks_between(1, ember_rank).into())
     {
         let damage = scaled_skill_damage(1, ember_rank, build, vitals, runtime);
         shoot(
@@ -1634,7 +1634,11 @@ fn cast_attack_procs(
     }
 
     let volley_rank = build.skills[7];
-    if volley_rank > 0 && runtime.attack_count.is_multiple_of(4) {
+    if volley_rank > 0
+        && runtime
+            .attack_count
+            .is_multiple_of(attacks_between(7, volley_rank).into())
+    {
         let count = piercing_volley_count(volley_rank);
         let base_direction = (target.position - origin).normalize_or_zero();
         for shot in 0..count {
@@ -2310,9 +2314,7 @@ fn cast_rare_skills(
                 OathBanner {
                     remaining: 10.0,
                     repair_remaining: 1.0,
-                    damage_reduction: (oath_banner_reduction(banner_rank)
-                        * skill_utility_multiplier(21))
-                    .min(0.75),
+                    damage_reduction: oath_banner_shield(banner_rank),
                     applied: false,
                     armor_bonus: 0.0,
                     attack_speed_bonus: 0.0,
@@ -2337,8 +2339,7 @@ fn cast_rare_skills(
                 target: target.entity,
                 place: target.position,
                 expected_lethal: target.hp <= damage,
-                chance: (transmute_gold_chance(transmute_rank) * skill_utility_multiplier(22))
-                    .min(1.0),
+                chance: transmute_chance(transmute_rank),
                 reward: target.gold,
             })
             .collect();
@@ -2524,16 +2525,11 @@ fn cast_epic_skills(
                 );
             }
             FateOutcome::Heal => {
-                vitals.heal(
-                    vitals.max_health
-                        * ((0.12 + 0.03 * rank_value) * skill_utility_multiplier(29)).min(0.8),
-                );
+                let max = vitals.max_health;
+                vitals.heal(max * fate_healing(fate_rank));
             }
             FateOutcome::Gold => {
-                let base_reward = 40 + 20 * u32::from(fate_rank.saturating_sub(1));
-                session.gold = session.gold.saturating_add(
-                    (base_reward as f32 * skill_utility_multiplier(29)).round() as u32,
-                );
+                session.gold = session.gold.saturating_add(fate_gold(fate_rank) as u32);
             }
             FateOutcome::Summon => {
                 let count = 2 + usize::from(fate_rank >= 4);
@@ -2562,6 +2558,15 @@ fn cast_epic_skills(
             }
         }
     }
+}
+
+/// The part of his life the die gives back.
+pub(crate) fn fate_healing(rank: u8) -> f32 {
+    ((0.12 + 0.03 * f32::from(rank.saturating_sub(1))) * skill_utility_multiplier(29)).min(0.8)
+}
+
+pub(crate) fn fate_gold(rank: u8) -> f32 {
+    ((40.0 + 20.0 * f32::from(rank.saturating_sub(1))) * skill_utility_multiplier(29)).round()
 }
 
 fn spawn_skill_zone(
@@ -2657,17 +2662,11 @@ fn record_spell_and_echo(
         return;
     }
     let prism_rank = build.skills[20];
-    let prism_scale = if prism_rank > 0 {
-        (prism_echo_scale(prism_rank) * skill_utility_multiplier(20)).min(1.0)
-    } else {
-        0.0
-    };
-    let scale = prism_scale;
-    if scale > 0.0 {
+    if prism_rank > 0 {
         let replay = runtime
             .last_spell
             .expect("the current spell was just recorded");
-        spawn_echo_replay(commands, field, replay, scale);
+        spawn_echo_replay(commands, field, replay, prism_echo_share(prism_rank));
     }
 }
 
@@ -2773,8 +2772,6 @@ fn target_info(
         gold: enemy.gold,
     }
 }
-
-pub(crate) use growth::summon_size;
 
 pub(crate) fn rank_size(rank: u8) -> f32 {
     1.0 + f32::from(rank.clamp(1, 5) - 1) * 0.25
@@ -3039,8 +3036,13 @@ pub(crate) const fn arc_chain_hit_count(rank: u8) -> u8 {
     3 + rank.saturating_sub(1) / 2
 }
 
-const fn ember_attack_interval(rank: u8) -> u8 {
-    if rank >= 5 { 2 } else { 3 }
+/// Every how many basic attacks a skill comes that hangs on them.
+pub(crate) fn attacks_between(index: usize, rank: u8) -> u8 {
+    match SKILLS[index].trigger {
+        SkillTrigger::EveryNthAttack(_) if index == 1 && rank >= 5 => 2,
+        SkillTrigger::EveryNthAttack(n) => n,
+        _ => 1,
+    }
 }
 
 pub(crate) const fn frost_lance_count(rank: u8) -> u8 {
@@ -3081,8 +3083,9 @@ const fn tide_elemental_repair(rank: u8) -> f32 {
     8.0 + 4.0 * rank.saturating_sub(1) as f32
 }
 
-const fn oath_banner_reduction(rank: u8) -> f32 {
-    0.10 + 0.03 * rank.saturating_sub(1) as f32
+/// The part of the damage the banner keeps from the hero.
+pub(crate) fn oath_banner_shield(rank: u8) -> f32 {
+    ((0.10 + 0.03 * f32::from(rank.saturating_sub(1))) * skill_utility_multiplier(21)).min(0.75)
 }
 
 fn armor_bonus_for_reduction(base_armor: f32, reduction: f32) -> f32 {
@@ -3109,12 +3112,13 @@ fn execution_ready(health: f32, max_health: f32, threshold: f32) -> bool {
     max_health > 0.0 && health / max_health <= threshold
 }
 
-const fn transmute_gold_chance(rank: u8) -> f32 {
-    0.04 + 0.02 * rank.saturating_sub(1) as f32
+pub(crate) fn transmute_chance(rank: u8) -> f32 {
+    ((0.04 + 0.02 * f32::from(rank.saturating_sub(1))) * skill_utility_multiplier(22)).min(1.0)
 }
 
-const fn prism_echo_scale(rank: u8) -> f32 {
-    0.35 + 0.10 * rank.saturating_sub(1) as f32
+/// How strong the repeated spell is, measured by the first.
+pub(crate) fn prism_echo_share(rank: u8) -> f32 {
+    ((0.35 + 0.10 * f32::from(rank.saturating_sub(1))) * skill_utility_multiplier(20)).min(1.0)
 }
 
 pub(crate) const fn sky_judgment_target_count(rank: u8) -> u8 {
@@ -3125,8 +3129,8 @@ fn ember_rebirth_ready(rank: u8, cooldown: f32, health: f32) -> bool {
     rank > 0 && cooldown <= 0.0 && health <= 0.0
 }
 
-const fn triune_boost(rank: u8) -> f32 {
-    (0.20 + 0.05 * rank.saturating_sub(1) as f32) * skill_utility_multiplier(28)
+pub(crate) fn triune_share(rank: u8) -> f32 {
+    (0.20 + 0.05 * f32::from(rank.saturating_sub(1))) * skill_utility_multiplier(28)
 }
 
 fn triune_attack_active(state: &TriuneState) -> bool {
@@ -3149,7 +3153,7 @@ fn triune_skill_multiplier(index: usize, state: &TriuneState) -> f32 {
         None
     };
     if category.is_some_and(|category| triune_category_active(state, category)) {
-        1.0 + triune_boost(state.rank)
+        1.0 + triune_share(state.rank)
     } else {
         1.0
     }
@@ -3159,7 +3163,7 @@ fn apply_triune_attack_bonus(state: &mut TriuneState, build: &mut PlayerBuild) {
     if state.attack_bonus != 0.0 || !triune_attack_active(state) {
         return;
     }
-    state.attack_bonus = build.attack_damage * triune_boost(state.rank);
+    state.attack_bonus = build.attack_damage * triune_share(state.rank);
     build.attack_damage += state.attack_bonus;
 }
 
@@ -3708,7 +3712,8 @@ mod tests {
     #[test]
     fn common_skill_rank_boundaries_match_the_spec() {
         assert_eq!((arc_chain_hit_count(1), arc_chain_hit_count(5)), (3, 5));
-        assert_eq!((ember_attack_interval(1), ember_attack_interval(5)), (3, 2));
+        assert_eq!((attacks_between(1, 1), attacks_between(1, 5)), (3, 2));
+        assert_eq!((attacks_between(7, 1), attacks_between(7, 5)), (4, 4));
         assert_eq!((frost_lance_count(2), frost_lance_count(3)), (1, 2));
         assert_eq!((bone_sentry_cap(1), bone_sentry_cap(5)), (1, 3));
         assert_eq!((spirit_hound_count(1), spirit_hound_count(5)), (2, 4));
@@ -3832,12 +3837,18 @@ mod tests {
             (8.0, 24.0)
         );
         assert_eq!(
-            (oath_banner_reduction(1), oath_banner_reduction(5)),
-            (0.10, 0.22)
+            (oath_banner_shield(1), oath_banner_shield(5)),
+            (
+                0.10 * skill_utility_multiplier(21),
+                0.22 * skill_utility_multiplier(21)
+            )
         );
         assert_eq!(
-            (transmute_gold_chance(1), transmute_gold_chance(5)),
-            (0.04, 0.12)
+            (transmute_chance(1), transmute_chance(5)),
+            (
+                0.04 * skill_utility_multiplier(22),
+                0.12 * skill_utility_multiplier(22)
+            )
         );
         assert_eq!(zone_pulse_interval(ZoneKind::StormMatrix), 0.6);
         assert_eq!(zone_pulse_interval(ZoneKind::GlacierCore), 0.8);
@@ -3872,8 +3883,8 @@ mod tests {
             assert!(!record_non_echo_spell(&mut casts));
         }
         assert!(record_non_echo_spell(&mut casts));
-        let echo_damage = 100.0 * prism_echo_scale(3);
-        assert!((echo_damage - 55.0).abs() < 0.001);
+        let echo_damage = 100.0 * prism_echo_share(3);
+        assert!((echo_damage - 55.0 * skill_utility_multiplier(20)).abs() < 0.001);
         // Replaying uses `spawn_echo_replay` directly and never records a cast.
         assert_eq!(casts, 5);
         assert!(!record_non_echo_spell(&mut casts));
@@ -3916,7 +3927,7 @@ mod tests {
         vitals.armor = 8.0;
         let base_attack_speed = build.attacks_per_second;
         let base_armor = vitals.armor;
-        let reduction = oath_banner_reduction(5);
+        let reduction = oath_banner_shield(5);
         let before_multiplier = 100.0 / (100.0 + 5.0 * base_armor);
         let mut banner = OathBanner {
             remaining: 10.0,

@@ -41,9 +41,15 @@ impl ReadGate {
 }
 #[cfg(any(target_arch = "wasm32", test))]
 fn menu_asset(path: &std::path::Path) -> bool {
-    ["fonts", "ui/icons", "ui/controls", "data"]
-        .iter()
-        .any(|root| path.starts_with(root))
+    [
+        "fonts",
+        "ui/kit.webp",
+        "ui/tiles.mips.webp",
+        "ui/places",
+        "data",
+    ]
+    .iter()
+    .any(|root| path.starts_with(root))
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -211,18 +217,18 @@ mod tests {
     fn menu_assets_are_available_without_releasing_combat_reads() {
         for path in [
             "fonts/text.ttf",
-            "ui/icons/castle.png",
-            "ui/controls/settings.png",
+            "ui/kit.webp",
+            "ui/tiles.mips.webp",
+            "ui/places/dawn_pass.webp",
             "data/campaign.json",
         ] {
             assert!(menu_asset(std::path::Path::new(path)));
         }
         for path in [
-            "models/hero_storm_savant.glb",
+            "figures/stone_warden.fig",
             "audio/shot.wav",
-            "ui/market/equipment-atlas.png",
-            "ui/draft_backdrop.png",
-            "ui/portraits/hero_storm_savant.png",
+            "places/dawn_pass/plate.mips.webp",
+            "ui/portraits/storm_savant.webp",
         ] {
             assert!(!menu_asset(std::path::Path::new(path)));
         }
@@ -272,8 +278,8 @@ mod tests {
             inner: CountingReader(calls.clone()),
             gate: gate.clone(),
         };
-        let mut combat = pin!(reader.read(Path::new("models/boss.glb")));
-        let mut menu = pin!(reader.read(Path::new("ui/icons/castle.png")));
+        let mut combat = pin!(reader.read(Path::new("figures/stone_warden.fig")));
+        let mut menu = pin!(reader.read(Path::new("ui/kit.webp")));
         let mut context = Context::from_waker(Waker::noop());
         assert!(combat.as_mut().poll(&mut context).is_pending());
         assert_eq!(calls.load(Ordering::SeqCst), 0);

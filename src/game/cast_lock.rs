@@ -1,7 +1,7 @@
 //! A blow or a spell takes the hero's feet for a moment: he slows down.
 //! A dodge breaks out of it at once.
 use super::{
-    Autoplay, GameSession, HeroVitals,
+    GameSession, HeroVitals,
     deeds::{Deeds, Watch},
 };
 use bevy::prelude::*;
@@ -74,7 +74,6 @@ impl HeroCastLock {
 fn commit(
     time: Res<Time>,
     session: Res<GameSession>,
-    autoplay: Option<Res<Autoplay>>,
     vitals: Res<HeroVitals>,
     deeds: Res<Deeds>,
     mut lock: ResMut<HeroCastLock>,
@@ -91,7 +90,7 @@ fn commit(
         lock.trigger(CastLockKind::Ultimate, 0.40, 0.16);
     } else if deeds.spell.is_some() {
         lock.trigger(CastLockKind::SkillSpell, 0.22, 0.08);
-    } else if deeds.blow.is_some() && autoplay.is_none() {
+    } else if deeds.blow.is_some() {
         lock.trigger(CastLockKind::BasicAttack, 0.12, 0.05);
     }
 }

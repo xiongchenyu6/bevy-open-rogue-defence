@@ -11,7 +11,7 @@ pub use recipes::{DUST, Pool, colour_of, hot};
 
 use super::{
     asset_readiness::Needed,
-    figures::Rows,
+    figures::{Figure, Rows},
     resources::GameSession,
     sheet::{Carrier, Sheet, carry},
     stage::{LOOK, RIGHT, Stage, UP},
@@ -406,6 +406,18 @@ impl Fx {
         self.brief.push(mote);
     }
 
+    /// The red ground of this frame.
+    pub fn warnings(&self) -> impl Iterator<Item = &Mote> {
+        self.brief
+            .iter()
+            .filter(|mote| matches!(mote.shape, Shape::Danger | Shape::Strip | Shape::Cone))
+    }
+
+    #[cfg(test)]
+    pub fn motes(&self) -> impl Iterator<Item = &Mote> {
+        self.motes.iter()
+    }
+
     pub fn drop(&mut self, chip: Chip) {
         if self.chips.len() < chips::MOST {
             self.chips.push(chip);
@@ -481,7 +493,7 @@ pub struct Painter<'w> {
 
 impl Painter<'_> {
     pub fn dt(&self) -> f32 {
-        if self.session.paused {
+        if self.session.still() {
             0.0
         } else {
             self.time.delta_secs()
@@ -659,7 +671,7 @@ fn fly(
     mut layers: Query<&mut Mesh3d, With<MoteLayer>>,
     mut order: Local<Vec<(u8, f32, u32)>>,
 ) {
-    let dt = if session.is_some_and(|session| session.paused) {
+    let dt = if session.is_some_and(|session| session.still()) {
         0.0
     } else {
         time.delta_secs()
@@ -731,9 +743,44 @@ fn fly(
     brief_chips.clear();
 }
 
+/// The ground is darker where somebody stands, in the shade too.
+fn stand(mut fx: ResMut<Fx>, figures: Query<(&Figure, &Transform, &InheritedVisibility)>) {
+    /// metres above the ground at which nothing of it is left
+    const HIGH: f32 = 2.5;
+    for (figure, transform, seen) in &figures {
+        let at = transform.translation;
+        let ground = super::road_collision::ground(at);
+        let dark = 0.62 * (1.0 - (at.y - ground) / HIGH) * figure.solid();
+        if !seen.get() || dark <= 0.02 {
+            continue;
+        }
+        let along = figure.direction();
+        let along = Vec3::new(along.x, 0.0, along.y) * figure.tall;
+        // the fallen lie on their back
+        let (back, long) = if figure.fallen() {
+            (0.3, 0.55)
+        } else {
+            (0.0, 0.3)
+        };
+        fx.show(Mote {
+            wide: along * long,
+            high: along.cross(Vec3::Y) * 0.3,
+            front: 0.03,
+            ..Mote::flat(Shape::Shade, at.with_y(ground) - along * back, 1.0)
+                .colour(Vec3::new(0.012, 0.010, 0.030))
+                .cover(1.0)
+                .alpha(dark)
+        });
+    }
+}
+
 /// Whoever draws something for one frame does it here: the figures have their poses by then.
 #[derive(SystemSet, Clone, Debug, Hash, PartialEq, Eq)]
 pub struct Show;
+
+/// Everything moves on, and what was shown for this frame only is forgotten.
+#[derive(SystemSet, Clone, Debug, Hash, PartialEq, Eq)]
+pub struct Fly;
 
 pub fn plugin(app: &mut App) {
     let sheet = Sheet::new(
@@ -752,9 +799,13 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, build)
         .add_systems(
             PostUpdate,
-            fly.after(Show)
-                .before(super::stage::Light)
-                .before(TransformSystems::Propagate),
+            (
+                stand.in_set(Show),
+                fly.in_set(Fly)
+                    .after(Show)
+                    .before(super::stage::Light)
+                    .before(TransformSystems::Propagate),
+            ),
         );
     carry::<FxSheet>(app);
 }

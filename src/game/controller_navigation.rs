@@ -83,9 +83,7 @@ pub(super) fn navigate(
         c.scope == scope
             || (matches!(scope, 90 | 100 | 150 | 400) && c.key.ends_with("Settings open"))
     });
-    focus.can_back = scope == 0
-        || controls.iter().any(|c| back_control(&c.key))
-        || controls.iter().any(|c| c.key.contains("Market panel"));
+    focus.can_back = scope == 0 || controls.iter().any(|c| leads_back(world, c.entity));
     controls.sort_by(|a, b| {
         b.scope.cmp(&a.scope).then(
             a.position
@@ -154,21 +152,7 @@ pub(super) fn navigate(
             input.direction = direction;
             let selected = controls.iter().find(|c| c.key == focus.key);
             let activation = if back || (start && scope > 0) {
-                controls
-                    .iter()
-                    .find(|c| back_control(&c.key))
-                    .map(|c| c.entity)
-                    .or_else(|| {
-                        if scope == 280 && controls.iter().any(|c| c.key.contains("Market panel")) {
-                            world
-                                .query::<(Entity, &Name)>()
-                                .iter(world)
-                                .find(|(_, n)| n.as_str() == "Market toggle")
-                                .map(|(e, _)| e)
-                        } else {
-                            None
-                        }
-                    })
+                (controls.iter().map(|c| c.entity)).find(|entity| leads_back(world, *entity))
             } else if confirm {
                 selected.map(|c| c.entity)
             } else {
@@ -261,17 +245,8 @@ pub(super) fn navigate(
         }
     }
 }
-fn back_control(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    [
-        "close",
-        "cancel",
-        "resume",
-        "tutorial back",
-        "campaign chapters",
-    ]
-    .iter()
-    .any(|suffix| key.ends_with(suffix))
+fn leads_back(world: &World, button: Entity) -> bool {
+    world.get::<super::super::kit::Back>(button).is_some()
 }
 pub(super) fn navigation_score(offset: Vec2, direction: Vec2) -> f32 {
     let forward = offset.dot(direction);

@@ -1,7 +1,7 @@
 //! The wall shows what it goes through: stones break out when it gets worse, it comes down in a
 //! cloud and is put up again in light. Camera and sound listen to [`GateImpact`].
 use super::{
-    Autoplay, GATE_POSITION, GameSession,
+    GATE_POSITION, GameSession,
     combat::{CombatSet, SurvivalSet},
     fx::Fx,
     hit_feedback::HitFeedbackSet,
@@ -81,13 +81,12 @@ impl GateImpact {
 fn feel_the_gate(
     time: Res<Time<Real>>,
     session: Res<GameSession>,
-    autoplay: Option<Res<Autoplay>>,
     mut impact: ResMut<GateImpact>,
     mut fx: ResMut<Fx>,
 ) {
     let before = impact.state;
     impact.suffer(&session, time.delta_secs());
-    if autoplay.is_some() || before == impact.state {
+    if before == impact.state {
         return;
     }
     match (before, impact.state) {

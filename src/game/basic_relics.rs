@@ -57,10 +57,30 @@ pub fn relic_name(index: u8, language: GameLanguage) -> &'static str {
 }
 pub fn relic_description(index: u8, language: GameLanguage) -> &'static str {
     match index {
-        0 => language.pick("Every 5 basic attacks: 3 meteors, each deals 150% attack + 60% spell power in 3.5m and burns. Survives hero absorption.", "每5次普攻降下3颗陨星，每颗在3.5米内造成150%攻击力＋60%法术强度的火焰伤害并灼烧；吞噬换英雄后保留。"),
-        1 => language.pick("Every 4 basic attacks: a 5m ice burst deals 180% attack + 120% spell power and freezes for 2s (reduced on elites/bosses). Survives absorption.", "每4次普攻触发5米冰爆，造成180%攻击力＋120%法术强度的冰伤并冻结2秒（精英／首领会缩短）；吞噬后保留。"),
-        _ => language.pick("Every 6 basic attacks: infect foes within 4m for 6s. Each second deals 30% attack + 20% spell power; spreads after 2s, at most 2 generations / 32 infections. Survives absorption.", "每6次普攻感染4米内敌人，持续6秒，每秒造成30%攻击力＋20%法术强度伤害；2秒后传播，最多两代／32个感染目标；吞噬后保留。"),
+        0 => language.pick(
+            "Every 5th attack calls 3 meteors. Each deals 150% attack and 60% spell power within 3.5 m and sets everybody on fire.",
+            "每第5次攻击召来3颗陨星，各在3.5米内造成150%攻击力加60%法术强度的伤害，并点燃敌人。",
+        ),
+        1 => language.pick(
+            "Every 4th attack bursts into ice: 180% attack and 120% spell power within 5 m, and everybody freezes for 2 s.",
+            "每第4次攻击引发冰爆，在5米内造成180%攻击力加120%法术强度的伤害，并冻结敌人2秒。",
+        ),
+        _ => language.pick(
+            "Every 6th attack infects everybody within 4 m for 6 s: 30% attack and 20% spell power each second. After 2 s it spreads.",
+            "每第6次攻击感染4米内的敌人6秒，每秒造成30%攻击力加20%法术强度的伤害；2秒后向周围传播。",
+        ),
     }
+}
+/// The same in a few words, for the moment it is won.
+pub(crate) fn relic_word(index: u8, language: GameLanguage) -> &'static str {
+    match index {
+        0 => language.pick("Every 5th attack calls meteors", "每第5次攻击召来陨星"),
+        1 => language.pick("Every 4th attack bursts into ice", "每第4次攻击引发冰爆"),
+        _ => language.pick("Every 6th attack spreads the plague", "每第6次攻击散布瘟疫"),
+    }
+}
+pub(crate) fn relic_picture(index: u8) -> &'static str {
+    ["relic_cinder", "relic_tide", "relic_plague"][usize::from(index.min(2))]
 }
 /// What a relic does to everybody it reaches, besides the damage of its strike.
 #[derive(Component)]

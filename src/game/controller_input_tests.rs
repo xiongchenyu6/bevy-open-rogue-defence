@@ -66,11 +66,13 @@ fn topmost_confirmation_owns_back_without_battle_pause() {
     let settings = world
         .spawn((ControllerScope(500), Name::new("Settings")))
         .id();
-    let close = control(&mut world, settings, "Settings close", 100.);
+    let close = control(&mut world, settings, "Settings back", 100.);
+    world.entity_mut(close).insert(super::super::kit::Back);
     let prompt = world
         .spawn((ControllerScope(530), Name::new("Confirmation")))
         .id();
-    let cancel = control(&mut world, prompt, "Settings departure cancel", 100.);
+    let cancel = control(&mut world, prompt, "Settings stay", 100.);
+    world.entity_mut(cancel).insert(super::super::kit::Back);
     let pad = pad(&mut world);
     press(&mut world, pad, GamepadButton::East);
     controller(&mut world);

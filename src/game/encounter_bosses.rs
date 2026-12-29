@@ -5,7 +5,7 @@ use super::combat::{CombatSet, EnemyArmor, EnemyBreachDamage};
 use super::content::ENEMIES;
 use super::figures::{Figure, cast};
 use super::fx::{DUST, Fx, Pool, Show};
-use super::road_collision::PARAPET;
+use super::road_collision::{LAIR_HEIGHT, PARAPET};
 use super::roster::{Field, Rank};
 use super::{
     Core, DraftState, Enemy, EnemyAttackCue, EnemyAttackKind, GameSession, Hero, HeroVitals,
@@ -16,9 +16,9 @@ use bevy::prelude::*;
 pub const ADVENTURE_OFFER_TIMES: [f32; 3] = [180.0, 480.0, 780.0];
 /// The lairs on the far side of the road, a little higher than it.
 pub const ADVENTURE_SITES: [Vec3; 3] = [
-    Vec3::new(2.2, 0.88, -8.9),
-    Vec3::new(7.3, 0.88, -8.9),
-    Vec3::new(12.4, 0.88, -8.9),
+    Vec3::new(2.2, LAIR_HEIGHT, -8.9),
+    Vec3::new(7.3, LAIR_HEIGHT, -8.9),
+    Vec3::new(12.4, LAIR_HEIGHT, -8.9),
 ];
 /// Where a leader comes down when it leaps over the parapet.
 pub const ADVENTURE_LANDING_SITES: [Vec3; 3] = [
@@ -51,7 +51,6 @@ pub struct AdventureAbility {
 pub struct AdventureBossDef {
     pub name_en: &'static str,
     pub name_zh: &'static str,
-    pub icon_path: &'static str,
     pub move_speed: f32,
     pub hp: f32,
     pub damage: f32,
@@ -65,14 +64,13 @@ pub struct AdventureBossDef {
 const PHASE: AdventureAbility = AdventureAbility {
     name_en: "Desperate fury",
     name_zh: "半血狂暴",
-    description_en: "Below 50% HP: cooldowns ×0.75, areas ×1.20, damage ×1.35.",
-    description_zh: "生命低于50%：冷却乘0.75、范围乘1.20、伤害乘1.35。",
+    description_en: "Below half its life it strikes 25% faster, wider and 35% harder.",
+    description_zh: "生命低于一半后，出手加快25%，范围更大，伤害提高35%。",
 };
 pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
     AdventureBossDef {
         name_en: "Embermaw Alpha",
         name_zh: "炎牙兽王",
-        icon_path: "icons/cinder_aura.png",
         move_speed: 0.9,
         hp: 5000.0,
         damage: 18.0,
@@ -85,14 +83,14 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
             AdventureAbility {
                 name_en: "Rending fan",
                 name_zh: "裂焰扇爪",
-                description_en: "Every 4s: 0.7s warning, 5m forward cone (92 degrees), physical 200% attack.",
-                description_zh: "每4秒：预警0.7秒，正面5米、92度扇爪，造成攻击力200%物理伤害。",
+                description_en: "Claws in a wide arc before it: 200% of a blow. Get behind it.",
+                description_zh: "横扫身前的扇形区域，造成200%攻击力的伤害。绕到它背后。",
             },
             AdventureAbility {
                 name_en: "Meteor triad",
                 name_zh: "三重陨火",
-                description_en: "Every 7s: three locked meteors, 1.1s warning, 1.6m radius each, magical 160% attack.",
-                description_zh: "每7秒：三枚锁定陨石，预警1.1秒，每枚半径1.6米，造成攻击力160%法术伤害。",
+                description_en: "Three burning stones fall where you stand. Keep walking.",
+                description_zh: "三颗燃烧的陨石落向你所在之处。不要停下脚步。",
             },
             PHASE,
         ],
@@ -100,7 +98,6 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
     AdventureBossDef {
         name_en: "Tidehorn Matriarch",
         name_zh: "潮角巨兽",
-        icon_path: "icons/tide_elemental.png",
         move_speed: 0.75,
         hp: 18000.0,
         damage: 30.0,
@@ -113,14 +110,14 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
             AdventureAbility {
                 name_en: "Glacial surge",
                 name_zh: "冰海奔涌",
-                description_en: "Every 6s: 0.9s warning, a 3m wide wave travels 14m at 9m/s, magical 150% attack and 0.6s freeze.",
-                description_zh: "每6秒：预警0.9秒，宽3米水波以每秒9米推进14米，造成攻击力150%法术伤害并冻结0.6秒。",
+                description_en: "A wave runs down a strip of the road and freezes whom it hits. Step aside.",
+                description_zh: "巨浪沿一条直线奔涌，冻结被击中的人。向旁边闪开。",
             },
             AdventureAbility {
                 name_en: "Frost crown",
                 name_zh: "霜冠爆裂",
-                description_en: "Every 9s: 1.2s warning, 4m radius nova, magical 180% attack and 1s freeze.",
-                description_zh: "每9秒：预警1.2秒，半径4米冰爆，造成攻击力180%法术伤害并冻结1秒。",
+                description_en: "Ice bursts out all around it. Leave the ring before it fills.",
+                description_zh: "冰霜在它四周炸开。在红圈填满之前离开。",
             },
             PHASE,
         ],
@@ -128,7 +125,6 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
     AdventureBossDef {
         name_en: "Plaguejaw Elder",
         name_zh: "疫颚长老",
-        icon_path: "icons/forbidden_arts.png",
         move_speed: 0.8,
         hp: 45000.0,
         damage: 45.0,
@@ -141,14 +137,14 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
             AdventureAbility {
                 name_en: "Venom pods",
                 name_zh: "疫毒孢囊",
-                description_en: "Every 5s: 0.8s warning, three 2m poison pools lasting 5s, magical 35% attack every 0.5s.",
-                description_zh: "每5秒：预警0.8秒，三处半径2米毒池持续5秒，每0.5秒造成攻击力35%法术伤害。",
+                description_en: "Three pools of poison lie on the road for 5 s. Do not stand in them.",
+                description_zh: "三处毒池在路面上停留5秒。不要站在里面。",
             },
             AdventureAbility {
                 name_en: "Plague burst",
                 name_zh: "疫颚爆种",
-                description_en: "Every 8s: target-locked spore, 1.3s warning, 2.8m radius explosion, magical 220% attack.",
-                description_zh: "每8秒：目标锁定爆种，预警1.3秒，半径2.8米爆炸，造成攻击力220%法术伤害。",
+                description_en: "A spore bursts where you stand: 220% of a blow. Dash away.",
+                description_zh: "孢子在你脚下爆开，造成220%攻击力的伤害。及时冲刺。",
             },
             PHASE,
         ],
@@ -699,7 +695,7 @@ pub struct AdventureBossState {
     boss_defeated: bool,
     pub active_index: u8,
 }
-#[derive(Message, Debug, Clone, Copy)]
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdventureBossChoice {
     Fight,
     TakeReward,
@@ -739,9 +735,9 @@ fn tick_adventure(
     mut state: ResMut<AdventureBossState>,
     draft: Option<Res<DraftState>>,
     recruitment: Option<Res<RecruitmentProgress>>,
-    bosses: Query<&Enemy, With<EncounterBoss>>,
+    bosses: Query<&Transform, (With<Enemy>, With<EncounterBoss>)>,
     dangers: Query<(Entity, &AdventureDanger)>,
-    guards: Query<(Entity, &EncounterGuard, Option<&Enemy>)>,
+    guards: Query<(Entity, &EncounterGuard, Option<&Enemy>, &Transform)>,
     arrivals: Query<(), With<CampArrival>>,
     mut requests: MessageReader<AdventureCampRequest>,
     mut field: Field,
@@ -754,19 +750,20 @@ fn tick_adventure(
     }
     if let Some(active) = state.active {
         if state.boss_defeated
-            && !guards.iter().any(|(_, guard, enemy)| {
+            && !guards.iter().any(|(_, guard, enemy, _)| {
                 guard.owner == active && enemy.is_none_or(|enemy| enemy.hp > 0.0)
             })
             && !session.finished
         {
             cleanup_battle(&mut commands, active, &dangers);
             commands.queue(move |world: &mut World| award_victory(world, active));
-        } else if session.finished
-            || (!state.boss_defeated && bosses.get(active).is_err() && !arrivals.contains(active))
+        } else if session.finished {
+            // what becomes of them is told by the last moments
+        } else if !state.boss_defeated && bosses.get(active).is_err() && !arrivals.contains(active)
         {
             field.roster.dismiss(&mut commands, active);
             cleanup_battle(&mut commands, active, &dangers);
-            for (entity, guard, _) in &guards {
+            for (entity, guard, ..) in &guards {
                 if guard.owner == active {
                     field.roster.dismiss(&mut commands, entity);
                 }
@@ -777,12 +774,17 @@ fn tick_adventure(
             state.remaining_secs = (state.remaining_secs - time.delta_secs()).max(0.0);
             if state.remaining_secs <= 0.0 {
                 cleanup_battle(&mut commands, active, &dangers);
-                for (entity, guard, _) in &guards {
-                    if guard.owner == active {
-                        field.roster.dismiss(&mut commands, entity);
-                    }
+                let band = guards
+                    .iter()
+                    .filter(|(_, guard, ..)| guard.owner == active)
+                    .map(|(entity, .., at)| (entity, at))
+                    .chain(bosses.get(active).map(|at| (active, at)));
+                for (who, at) in band {
+                    let (at, dark) = (at.translation, Vec3::new(0.27, 0.22, 0.21));
+                    field.fx.smoke(at + Vec3::Y * 0.9, 1.5, 6, dark, 0.65);
+                    field.fx.ring_of_dust(at, 1.3, super::fx::DUST);
+                    field.roster.dismiss(&mut commands, who);
                 }
-                field.roster.dismiss(&mut commands, active);
                 state.active = None;
                 state.revision += 1;
             }
@@ -1248,6 +1250,7 @@ mod tests {
             .world_mut()
             .spawn((
                 EncounterGuard { owner: boss },
+                Transform::default(),
                 Enemy {
                     hp: 20.0,
                     max_hp: 20.0,

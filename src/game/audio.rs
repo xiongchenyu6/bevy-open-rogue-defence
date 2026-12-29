@@ -5,7 +5,7 @@ use super::bonds::DamageElement;
 use super::gate_feedback::GateImpact;
 use super::hero_abilities::UltimateCues;
 use super::hit_feedback::{HitFeedback, HitFeedbackSet, HitWeight};
-use super::{Autoplay, BossEnemy, DraftRoot, Projectile};
+use super::{BossEnemy, DraftRoot, Projectile};
 
 #[path = "audio_output_health.rs"]
 mod output_health;
@@ -113,7 +113,8 @@ struct AudioThrottle {
     ultimate: f32,
     boss: f32,
     previous_ultimate_serial: u64,
-    previous_crafting_revision: u32,
+    /// greater pieces of equipment that were forged so far
+    pieces: u32,
     melee: f32,
     melee_pending: [bool; 3],
 }
@@ -176,10 +177,7 @@ fn crowd_volume(base: f32, count: usize) -> f32 {
     base * (1.0 + 0.12 * (count.max(1) as f32).ln()).min(1.45)
 }
 
-fn start_ambient(mut commands: Commands, audio: Res<GameAudio>, autoplay: Option<Res<Autoplay>>) {
-    if autoplay.is_some() {
-        return;
-    }
+fn start_ambient(mut commands: Commands, audio: Res<GameAudio>) {
     commands.spawn((
         AudioPlayer::new(audio.ambient.clone()),
         AudioVoice::new(AudioChannel::Music, 0.36),
@@ -194,7 +192,6 @@ fn play_feedback(
     cues: Res<UltimateCues>,
     crafting: Option<Res<super::crafting::CraftingState>>,
     session: Option<Res<super::GameSession>>,
-    autoplay: Option<Res<Autoplay>>,
     bosses: Query<(), Added<BossEnemy>>,
     projectiles: Query<(), Added<Projectile>>,
     drafts: Query<(), Added<DraftRoot>>,
@@ -202,11 +199,11 @@ fn play_feedback(
     output: Option<Res<bevy::audio::AudioOutputStatus>>,
 ) {
     let melee = std::mem::take(&mut throttle.melee_pending);
-    let crafting_revision = crafting.as_ref().map_or(0, |state| state.revision);
-    if autoplay.is_some() || output.as_ref().is_some_and(|status| !status.is_available()) {
+    let pieces = crafting.map_or(0, |forge| forge.made());
+    if output.as_ref().is_some_and(|status| !status.is_available()) {
         // Consume cues while disconnected so recovery cannot replay old ultimates.
         throttle.previous_ultimate_serial = cues.serial;
-        throttle.previous_crafting_revision = crafting_revision;
+        throttle.pieces = pieces;
         return;
     }
     let delta = time.delta_secs();
@@ -226,10 +223,10 @@ fn play_feedback(
     if !bosses.is_empty() && ready(&mut throttle.boss, 0.35) {
         play_once(&mut commands, &audio.boss_spawn, 0.72);
     }
-    if crafting_revision != throttle.previous_crafting_revision {
+    if pieces > throttle.pieces {
         play_once(&mut commands, &audio.draft, 0.65);
     }
-    throttle.previous_crafting_revision = crafting_revision;
+    throttle.pieces = pieces;
     if !drafts.is_empty() {
         play_once(&mut commands, &audio.draft, 0.50);
     }
@@ -249,11 +246,10 @@ fn play_hit_feedback(
     audio: Res<GameAudio>,
     feedback: Res<HitFeedback>,
     gate: Option<Res<GateImpact>>,
-    autoplay: Option<Res<Autoplay>>,
     mut throttle: ResMut<HitAudioThrottle>,
     output: Option<Res<bevy::audio::AudioOutputStatus>>,
 ) {
-    if autoplay.is_some() || output.as_ref().is_some_and(|status| !status.is_available()) {
+    if output.as_ref().is_some_and(|status| !status.is_available()) {
         return;
     }
     throttle.tick(time.delta_secs());

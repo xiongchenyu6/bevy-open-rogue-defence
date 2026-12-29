@@ -116,58 +116,20 @@ pub struct Projectile {
 }
 
 #[derive(Component)]
-pub struct TimerText;
-
-#[derive(Component)]
-pub struct LevelText;
-
-#[derive(Component)]
-pub struct CoreBar;
-
-#[derive(Component)]
-pub struct XpBar;
-
-#[derive(Component)]
 pub struct DodgeButton;
-
-#[derive(Component)]
-pub struct DodgeButtonLabel;
 
 #[derive(Component)]
 pub struct BondDrawButton;
 
 #[derive(Component)]
-pub struct BondButtonLabel;
-
-#[derive(Component)]
 pub struct SkillDrawButton;
-
-#[derive(Component)]
-pub struct SkillDrawLabel;
 
 #[derive(Component)]
 pub struct EncounterButton;
 
+/// Starts or ends a series of challenges.
 #[derive(Component)]
-pub struct EncounterButtonLabel;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrialAction {
-    StartTower,
-    StartGold,
-    ToggleTowerAuto,
-    ToggleGoldAuto,
-    CancelAll,
-}
-
-#[derive(Component)]
-pub struct TrialButton(pub TrialAction);
-
-#[derive(Component)]
-pub struct TrialStatusText;
-
-#[derive(Component)]
-pub struct GoldChallengeStatusText;
+pub struct TrialButton(pub ChallengeKind);
 
 #[derive(Component)]
 pub struct DraftRoot;

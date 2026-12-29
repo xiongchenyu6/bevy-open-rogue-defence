@@ -7,6 +7,8 @@ use bevy::{prelude::*, transform::TransformSystems};
 pub(crate) const HALF_WIDTH: f32 = 4.9;
 /// Whoever is further from the middle than this stands outside the road, at one of the lairs.
 pub(crate) const PARAPET: f32 = 5.65;
+/// The ground of the lairs lies so high above the road.
+pub(crate) const LAIR_HEIGHT: f32 = 0.88;
 pub(crate) const HERO_RADIUS: f32 = 0.55;
 /// He stays in front of the door,
 pub const HERO_MIN_X: f32 = -3.6;
@@ -28,6 +30,11 @@ pub(crate) fn install(app: &mut App) {
             .in_set(HeroBoundarySet)
             .before(TransformSystems::Propagate),
     );
+}
+
+/// How high the ground is at a place.
+pub(crate) fn ground(at: Vec3) -> f32 {
+    if at.z < -PARAPET { LAIR_HEIGHT } else { 0.0 }
 }
 
 pub(crate) fn constrain(mut position: Vec3) -> Vec3 {

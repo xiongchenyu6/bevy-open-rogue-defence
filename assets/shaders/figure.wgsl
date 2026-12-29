@@ -85,10 +85,10 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     let high = mix(0.70, 1.0, smoothstep(0.0, 0.55, (in.world.y - feet.y) / feet.w));
     var colour = sheen * high * (shade * 0.72 + stage(1).rgb * key.w * lit * 0.85 + lamps(in.world, n));
     // paint gets no brighter than paint
-    colour = min(colour, 0.62 + 0.38 * (1.0 - exp((0.62 - colour) / 0.38)));
+    colour = min(colour, vec3(0.62)) + 0.38 * (1.0 - exp(-max(colour - 0.62, vec3(0.0)) / 0.38));
     // light from behind lifts them off the ground
     let to_viewer = normalize(view.world_from_view[2].xyz);
-    let rim = pow(1.0 - clamp(dot(n, to_viewer), 0.0, 1.0), 3.0) * smoothstep(-0.2, 0.7, dot(n, normalize(vec3(-0.55, 0.75, -0.35))));
+    let rim = pow(1.0 - clamp(dot(n, to_viewer), 0.0, 1.0), 2.4) * smoothstep(-0.2, 0.7, dot(n, normalize(vec3(-0.55, 0.75, -0.35))));
     colour += stage(4).rgb * rim * stage(4).w * (0.35 + 0.65 * clear);
     // what glows by itself
     colour += skin.rgb * (1.0 - skin.a) * state.z * (2.0 + 0.5 * sin(globals.time * 3.1 + state.w * 40.0));

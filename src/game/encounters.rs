@@ -69,21 +69,21 @@ impl EncounterId {
         self as usize
     }
 
-    /// Existing UI art; encounters carry no art of their own.
-    pub const fn icon(self) -> &'static str {
+    /// Its picture among the tiles.
+    pub const fn picture(self) -> &'static str {
         match self {
-            Self::BloodOath => "blood_array",
-            Self::IronBulwark => "tower",
-            Self::AllIn => "gold",
-            Self::TimberLevy => "wood",
-            Self::Bounty => "skull",
-            Self::EliteHunt => "hunter",
-            Self::Tempering => "skill",
-            Self::Baptism => "bond",
-            Self::ForcedMarch => "dodge",
-            Self::TreasureMap => "market",
-            Self::ArmoryDonation => "shield",
-            Self::FateReroll => "refresh",
+            Self::BloodOath => "blood_oath",
+            Self::IronBulwark => "iron_bulwark",
+            Self::AllIn => "all_in",
+            Self::TimberLevy => "timber_levy",
+            Self::Bounty => "bounty",
+            Self::EliteHunt => "elite_hunt",
+            Self::Tempering => "tempering",
+            Self::Baptism => "baptism",
+            Self::ForcedMarch => "forced_march",
+            Self::TreasureMap => "treasure_map",
+            Self::ArmoryDonation => "armory_donation",
+            Self::FateReroll => "fate_reroll",
         }
     }
 
@@ -862,7 +862,7 @@ mod tests {
                     );
                 }
             }
-            assert!(!id.icon().is_empty());
+            assert!(crate::game::kit::painted(id.picture()));
         }
     }
 

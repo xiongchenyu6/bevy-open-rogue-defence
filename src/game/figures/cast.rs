@@ -170,7 +170,6 @@ pub const CAST: &[Look] = &[
 
 /// Looks whose own body is not finished yet, and whose they wear until then.
 const BORROWED: &[(&str, &str)] = &[
-    ("storm_savant", "frost_oracle"),
     ("ember_ranger", "stone_warden"),
     ("tide_walker", "frost_oracle"),
     ("star_wagerer", "spirit_keeper"),
@@ -179,9 +178,6 @@ const BORROWED: &[(&str, &str)] = &[
     ("grove_artificer", "spirit_keeper"),
     ("solar_vanguard", "stone_warden"),
     ("void_reaper", "stone_warden"),
-    ("gnawling", "rift_sapper"),
-    ("shell_guard", "rift_sapper"),
-    ("void_caster", "rift_sapper"),
     ("core_rusher", "rift_sapper"),
     ("chanting_acolyte", "rift_sapper"),
     ("iron_colossus", "rift_sapper"),
@@ -203,8 +199,6 @@ const BORROWED: &[(&str, &str)] = &[
     ("tide_elemental", "frost_oracle"),
     ("ancestor_colossus", "stone_warden"),
     ("frost_wyrm", "frost_oracle"),
-    ("bolt_turret", "stone_warden"),
-    ("oath_banner", "stone_warden"),
 ];
 
 /// Name of the files in `assets/figures` that a look is drawn from.

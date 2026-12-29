@@ -48,7 +48,7 @@ pub(crate) enum DamageClass {
 
 /// Metadata carried by every hero-owned projectile. It deliberately contains
 /// no damage number, so combat remains the single source of truth for damage,
-/// death rewards, and the DPS meter.
+/// death rewards, and the [`super::DamageLedger`].
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DamageProfile {
     pub(crate) element: DamageElement,
@@ -62,6 +62,7 @@ pub(crate) struct DamageProfile {
     pub(crate) card_proc: bool,
     pub(crate) melee: bool,
     pub(crate) arrow: bool,
+    pub(crate) ultimate: bool,
 }
 
 impl DamageProfile {
@@ -79,6 +80,7 @@ impl DamageProfile {
             card_proc: false,
             melee: false,
             arrow: false,
+            ultimate: false,
         }
     }
 
@@ -92,6 +94,10 @@ impl DamageProfile {
     }
     pub(crate) const fn as_arrow(mut self) -> Self {
         self.arrow = true;
+        self
+    }
+    pub(crate) const fn as_ultimate(mut self) -> Self {
+        self.ultimate = true;
         self
     }
     pub(crate) const fn with_burn(mut self) -> Self {
@@ -639,9 +645,6 @@ impl BondRuntime {
     }
     pub(crate) fn distance_damage_multiplier(&self, distance: f32) -> f32 {
         1. + self.modifiers.distance_damage * (distance / 12.).clamp(0., 1.)
-    }
-    pub(crate) fn quiver_capacity(&self) -> u16 {
-        30 + self.modifiers.quiver_capacity
     }
     pub(crate) fn archery_active(&self) -> bool {
         self.archery_active

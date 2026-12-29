@@ -1,6 +1,10 @@
 //! Presentation-only readiness: installed explicitly by the windowed entry point.
 //! Recruitment owns its pause; this gate never changes the session pause flag.
-use super::{GameLanguage, HeroKind, RunSeed, SelectedHero};
+use super::{
+    GameLanguage,
+    kit::{self, Press, Shape, Tap},
+    localization::{UiFont, chapter_name},
+};
 use bevy::{
     asset::{LoadState, RecursiveDependencyLoadState, UntypedAssetId},
     prelude::*,
@@ -17,13 +21,10 @@ pub struct AssetReadiness {
     pub loaded: usize,
     pub total: usize,
     pub failed: usize,
-    pub(super) heroes: Vec<HeroKind>,
     required: Vec<UntypedAssetId>,
     failures: Vec<(UntypedAssetId, bevy::asset::AssetPath<'static>)>,
     retrying: bool,
     retry_paths: HashSet<bevy::asset::AssetPath<'static>>,
-    root: Option<Entity>,
-    drawn: Option<(usize, usize, usize, GameLanguage, bool, bool)>,
 }
 impl AssetReadiness {
     pub fn is_retrying(&self) -> bool {
@@ -48,9 +49,9 @@ impl Plugin for AssetReadinessPlugin {
                 (track_failures, retry, inspect)
                     .chain()
                     .in_set(AssetReadinessInputSet)
-                    .after(bevy::ui::UiSystems::Focus),
+                    .after(kit::Taps),
             )
-            .add_systems(PostUpdate, draw)
+            .add_systems(PostUpdate, draw.before(kit::Look))
             .configure_sets(
                 Update,
                 (super::combat::CombatSet, super::combat::SurvivalSet).run_if(combat_ready),
@@ -75,7 +76,6 @@ fn track_failures(
                 .any(|path| path.without_label() == event.path.without_label())
         {
             gate.retrying = false;
-            gate.drawn = None;
         }
         if !gate.failures.iter().any(|(id, _)| *id == event.id) {
             gate.failures.push((event.id, event.path.clone()));
@@ -85,13 +85,9 @@ fn track_failures(
 fn retry(
     server: Res<AssetServer>,
     mut gate: ResMut<AssetReadiness>,
-    buttons: Query<&Interaction, (With<RetryLoading>, Changed<Interaction>)>,
+    buttons: Query<&Tap, With<RetryLoading>>,
 ) {
-    if gate.retrying
-        || !buttons
-            .iter()
-            .any(|interaction| *interaction == Interaction::Pressed)
-    {
+    if gate.retrying || !buttons.iter().any(|tap| tap.0) {
         return;
     }
     let mut paths = HashSet::new();
@@ -129,7 +125,6 @@ fn retry(
     }
     gate.retry_paths = paths;
     gate.retrying = true;
-    gate.drawn = None;
 }
 fn failed(server: &AssetServer, id: UntypedAssetId) -> bool {
     server
@@ -142,50 +137,23 @@ fn failed(server: &AssetServer, id: UntypedAssetId) -> bool {
 fn inspect(
     server: Res<AssetServer>,
     needed: Res<Needed>,
-    art: Option<Res<super::hero::draft::DraftArt>>,
-    market_art: Option<Res<super::market::MarketArt>>,
     audio: Option<Res<super::audio::GameAudio>>,
-    font: Option<Res<super::localization::UiFont>>,
-    seed: Res<RunSeed>,
-    selected: Res<SelectedHero>,
-    buttons: Query<&super::hero::HeroChoiceButton>,
+    font: Option<Res<UiFont>>,
     mut gate: ResMut<AssetReadiness>,
 ) {
-    let mut heroes: Vec<_> = buttons.iter().map(|button| button.kind()).collect();
-    if heroes.is_empty() {
-        if selected.locked && gate.ready {
-            // Recruitment can finish only after the complete battle set is ready.
-            return;
-        }
-        heroes = if selected.locked {
-            vec![selected.kind]
-        } else {
-            super::hero::initial_offer_kinds(seed.0)
-        };
+    if gate.ready && !needed.is_changed() {
+        return;
     }
-    let (Some(art), Some(font)) = (art, font) else {
+    let Some(font) = font else {
         gate.ready = false;
         return;
     };
     // Anybody may appear during the expedition, so everybody has to be there.
     let mut ids: HashSet<_> = needed.0.values().flatten().map(|file| file.id()).collect();
-    for portrait in &art.portraits {
-        ids.insert(portrait.id().untyped());
-    }
     if let Some(audio) = audio {
         ids.extend(audio.required_ids());
     }
-    ids.insert(art.backdrop.id().untyped());
-    if let Some(market_art) = market_art {
-        for image in &market_art.0 {
-            ids.insert(image.id().untyped());
-        }
-    } else {
-        gate.ready = false;
-        return;
-    }
     ids.extend([&font.text, &font.title].map(|face| face.id().untyped()));
-    gate.heroes = heroes;
     gate.required = ids.into_iter().collect();
     gate.total = gate.required.len();
     gate.loaded = gate
@@ -203,132 +171,172 @@ fn inspect(
         gate.retrying = false;
     }
 }
+/// What stands on the page while everything is fetched; it is laid again when any of this changes.
+#[derive(Component, Clone, Copy, PartialEq)]
+struct Page {
+    shape: Shape,
+    language: GameLanguage,
+    stage: usize,
+    /// something did not arrive
+    broken: bool,
+    /// our own faces are there
+    faces: bool,
+}
+
+/// Grows with what has arrived.
+#[derive(Component)]
+struct Bar;
+
+#[expect(clippy::too_many_arguments, reason = "everything the page speaks of")]
 fn draw(
     mut commands: Commands,
-    mut gate: ResMut<AssetReadiness>,
+    gate: Res<AssetReadiness>,
     server: Res<AssetServer>,
-    font: Option<Res<super::localization::UiFont>>,
+    font: Option<Res<UiFont>>,
     language: Res<GameLanguage>,
+    shape: Res<Shape>,
     menu: Res<super::CampaignMenu>,
-    roots: Query<(), With<LoadingRoot>>,
+    run: Res<super::CampaignRun>,
+    pages: Query<(Entity, &Page)>,
+    mut bars: Query<&mut Node, With<Bar>>,
 ) {
-    if gate.root.is_some_and(|root| !roots.contains(root)) {
-        gate.root = None;
-        gate.drawn = None;
-    }
-    if gate.ready || menu.0 {
-        if let Some(root) = gate.root.take() {
-            commands.entity(root).despawn();
+    let page = (!gate.ready && !menu.0).then(|| Page {
+        shape: *shape,
+        language: *language,
+        stage: run.stage,
+        broken: gate.failed > 0 && !gate.retrying,
+        faces: font.as_ref().is_some_and(|font| {
+            [&font.text, &font.title]
+                .iter()
+                .all(|face| server.is_loaded_with_dependencies(face.id()))
+        }),
+    });
+    let mut stands = false;
+    for (entity, old) in &pages {
+        if Some(*old) == page {
+            stands = true;
+        } else {
+            commands.entity(entity).despawn();
         }
-        gate.drawn = None;
+    }
+    let part = gate.loaded as f32 / gate.total.max(1) as f32;
+    for mut bar in &mut bars {
+        let width = percent(100.0 * part);
+        if bar.width != width {
+            bar.width = width;
+        }
+    }
+    let Some(page) = page.filter(|_| !stands) else {
         return;
-    }
-    let font_ready = font
-        .as_ref()
-        .is_some_and(|font| server.is_loaded_with_dependencies(font.text.id()));
-    let signature = (
-        gate.loaded,
-        gate.total,
-        gate.failed,
-        *language,
-        font_ready,
-        gate.retrying,
-    );
-    if gate.drawn == Some(signature) {
-        return;
-    }
-    if let Some(root) = gate.root.take() {
-        commands.entity(root).despawn();
-    }
-    // Bevy's embedded default font supplies English before the external font loads.
-    let copy_language = if font_ready {
-        *language
+    };
+    let shape = page.shape;
+    commands
+        .spawn((page, Name::new("Expedition loading"), kit::veil(1000)))
+        .insert(BackgroundColor(Color::srgb(0.02, 0.03, 0.05)))
+        .with_children(|root| {
+            root.spawn((
+                ImageNode::new(server.load(super::campaign::still(page.stage))),
+                kit::Cover {
+                    focus: Vec2::new(0.42, 0.5),
+                    drift: 0.06,
+                },
+                kit::filled(),
+                Pickable::IGNORE,
+            ));
+            root.spawn((
+                kit::filled(),
+                BackgroundGradient::from(LinearGradient::to_top(vec![
+                    ColorStop::percent(Color::srgba(0.02, 0.03, 0.05, 0.96), 0),
+                    ColorStop::percent(Color::srgba(0.02, 0.03, 0.05, 0.75), 30),
+                    ColorStop::percent(Color::srgba(0.02, 0.03, 0.05, 0.12), 75),
+                ])),
+                Pickable::IGNORE,
+            ));
+            let edge = shape.pick(54.0, 26.0, 20.0);
+            root.spawn(Node {
+                ..kit::at(px(edge), px(edge), auto(), px(edge))
+            })
+            .with_children(|foot| {
+                foot.spawn(Node {
+                    width: percent(100),
+                    max_width: px(620),
+                    ..kit::column(shape.pick(12.0, 8.0, 12.0))
+                })
+                .with_children(|column| below(column, &page));
+            });
+        });
+}
+
+/// The name of the gate, how far everything is, and a rule to read meanwhile, or what went wrong.
+fn below(column: &mut ChildSpawnerCommands, page: &Page) {
+    let (shape, language) = (page.shape, page.language);
+    // Without our own faces only the plain one of the engine is left, and it knows no Chinese.
+    let spoken = if page.faces {
+        language
     } else {
         GameLanguage::English
     };
-    let status = if gate.failed > 0 && !gate.retrying {
-        copy_language.pick(
-            "Some expedition assets could not be loaded. Restore the game files and retry.",
-            "部分远征资源无法加载。请恢复游戏文件后重试。",
-        )
-    } else {
-        copy_language.pick("Preparing expedition", "正在准备远征")
-    };
-    let root = commands
+    if page.faces {
+        column.spawn((
+            kit::title(
+                chapter_name(language, page.stage),
+                shape.pick(46.0, 28.0, 34.0),
+                kit::GOLD,
+            ),
+            kit::lifted(),
+        ));
+    }
+    column
         .spawn((
-            LoadingRoot,
-            Name::new("Expedition loading"),
-            GlobalZIndex(1000),
-            crate::game::controller_input::ControllerScope(1000),
             Node {
-                position_type: PositionType::Absolute,
                 width: percent(100),
-                height: percent(100),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: px(18),
-                padding: UiRect::all(px(24)),
+                height: px(5),
+                border_radius: BorderRadius::MAX,
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.015, 0.025, 0.045)),
+            BackgroundColor(kit::LINE),
         ))
-        .with_children(|panel| {
-            loading_text(
-                panel,
-                format!("{status}\n{} / {}", gate.loaded, gate.total),
-                font_ready,
-                font.as_deref(),
-            );
-            if gate.failed > 0 && !gate.retrying {
-                panel
-                    .spawn((
-                        Button,
-                        RetryLoading,
-                        Name::new("Retry loading"),
-                        Node {
-                            min_height: px(48),
-                            padding: UiRect::all(px(16)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.3, 0.23, 0.08)),
-                    ))
-                    .with_children(|button| {
-                        loading_text(
-                            button,
-                            copy_language.pick("Retry loading", "重试加载").into(),
-                            font_ready,
-                            font.as_deref(),
-                        )
-                    });
-            }
-        })
-        .id();
-    gate.root = Some(root);
-    gate.drawn = Some(signature);
-}
-#[derive(Component)]
-struct LoadingRoot;
-fn loading_text(
-    parent: &mut ChildSpawnerCommands,
-    copy: String,
-    ready: bool,
-    font: Option<&super::localization::UiFont>,
-) {
-    let mut text_font = TextFont {
-        font_size: FontSize::Px(20.),
-        ..default()
-    };
-    if ready && let Some(font) = font {
-        text_font.font = font.text.clone().into();
+        .with_child((
+            Bar,
+            Node {
+                width: px(0),
+                height: percent(100),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BackgroundColor(kit::GOLD),
+        ));
+    let size = shape.pick(18.0, 14.0, 16.0);
+    if page.broken {
+        let text = spoken.pick(
+            "Some files of the game did not arrive.",
+            "部分游戏文件未能载入。",
+        );
+        let again = spoken.pick("Try again", "重试");
+        let mut line = column.spawn(kit::words(text, size, kit::PAPER));
+        if !page.faces {
+            line.insert(LoadingFallback);
+        }
+        let button = kit::button(
+            column,
+            Press::Gold,
+            if page.faces { again } else { "" },
+            None,
+            Node {
+                align_self: AlignSelf::Start,
+                min_width: px(170),
+                ..default()
+            },
+            (RetryLoading, Name::new("Retry loading")),
+        );
+        if !page.faces {
+            let label = (LoadingFallback, kit::words(again, size, kit::PAPER));
+            column.commands().entity(button).with_child(label);
+        }
+    } else if page.faces {
+        let rules = super::onboarding::rules(language);
+        kit::prose(column, rules[page.stage % rules.len()].1, size, kit::PAPER);
     }
-    parent.spawn((
-        LoadingFallback,
-        Text::new(copy),
-        text_font,
-        TextColor(Color::WHITE),
-        Pickable::IGNORE,
-    ));
 }
 
 #[cfg(test)]
@@ -485,10 +493,7 @@ mod tests {
         app.update(); // Consume initial failure message before starting the attempt.
         app.world_mut().resource_mut::<AssetReadiness>().required = vec![id];
         io_gate.open.store(false, Ordering::SeqCst);
-        let button = app
-            .world_mut()
-            .spawn((RetryLoading, Interaction::Pressed))
-            .id();
+        let button = app.world_mut().spawn((RetryLoading, Tap(true))).id();
         app.update();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while io_gate.reads.load(Ordering::SeqCst) < 2 {
@@ -503,17 +508,16 @@ mod tests {
             assert!(failed(app.world().resource::<AssetServer>(), id));
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        app.world_mut().entity_mut(button).insert(Interaction::None);
+        app.world_mut().entity_mut(button).insert(Tap(false));
         app.update();
-        app.world_mut()
-            .entity_mut(button)
-            .insert(Interaction::Pressed);
+        app.world_mut().entity_mut(button).insert(Tap(true));
         app.update();
         assert_eq!(
             io_gate.reads.load(Ordering::SeqCst),
             2,
             "fresh repeated click cannot start another read while pending"
         );
+        app.world_mut().entity_mut(button).insert(Tap(false));
         io_gate.release(); // The still-missing file produces a genuinely new failure.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while app.world().resource::<AssetReadiness>().is_retrying() {
@@ -525,11 +529,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         std::fs::write(dir.join("held.readyfixture"), b"recovered").unwrap();
-        app.world_mut().entity_mut(button).insert(Interaction::None);
+        app.world_mut().entity_mut(button).insert(Tap(false));
         app.update();
-        app.world_mut()
-            .entity_mut(button)
-            .insert(Interaction::Pressed);
+        app.world_mut().entity_mut(button).insert(Tap(true));
         app.update();
         wait_for(&mut app, id, true);
         assert_eq!(
@@ -618,7 +620,7 @@ mod tests {
         });
         std::fs::write(dir.join("restored.readyfixture"), b"restored").unwrap();
         std::fs::write(dir.join("child.readyfixture"), b"child restored").unwrap();
-        app.world_mut().spawn((RetryLoading, Interaction::Pressed));
+        app.world_mut().spawn((RetryLoading, Tap(true)));
         wait_for(&mut app, id, true);
         wait_for(&mut app, parent.id().untyped(), true);
         assert!(app.world().resource::<super::super::GameSession>().paused);

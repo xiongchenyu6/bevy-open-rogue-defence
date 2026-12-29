@@ -1,18 +1,16 @@
-use bevy::{prelude::*, window::PrimaryWindow};
+//! The black market: what it has on offer, what it costs, and what a purchase does. Its stall is
+//! built in `market/stall.rs`.
+use bevy::prelude::*;
 
 use super::combat::SurvivalSet;
 use super::content::Rarity as BuildRarity;
-use super::mobile_layout::hud_metrics;
-use super::rarity::rarity_color;
-use super::{Autoplay, GameLanguage, GameSession, HeroVitals, PlayerBuild, RunRng};
+use super::crafting::{CraftingState, RecipeId};
+use super::hud::Herald;
+use super::kit;
+use super::{GameLanguage, GameSession, HeroVitals, PlayerBuild, RunRng};
 
-#[path = "market/comparison.rs"]
-mod comparison;
-#[path = "market/presentation.rs"]
-mod presentation;
-
-#[derive(Resource, Default)]
-pub(crate) struct MarketArt(pub [Handle<Image>; 2]);
+mod stall;
+use stall::Deal;
 
 pub struct MarketPlugin;
 
@@ -22,42 +20,37 @@ pub(crate) struct MarketSet;
 impl Plugin for MarketPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GameLanguage>()
+            .init_resource::<super::ControlScheme>()
+            .init_resource::<kit::Shape>()
+            .init_resource::<CraftingState>()
             .init_resource::<MarketState>()
             .init_resource::<MarketEffects>()
-            .init_resource::<MarketArt>()
-            .init_resource::<presentation::ShopPreview>()
-            .add_systems(Startup, setup_market)
+            .add_systems(Startup, lay_in_stock)
             .add_systems(
                 Update,
                 (
                     maintain_market_stock,
-                    presentation::select_preview,
-                    handle_market_actions,
+                    act,
+                    super::crafting::forge,
                     tick_market_effects,
                     tick_market_notice,
-                    apply_market_layout,
-                    update_market_ui,
-                    presentation::update_visuals,
-                    update_market_tooltip,
-                    refresh_market_language,
+                    stall::lay,
+                    stall::show,
                 )
                     .chain()
                     .in_set(MarketSet)
                     .before(SurvivalSet)
-                    .before(super::bonds::BondSet)
-                    .before(super::ui::update_resource_counters),
+                    .before(super::bonds::BondSet),
             );
     }
 }
 
-const MARKET_UNLOCK_AT: f32 = 180.0;
+pub(crate) const MARKET_UNLOCK_AT: f32 = 180.0;
 const STOCK_INTERVAL: f32 = 180.0;
 // The current public match footage shows five stock rows before any equipment
 // is purchased. All five are always visible; MarketBadge is valuable for its
 // price reduction instead of fabricating a sixth row outside the observed UI.
 const OFFER_COUNT: usize = 5;
-const AUTOPLAY_MAX_PURCHASES_PER_GENERATION: usize = 2;
-const AUTOPLAY_KILL_RESERVE: u32 = 100;
 const REFRESH_COSTS: [u32; 4] = [60, 80, 100, 120];
 const MARKET_LEVEL_COUNT: u8 = 5;
 const FATAL_RECOVERY_RATIO: f32 = 0.35;
@@ -66,8 +59,7 @@ const LAST_OATH_EMPOWERMENT_SECONDS: f32 = 8.0;
 const LAST_OATH_DAMAGE_MULTIPLIER: f32 = 1.50;
 const WORLD_ANCHOR_CONTROL_GUARD_SECONDS: f32 = 1.0;
 const GUARDIAN_INTERCEPT_COOLDOWN_SECONDS: f32 = 30.0;
-const MARKET_COMPACT_TOGGLE_WIDTH: f32 = 96.0;
-const MARKET_COMPACT_TOGGLE_HEIGHT: f32 = 52.0;
+const NOTICE_SECONDS: f32 = 3.5;
 
 // Public footage exposes these exact odds for market levels 1 through 5.
 // Columns are White, Blue, Purple, Orange and Red.
@@ -201,78 +193,34 @@ pub(crate) enum MarketItem {
 }
 
 impl MarketItem {
-    pub(crate) fn image_node(self, assets: &AssetServer) -> ImageNode {
-        // Reuse the retained request even after failure. Calling load every UI
-        // update would silently retry and race the explicit loading Retry flow.
-        let path = "ui/market/equipment-atlas.png";
-        let image = assets.get_handle(path).unwrap_or_else(|| assets.load(path));
-        ImageNode {
-            rect: Some(self.art_rect()),
-            ..ImageNode::new(image)
+    /// The name of its picture.
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::CorePatch => "core_patch",
+            Self::SkillTuner => "skill_tuner",
+            Self::BondCompass => "bond_compass",
+            Self::SlowHourglass => "slow_hourglass",
+            Self::RevivalSeed => "revival_seed",
+            Self::SerratedDisc => "serrated_disc",
+            Self::ArcLens => "arc_lens",
+            Self::HardenedPlate => "hardened_plate",
+            Self::SpiritDrum => "spirit_drum",
+            Self::WindBoots => "wind_boots",
+            Self::EchoCore => "echo_core",
+            Self::EmberHeart => "ember_heart",
+            Self::StormCoil => "storm_coil",
+            Self::FrostMirror => "frost_mirror",
+            Self::ThreefoldRelic => "threefold_relic",
+            Self::BloodContract => "blood_contract",
+            Self::MarketBadge => "market_badge",
+            Self::GuardianSeed => "guardian_seed",
+            Self::AscendantCrown => "ascendant_crown",
+            Self::ChaosDie => "chaos_die",
+            Self::WorldAnchor => "world_anchor",
+            Self::LegionStandard => "legion_standard",
+            Self::PrismaticEngine => "prismatic_engine",
+            Self::LastOath => "last_oath",
         }
-    }
-
-    fn art_rect(self) -> Rect {
-        let index = match self {
-            Self::CorePatch => 0,
-            Self::SkillTuner => 1,
-            Self::BondCompass => 2,
-            Self::SlowHourglass => 3,
-            Self::RevivalSeed => 4,
-            Self::SerratedDisc => 5,
-            Self::ArcLens => 6,
-            Self::HardenedPlate => 7,
-            Self::SpiritDrum => 8,
-            Self::WindBoots => 9,
-            Self::EchoCore => 10,
-            Self::EmberHeart => 11,
-            Self::StormCoil => 12,
-            Self::FrostMirror => 13,
-            Self::ThreefoldRelic => 14,
-            Self::BloodContract => 15,
-            Self::MarketBadge => 16,
-            Self::GuardianSeed => 17,
-            Self::AscendantCrown => 18,
-            Self::ChaosDie => 19,
-            Self::WorldAnchor => 20,
-            Self::LegionStandard => 21,
-            Self::PrismaticEngine => 22,
-            Self::LastOath => 23,
-        };
-        const RECTS: [[f32; 4]; 24] = [
-            [11., 11., 277., 250.],
-            [330., 8., 490., 251.],
-            [533., 7., 757., 251.],
-            [815., 5., 987., 250.],
-            [1036., 10., 1244., 247.],
-            [1279., 18., 1521., 238.],
-            [20., 263., 241., 508.],
-            [268., 263., 518., 504.],
-            [523., 264., 763., 501.],
-            [775., 260., 1019., 505.],
-            [1062., 260., 1239., 507.],
-            [1302., 259., 1508., 509.],
-            [24., 520., 244., 763.],
-            [276., 512., 490., 768.],
-            [515., 525., 760., 754.],
-            [781., 513., 1015., 766.],
-            [1037., 512., 1266., 766.],
-            [1294., 511., 1513., 766.],
-            [10., 783., 257., 1003.],
-            [286., 788., 488., 1007.],
-            [514., 770., 749., 1021.],
-            [774., 769., 1019., 1020.],
-            [1034., 776., 1269., 1013.],
-            [1346., 769., 1526., 1011.],
-        ];
-        let [left, top, right, bottom] = RECTS[index];
-        Rect::from_corners(Vec2::new(left, top), Vec2::new(right, bottom))
-    }
-
-    pub(crate) fn art_size(self, max: f32) -> Vec2 {
-        // The atlas illustrations have different proportions and nonuniform bounds.
-        let size = self.art_rect().size();
-        size * (max / size.max_element())
     }
 
     pub(crate) fn name(self, language: GameLanguage) -> &'static str {
@@ -350,14 +298,6 @@ impl MarketItem {
         self.equipment_index().is_none()
     }
 
-    fn tag(self) -> &'static str {
-        self.build_rarity().label()
-    }
-
-    fn color(self) -> Color {
-        rarity_color(self.build_rarity())
-    }
-
     /// Keep the observed five internal stock bands while presenting the same
     /// four build tiers used by heroes, skills and bonds.
     pub(crate) fn build_rarity(self) -> BuildRarity {
@@ -371,71 +311,89 @@ impl MarketItem {
 
     pub(crate) fn effect_text(self, language: GameLanguage) -> &'static str {
         let (english, chinese) = match self {
-            Self::CorePatch => ("restore 200 gate integrity", "城门耐久+200"),
-            Self::SkillTuner => ("+1 skill refresh charge", "技能刷新次数+1"),
-            Self::BondCompass => (
-                "next bond draft favors strongest bond",
-                "下次羁绊偏向最高进度",
+            Self::CorePatch => ("The gate regains 200 life.", "城门恢复 200 点耐久。"),
+            Self::SkillTuner => (
+                "One more chance to deal other cards.",
+                "多一次更换卡牌的机会。",
             ),
-            Self::SlowHourglass => ("all enemies -50% speed for 15s", "敌人减速50%，持续15秒"),
-            Self::RevivalSeed => ("prevent the next fatal defeat", "抵消下一次致命失败"),
+            Self::BondCompass => (
+                "The next bond draft leans towards the bond you have most of.",
+                "下一次羁绊抽取偏向进度最高的羁绊。",
+            ),
+            Self::SlowHourglass => (
+                "All enemies move at 50% speed for 15 s.",
+                "所有敌人移动速度降低 50%，持续 15 秒。",
+            ),
+            Self::RevivalSeed => (
+                "The next deadly blow leaves you with 35% of your life.",
+                "抵消下一次致命伤害，并保留 35% 生命。",
+            ),
             Self::SerratedDisc => (
-                "+22% attack, +3 armor penetration; attacks splash",
-                "攻击+22%，物理穿透+3点；普攻溅射",
+                "+22% attack, +3 armor pierced. Basic attacks splash for 30%.",
+                "攻击力 +22%，护甲穿透 +3。普通攻击造成 30% 溅射。",
             ),
             Self::ArcLens => (
-                "+18% spell range, +10% spell power, +10% spell penetration",
-                "法术范围+18%，威力+10%，法术穿透+10%",
+                "+18% spell radius, +10% spell power, +10% resistance pierced.",
+                "法术范围 +18%，法术强度 +10%，法术穿透 +10%。",
             ),
-            Self::HardenedPlate => ("+6 armor, +20% maximum health", "护甲+6，最大生命+20%"),
-            Self::SpiritDrum => ("+25% summon attack speed", "召唤物攻速+25%"),
+            Self::HardenedPlate => ("+6 armor, +20% life.", "护甲 +6，最大生命 +20%。"),
+            Self::SpiritDrum => ("Summons strike 25% faster.", "召唤物攻击速度 +25%。"),
             Self::WindBoots => (
-                "+15% move speed, -15% dodge cooldown, +8% evasion",
-                "移速+15%，闪避冷却-15%，闪避率+8%",
+                "+15% speed, +8% evasion, and you can dodge 15% sooner.",
+                "移动速度 +15%，闪避率 +8%，闪避冷却 -15%。",
             ),
             Self::EchoCore => (
-                "20% chance to echo skills at 45%",
-                "技能20%概率以45%效果回响",
+                "Every spell has a 20% chance to echo at 45% strength.",
+                "技能有 20% 概率以 45% 威力回响。",
             ),
             Self::EmberHeart => (
-                "+8% critical chance; burns can critically strike",
-                "暴击率+8%；燃烧可以暴击",
+                "+8% critical chance. Burns can be critical too.",
+                "暴击率 +8%，燃烧伤害也可以暴击。",
             ),
-            Self::StormCoil => ("every 5th attack chains lightning", "每5次攻击触发连锁闪电"),
+            Self::StormCoil => (
+                "Every 5th basic attack sends out chain lightning.",
+                "每第 5 次普通攻击释放连锁闪电。",
+            ),
             Self::FrostMirror => (
-                "frozen deaths create an ice burst",
-                "冻结敌人死亡时触发冰爆",
+                "Enemies that die frozen burst into ice.",
+                "冻结的敌人死亡时爆发寒冰。",
             ),
             Self::ThreefoldRelic => (
-                "attack, spell and summon empower each other",
-                "攻击、法术、召唤互相强化",
+                "Attacks, spells and summons strengthen each other by 12%.",
+                "攻击、法术与召唤互相强化 12%。",
             ),
             Self::BloodContract => (
-                "+40% low-health damage, +5% leech",
-                "低生命伤害+40%，吸血+5%",
+                "+5% lifesteal. Below half your life you deal 40% more damage.",
+                "吸血 +5%。生命低于一半时伤害 +40%。",
             ),
-            Self::MarketBadge => ("-20% market prices", "黑市价格-20%"),
-            Self::GuardianSeed => ("+1 gate/sec; intercept every 30s", "城门每秒+1；每30秒拦截"),
+            Self::MarketBadge => ("Everything here costs 20% less.", "黑市价格降低 20%。"),
+            Self::GuardianSeed => (
+                "The gate regains 1 life a second, and every 30 s it shrugs off a blow.",
+                "城门每秒恢复 1 点耐久，每 30 秒抵挡一次攻击。",
+            ),
             Self::AscendantCrown => (
-                "top skill gains rank 6 and +30% power",
-                "最高技能升至6级，威力+30%",
+                "Your highest skill rises above its limit to rank 6 and gains 30% power.",
+                "等级最高的技能突破上限升至 6 级，威力 +30%。",
             ),
-            Self::ChaosDie => ("damage rolls 0.7x / 1.0x / 1.8x", "伤害随机为0.7/1.0/1.8倍"),
+            Self::ChaosDie => (
+                "Every hit rolls for 0.7, 1.0 or 1.8 times its damage.",
+                "每次伤害随机变为 0.7、1.0 或 1.8 倍。",
+            ),
             Self::WorldAnchor => (
-                "bosses move -15%; dodge grants control guard",
-                "首领移速-15%；闪避抗控制",
+                "Bosses are 15% slower. Nothing can stun you for 1 s after a dodge.",
+                "首领移动速度 -15%。闪避后 1 秒内免疫控制。",
             ),
             Self::LegionStandard => (
-                "+1 summon cap, +30% inherited stats",
-                "召唤上限+1，继承属性+30%",
+                "One more summon, and all of them take 30% more of your strength.",
+                "召唤上限 +1，召唤物继承属性 +30%。",
             ),
             Self::PrismaticEngine => (
-                "+80% elemental aftereffects and +40% area",
-                "元素持续与连锁伤害+80%，范围+40%",
+                "Fire, frost and lightning do 80% more after the hit and reach 40% further.",
+                "元素的持续与连锁伤害 +80%，范围 +40%。",
             ),
             Self::LastOath => (
-                "negate one fatal hit; empower for 8s",
-                "抵消一次致命伤；强化8秒",
+                "Saves you once from a deadly blow. For 8 s after it you deal 50% more damage.",
+                "抵消一次致命伤害，之后 8 秒内伤害 +50%。",
             ),
         };
         language.pick(english, chinese)
@@ -574,26 +532,18 @@ impl MarketOffer {
     };
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct AutoplayPurchasePlan {
-    index: usize,
-    item: MarketItem,
-}
-
 #[derive(Resource)]
-struct MarketState {
+pub(crate) struct MarketState {
     offers: [MarketOffer; OFFER_COUNT],
     marked: [Option<MarketItem>; OFFER_COUNT],
     level: u8,
     manual_refreshes: u32,
     next_stock_at: f32,
     stock_generation: u32,
-    autoplay_planned_generation: Option<u32>,
-    autoplay_plan: [Option<AutoplayPurchasePlan>; AUTOPLAY_MAX_PURCHASES_PER_GENERATION],
-    autoplay_purchases_generation: u8,
     open: bool,
     paused_by_market: bool,
-    notice: [String; 2],
+    /// what has just happened at the stall
+    notice: String,
     notice_timer: f32,
 }
 
@@ -611,18 +561,59 @@ impl Default for MarketState {
             manual_refreshes: 0,
             next_stock_at: MARKET_UNLOCK_AT + STOCK_INTERVAL,
             stock_generation: 0,
-            autoplay_planned_generation: None,
-            autoplay_plan: [None; AUTOPLAY_MAX_PURCHASES_PER_GENERATION],
-            autoplay_purchases_generation: 0,
             open: false,
             paused_by_market: false,
-            notice: [String::new(), String::new()],
+            notice: String::new(),
             notice_timer: 0.0,
         }
     }
 }
 
 impl MarketState {
+    /// Seconds until the traders come.
+    pub(crate) fn closed_for(&self, session: &GameSession) -> f32 {
+        (MARKET_UNLOCK_AT - session.elapsed).max(0.0)
+    }
+
+    /// He stands at the stall.
+    pub(crate) fn open(&self) -> bool {
+        self.open
+    }
+
+    /// What is on offer, what it costs him, and whether it is set aside.
+    pub(crate) fn goods(
+        &self,
+        effects: &MarketEffects,
+    ) -> impl Iterator<Item = (MarketItem, u32, bool)> {
+        self.offers.iter().zip(&self.marked).map(|(offer, marked)| {
+            let price = discounted_cost(offer.item.price(), effects);
+            (offer.item, price, *marked == Some(offer.item))
+        })
+    }
+
+    /// What the cheapest thing on offer costs that he does not have yet.
+    pub(crate) fn cheapest(&self, effects: &MarketEffects) -> Option<u32> {
+        self.offers
+            .iter()
+            .filter(|offer| !effects.owns(offer.item))
+            .map(|offer| discounted_cost(offer.item.price(), effects))
+            .min()
+    }
+
+    /// Says what has happened: at the stall if he stands there, over the battle otherwise.
+    pub(crate) fn tell(&mut self, herald: Option<&mut Herald>, what: String, more: &str) {
+        if self.open {
+            self.notice = if more.is_empty() {
+                what
+            } else {
+                format!("{what}: {more}")
+            };
+            self.notice_timer = NOTICE_SECONDS;
+        } else if let Some(herald) = herald {
+            herald.say(what, more, kit::GOLD);
+        }
+    }
+
     fn refresh_price(&self, effects: &MarketEffects) -> u32 {
         let tier = (self.manual_refreshes as usize).min(REFRESH_COSTS.len() - 1);
         discounted_cost(REFRESH_COSTS[tier], effects)
@@ -724,30 +715,37 @@ impl Default for MarketEffects {
     }
 }
 
+/// The names of everything the commander carries.
+fn possessions(effects: &MarketEffects, forge: &CraftingState) -> Vec<&'static str> {
+    (effects.equipment().into_iter().map(MarketItem::id))
+        .chain(forge.equipment().into_iter().map(RecipeId::id))
+        .collect()
+}
+
+pub fn equipment(world: &World) -> Vec<&'static str> {
+    possessions(world.resource(), world.resource())
+}
+
 impl MarketEffects {
     pub(crate) fn equipment(&self) -> Vec<MarketItem> {
         ALL_EQUIPMENT
             .iter()
             .copied()
-            .filter(|item| {
-                self.owns(*item)
-                    && item
-                        .equipment_index()
-                        .is_some_and(|index| self.consumed_equipment & (1 << index) == 0)
-            })
+            .filter(|item| self.has(*item))
             .collect()
+    }
+    /// Owned and not yet part of something greater.
+    pub(crate) fn has(&self, item: MarketItem) -> bool {
+        item.equipment_index().is_some_and(|index| {
+            (self.owned_equipment & !self.consumed_equipment) & (1 << index) != 0
+        })
     }
     pub(crate) fn consume_equipment(&mut self, item: MarketItem) {
         if let Some(index) = item.equipment_index() {
             self.consumed_equipment |= 1 << index;
         }
     }
-    pub(crate) fn apply_crafting_bonus(
-        &mut self,
-        recipe: super::crafting::RecipeId,
-        vitals: &mut HeroVitals,
-    ) {
-        use super::crafting::RecipeId;
+    pub(crate) fn apply_crafting_bonus(&mut self, recipe: RecipeId, vitals: &mut HeroVitals) {
         match recipe {
             RecipeId::Bloodreaver => {
                 self.physical_penetration += 3.0;
@@ -1005,228 +1003,22 @@ impl MarketEffects {
     }
 }
 
+/// Opens the market.
 #[derive(Component)]
-struct MarketOfferButton(usize);
+pub(crate) struct MarketButton;
 
-#[derive(Component)]
-struct MarketOfferRow;
-
-#[derive(Component)]
-struct MarketOfferGrid;
-
-#[derive(Component)]
-struct MarketHeader;
-
-#[derive(Component)]
-struct MarketOfferLabel(usize);
-
-#[derive(Component)]
-struct MarketMarkButton(usize);
-
-#[derive(Component)]
-struct MarketMarkLabel(usize);
-
-#[derive(Component)]
-struct MarketRefreshButton;
-
-#[derive(Component)]
-struct MarketRefreshLabel;
-
-#[derive(Component)]
-struct MarketWalletLabel;
-
-#[derive(Component)]
-struct MarketPanel;
-
-#[derive(Component)]
-struct MarketToggleButton;
-
-#[derive(Component)]
-struct MarketToggleLabel;
-
-#[derive(Component)]
-struct MarketTooltip;
-
-#[derive(Component)]
-struct MarketTooltipText;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct MarketLayout {
-    compact: bool,
-    portrait: bool,
-    safe_x: f32,
-    safe_y: f32,
-    toggle_right: f32,
-    toggle_width: f32,
-    toggle_height: f32,
-}
-
-fn market_layout(width: f32, height: f32) -> MarketLayout {
-    let metrics = hud_metrics(width, height);
-    if let Some(toolbar) = super::mobile_layout::portrait_toolbar(width, height) {
-        MarketLayout {
-            compact: true,
-            portrait: true,
-            safe_x: metrics.safe_x,
-            safe_y: metrics.safe_y,
-            toggle_right: toolbar.right_right,
-            toggle_width: 44.0,
-            toggle_height: 44.0,
-        }
-    } else if metrics.compact {
-        MarketLayout {
-            compact: true,
-            portrait: false,
-            safe_x: metrics.safe_x,
-            safe_y: metrics.safe_y,
-            toggle_right: metrics.safe_x + 164.0,
-            toggle_width: MARKET_COMPACT_TOGGLE_WIDTH,
-            toggle_height: MARKET_COMPACT_TOGGLE_HEIGHT,
-        }
-    } else {
-        MarketLayout {
-            compact: false,
-            portrait: false,
-            safe_x: 18.0,
-            safe_y: 18.0,
-            toggle_right: 18.0,
-            toggle_width: 96.0,
-            toggle_height: 48.0,
-        }
-    }
-}
-
-#[test]
-fn portrait_market_entry_fits_second_toolbar_column() {
-    for (width, height) in [(390., 844.), (375., 667.)] {
-        let layout = market_layout(width, height);
-        let toolbar = super::mobile_layout::portrait_toolbar(width, height).unwrap();
-        assert!(layout.portrait);
-        assert_eq!(
-            (
-                layout.toggle_right,
-                layout.toggle_width,
-                layout.toggle_height
-            ),
-            (toolbar.right_right, 44., 44.)
-        );
-        let rect = toolbar.rect(width, false, 176., 44.);
-        let primary_right = hud_metrics(width, height).safe_x + 220.;
-        assert!(rect.min.x > primary_right);
-        assert!(
-            rect.intersect(toolbar.rect(width, true, 124., 140.))
-                .is_empty()
-        );
-    }
-    for (width, height) in [(667., 375.), (1280., 720.)] {
-        assert!(!market_layout(width, height).portrait);
-    }
-}
-
-fn setup_market(
-    mut commands: Commands,
-    assets: Option<Res<AssetServer>>,
-    language: Res<GameLanguage>,
+fn lay_in_stock(
     mut state: ResMut<MarketState>,
     effects: Res<MarketEffects>,
-
     mut rng: ResMut<RunRng>,
 ) {
-    if let Some(server) = assets.as_deref() {
-        commands.insert_resource(MarketArt([
-            server.load("ui/market/equipment-atlas.png"),
-            server.load("ui/recipes/recipe-atlas.png"),
-        ]));
-    }
     let level = state.level;
     reroll_all(&mut state, &effects, &mut rng, level);
-
-    commands
-        .spawn((
-            Button,
-            MarketToggleButton,
-            Name::new("Market toggle"),
-            Node {
-                position_type: PositionType::Absolute,
-                right: px(18),
-                bottom: px(18),
-                width: px(96),
-                height: px(48),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(9)),
-                column_gap: px(6),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.045, 0.055, 0.075, 0.95)),
-            BorderColor::all(Color::srgba(0.71, 0.55, 0.29, 0.8)),
-            GlobalZIndex(21),
-        ))
-        .with_children(|button| {
-            if let Some(assets) = assets.as_ref() {
-                button.spawn((
-                    ImageNode::new(assets.load("ui/icons/market.png")),
-                    Node {
-                        width: px(32),
-                        height: px(32),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            }
-            button.spawn((
-                MarketToggleLabel,
-                Text::new("03:00"),
-                TextFont {
-                    font_size: FontSize::Px(13.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(1.0, 0.78, 0.38)),
-            ));
-        });
-
-    commands
-        .spawn((
-            MarketTooltip,
-            Name::new("Market hint"),
-            Node {
-                position_type: PositionType::Absolute,
-                right: px(18),
-                bottom: px(76),
-                width: px(260),
-                padding: UiRect::all(px(12)),
-                display: Display::None,
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(8)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.018, 0.027, 0.045, 0.97)),
-            BorderColor::all(Color::srgba(0.71, 0.55, 0.29, 0.8)),
-            GlobalZIndex(25),
-            Pickable::IGNORE,
-        ))
-        .with_children(|tip| {
-            tip.spawn((
-                MarketTooltipText,
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(13.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.92, 0.87, 0.74)),
-                Pickable::IGNORE,
-            ));
-        });
-
-    presentation::spawn_shop(&mut commands, assets.as_deref(), *language);
 }
 
 fn maintain_market_stock(
     session: Res<GameSession>,
     effects: Res<MarketEffects>,
-
     mut state: ResMut<MarketState>,
     mut rng: ResMut<RunRng>,
 ) {
@@ -1239,63 +1031,46 @@ fn maintain_market_stock(
         reroll_all(&mut state, &effects, &mut rng, level);
         state.next_stock_at += STOCK_INTERVAL;
         state.stock_generation = state.stock_generation.saturating_add(1);
-        if state.open {
-            set_notice(&mut state, |language: GameLanguage| {
-                language.pick("Automatic restock", "自动补货").to_string()
-            });
-        }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn handle_market_actions(
+/// What he does at the stall, and what the market does for him by itself.
+#[expect(clippy::too_many_arguments, reason = "a purchase reaches everything")]
+fn act(
     keyboard: Res<ButtonInput<KeyCode>>,
-    autoplay: Option<Res<Autoplay>>,
     language: Res<GameLanguage>,
     mut state: ResMut<MarketState>,
     mut effects: ResMut<MarketEffects>,
     mut session: ResMut<GameSession>,
     mut build: ResMut<PlayerBuild>,
     mut vitals: ResMut<HeroVitals>,
-
     mut rng: ResMut<RunRng>,
-    offer_interactions: Query<(&Interaction, &MarketOfferButton), Changed<Interaction>>,
-    preview: Res<presentation::ShopPreview>,
-    scheme: Option<Res<super::ControlScheme>>,
-    buy_interactions: Query<&Interaction, (With<presentation::PreviewBuy>, Changed<Interaction>)>,
-    mark_interactions: Query<(&Interaction, &MarketMarkButton), Changed<Interaction>>,
-    refresh_interactions: Query<&Interaction, (With<MarketRefreshButton>, Changed<Interaction>)>,
-    toggle_interactions: Query<&Interaction, (With<MarketToggleButton>, Changed<Interaction>)>,
+    mut herald: Option<ResMut<Herald>>,
+    entry: Query<&kit::Tap, With<MarketButton>>,
+    deals: Query<(&Deal, &kit::Tap)>,
 ) {
     let language = *language;
-    let toggle_requested = keyboard.just_pressed(KeyCode::KeyB)
-        || toggle_interactions
-            .iter()
-            .any(|interaction| *interaction == Interaction::Pressed);
-    if toggle_requested {
-        if state.open {
+    let deal = deals.iter().find(|(_, tap)| tap.0).map(|(deal, _)| *deal);
+    let toggled = keyboard.just_pressed(KeyCode::KeyB) || entry.iter().any(|tap| tap.0);
+    if state.open {
+        if toggled || deal == Some(Deal::Leave) || keyboard.just_pressed(KeyCode::Escape) {
             close_market(&mut state, &mut session);
-        } else if session.elapsed < MARKET_UNLOCK_AT {
-            let remaining = (MARKET_UNLOCK_AT - session.elapsed).ceil() as u32;
-            set_notice(&mut state, |language: GameLanguage| {
-                if language.is_chinese() {
-                    format!("{:02}:{:02} 后解锁", remaining / 60, remaining % 60)
-                } else {
-                    format!("Unlocks in {:02}:{:02}", remaining / 60, remaining % 60)
-                }
-            });
-        } else if session.finished {
-            set_notice(&mut state, |language: GameLanguage| {
+        }
+    } else if toggled && !session.paused && !session.finished {
+        let wait = state.closed_for(&session).ceil() as u32;
+        if wait > 0 {
+            state.tell(
+                herald.as_deref_mut(),
                 language
-                    .pick("Market closed after the run", "对局结束后黑市已关闭")
-                    .to_string()
-            });
-        } else if session.paused {
-            set_notice(&mut state, |language: GameLanguage| {
-                language
-                    .pick("Close the current choice first", "请先关闭当前选择")
-                    .to_string()
-            });
+                    .pick("The black market is not here yet", "黑市尚未开张")
+                    .into(),
+                &format!(
+                    "{} {}:{:02}",
+                    language.pick("It comes in", "剩余"),
+                    wait / 60,
+                    wait % 60
+                ),
+            );
         } else {
             state.open = true;
             state.paused_by_market = true;
@@ -1303,139 +1078,68 @@ fn handle_market_actions(
         }
     }
 
-    if state.open && session.elapsed >= MARKET_UNLOCK_AT {
-        for (interaction, button) in &mark_interactions {
-            if *interaction != Interaction::Pressed || button.0 >= OFFER_COUNT {
-                continue;
-            }
-            let item = state.offers[button.0].item;
-            if effects.owns(item) {
-                state.marked[button.0] = None;
-                set_notice(&mut state, |language: GameLanguage| {
-                    language
-                        .pick("Owned equipment cannot be marked", "已拥有装备，无法标记")
-                        .to_string()
-                });
-            } else if state.marked[button.0] == Some(item) {
-                state.marked[button.0] = None;
-                set_notice(&mut state, |language: GameLanguage| {
-                    if language.is_chinese() {
-                        format!("取消自动购买：{}", item.name(language))
-                    } else {
-                        format!("Auto-buy canceled: {}", item.name(language))
-                    }
-                });
-            } else {
-                state.marked[button.0] = Some(item);
-                set_notice(&mut state, |language: GameLanguage| {
-                    if language.is_chinese() {
-                        format!("标记自动购买：{}", item.name(language))
-                    } else {
-                        format!("Auto-buy marked: {}", item.name(language))
-                    }
-                });
-            }
-        }
-
-        let direct = !scheme.as_ref().is_some_and(|s| s.touch() || s.controller());
-        let selected = offer_interactions
-            .iter()
-            .find_map(|(i, b)| (*i == Interaction::Pressed && direct).then_some(b.0))
-            .or_else(|| {
-                buy_interactions
-                    .iter()
-                    .any(|i| *i == Interaction::Pressed)
-                    .then_some(preview.index)
-            });
-        if let Some(index) = selected {
-            let outcome = purchase_offer(
-                index,
+    let number = kit::number_pressed(&keyboard).filter(|place| *place < OFFER_COUNT);
+    match deal.or(number.map(Deal::Take)).filter(|_| state.open) {
+        Some(Deal::Take(place)) if place < OFFER_COUNT => {
+            let item = state.offers[place].item;
+            match purchase_offer(
+                place,
                 &mut state,
                 &mut effects,
                 &mut session,
                 &mut build,
                 &mut vitals,
                 &mut rng,
-            );
-            match outcome {
+            ) {
                 PurchaseOutcome::Bought(item) => {
-                    set_notice(&mut state, |language: GameLanguage| {
-                        if language.is_chinese() {
-                            format!("已购买 {}", item.name(language))
-                        } else {
-                            format!("Bought {}", item.name(language))
-                        }
-                    });
+                    let what = bought(language, &[item]);
+                    state.tell(None, what, "");
                 }
-                PurchaseOutcome::Unaffordable(shortfall) => {
-                    set_notice(&mut state, |language: GameLanguage| {
-                        if language.is_chinese() {
-                            format!("还差 {shortfall} 击杀")
-                        } else {
-                            format!("Need {shortfall} more kills")
-                        }
-                    });
+                PurchaseOutcome::Unaffordable(_) => {
+                    let kept = state.marked[place] == Some(item);
+                    state.marked[place] = (!kept).then_some(item);
                 }
-                PurchaseOutcome::Owned => set_notice(&mut state, |language: GameLanguage| {
-                    language
-                        .pick(
-                            "Equipment already owned; stock replaced",
-                            "装备已拥有，货品已替换",
-                        )
-                        .to_string()
-                }),
-                PurchaseOutcome::Hidden => {}
+                PurchaseOutcome::Owned | PurchaseOutcome::Hidden => {}
             }
         }
-
-        for interaction in &refresh_interactions {
-            if *interaction != Interaction::Pressed {
-                continue;
-            }
+        Some(Deal::Fresh) => {
             let price = state.refresh_price(&effects);
-            if session.kills < price {
-                set_notice(&mut state, |language: GameLanguage| {
-                    if language.is_chinese() {
-                        format!("刷新还差 {} 击杀", price - session.kills)
-                    } else {
-                        format!("Refresh needs {} more kills", price - session.kills)
-                    }
-                });
-                continue;
+            if session.kills >= price {
+                session.kills -= price;
+                state.manual_refreshes = state.manual_refreshes.saturating_add(1);
+                let level = state.level;
+                reroll_all(&mut state, &effects, &mut rng, level);
             }
-            session.kills -= price;
-            state.manual_refreshes = state.manual_refreshes.saturating_add(1);
-
-            let level = state.level;
-            reroll_all(&mut state, &effects, &mut rng, level);
-            set_notice(&mut state, |language: GameLanguage| {
-                language.pick("Stock refreshed", "货品已刷新").to_string()
-            });
         }
+        _ => {}
     }
 
     if session.elapsed >= MARKET_UNLOCK_AT && !session.finished {
-        if autoplay.is_some() {
-            prepare_autoplay_plan(&mut state, &effects, &session);
-            process_autoplay_purchases(
-                &mut state,
-                &mut effects,
-                &mut session,
-                &mut build,
-                &mut vitals,
-                &mut rng,
-                language,
-            );
-        }
-        process_auto_purchases(
+        let goods = process_auto_purchases(
             &mut state,
             &mut effects,
             &mut session,
             &mut build,
             &mut vitals,
             &mut rng,
-            language,
         );
+        if !goods.is_empty() {
+            let more = if let [item] = goods[..] {
+                item.effect_text(language)
+            } else {
+                ""
+            };
+            state.tell(herald.as_deref_mut(), bought(language, &goods), more);
+        }
+    }
+}
+
+fn bought(language: GameLanguage, items: &[MarketItem]) -> String {
+    let names: Vec<_> = items.iter().map(|item| item.name(language)).collect();
+    if language.is_chinese() {
+        format!("已购得{}", names.join("、"))
+    } else {
+        format!("Bought: {}", names.join(", "))
     }
 }
 
@@ -1447,145 +1151,6 @@ enum PurchaseOutcome {
     Hidden,
 }
 
-fn prepare_autoplay_plan(state: &mut MarketState, effects: &MarketEffects, session: &GameSession) {
-    if state.autoplay_planned_generation == Some(state.stock_generation) {
-        return;
-    }
-
-    state.autoplay_planned_generation = Some(state.stock_generation);
-    state.autoplay_plan = [None; AUTOPLAY_MAX_PURCHASES_PER_GENERATION];
-    state.autoplay_purchases_generation = 0;
-
-    let mut candidates = Vec::with_capacity(OFFER_COUNT);
-    for index in 0..OFFER_COUNT {
-        let item = state.offers[index].item;
-        if effects.owns(item) {
-            continue;
-        }
-        if let Some(priority) = autoplay_purchase_priority(item, session, state.stock_generation) {
-            candidates.push((priority, index, item));
-        }
-    }
-    candidates
-        .sort_unstable_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-
-    for (slot, (_, index, item)) in candidates
-        .into_iter()
-        .take(AUTOPLAY_MAX_PURCHASES_PER_GENERATION)
-        .enumerate()
-    {
-        state.autoplay_plan[slot] = Some(AutoplayPurchasePlan { index, item });
-    }
-}
-
-fn autoplay_purchase_priority(
-    item: MarketItem,
-    session: &GameSession,
-    stock_generation: u32,
-) -> Option<u16> {
-    let core_ratio = if session.core_max_hp > 0.0 {
-        session.core_hp / session.core_max_hp
-    } else {
-        1.0
-    };
-    let priority = match item {
-        MarketItem::CorePatch if core_ratio <= 0.60 => 1_000,
-        MarketItem::CorePatch if core_ratio <= 0.85 => 930,
-        MarketItem::CorePatch => return None,
-        MarketItem::GuardianSeed => 980,
-        MarketItem::LastOath => 970,
-        MarketItem::WorldAnchor => 960,
-        MarketItem::MarketBadge if stock_generation <= 2 => 920,
-        MarketItem::HardenedPlate => 900,
-        MarketItem::SerratedDisc => 880,
-        MarketItem::ArcLens => 870,
-        MarketItem::RevivalSeed => 860,
-        MarketItem::PrismaticEngine => 850,
-        MarketItem::BloodContract => 830,
-        MarketItem::EchoCore => 820,
-        MarketItem::LegionStandard => 810,
-        MarketItem::ThreefoldRelic => 800,
-        MarketItem::StormCoil => 780,
-        MarketItem::FrostMirror => 770,
-        MarketItem::EmberHeart => 760,
-        MarketItem::SpiritDrum => 750,
-        MarketItem::AscendantCrown => 740,
-        MarketItem::WindBoots => 730,
-        MarketItem::SlowHourglass => 700,
-        MarketItem::ChaosDie => 680,
-        MarketItem::SkillTuner => 620,
-        MarketItem::BondCompass => 600,
-        MarketItem::MarketBadge => 560,
-    };
-    Some(priority)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn process_autoplay_purchases(
-    state: &mut MarketState,
-    effects: &mut MarketEffects,
-    session: &mut GameSession,
-    build: &mut PlayerBuild,
-    vitals: &mut HeroVitals,
-
-    rng: &mut RunRng,
-    _language: GameLanguage,
-) {
-    let mut bought = Vec::new();
-    for plan_index in 0..AUTOPLAY_MAX_PURCHASES_PER_GENERATION {
-        let Some(plan) = state.autoplay_plan[plan_index] else {
-            continue;
-        };
-        if state.offers.get(plan.index).map(|offer| offer.item) != Some(plan.item)
-            || effects.owns(plan.item)
-            || autoplay_purchase_priority(plan.item, session, state.stock_generation).is_none()
-        {
-            state.autoplay_plan[plan_index] = None;
-            continue;
-        }
-
-        let price = discounted_cost(plan.item.price(), effects);
-        if session.kills.saturating_sub(AUTOPLAY_KILL_RESERVE) < price {
-            continue;
-        }
-        match purchase_offer(plan.index, state, effects, session, build, vitals, rng) {
-            PurchaseOutcome::Bought(item) => {
-                state.autoplay_plan[plan_index] = None;
-                state.autoplay_purchases_generation =
-                    state.autoplay_purchases_generation.saturating_add(1);
-                bought.push(item);
-            }
-            PurchaseOutcome::Owned | PurchaseOutcome::Hidden => {
-                state.autoplay_plan[plan_index] = None;
-            }
-            PurchaseOutcome::Unaffordable(_) => {}
-        }
-    }
-    if !bought.is_empty() {
-        set_notice(state, |language: GameLanguage| {
-            if language.is_chinese() {
-                format!(
-                    "指挥官购买：{}",
-                    bought
-                        .iter()
-                        .map(|item| item.name(language))
-                        .collect::<Vec<_>>()
-                        .join("、")
-                )
-            } else {
-                format!(
-                    "Commander bought {}",
-                    bought
-                        .iter()
-                        .map(|item| item.name(language))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            }
-        });
-    }
-}
-
 fn purchase_offer(
     index: usize,
     state: &mut MarketState,
@@ -1593,7 +1158,6 @@ fn purchase_offer(
     session: &mut GameSession,
     build: &mut PlayerBuild,
     vitals: &mut HeroVitals,
-
     rng: &mut RunRng,
 ) -> PurchaseOutcome {
     if index >= OFFER_COUNT {
@@ -1626,10 +1190,8 @@ fn process_auto_purchases(
     session: &mut GameSession,
     build: &mut PlayerBuild,
     vitals: &mut HeroVitals,
-
     rng: &mut RunRng,
-    _language: GameLanguage,
-) {
+) -> Vec<MarketItem> {
     let mut bought = Vec::new();
     for index in 0..OFFER_COUNT {
         let Some(marked_item) = state.marked[index] else {
@@ -1645,29 +1207,7 @@ fn process_auto_purchases(
             PurchaseOutcome::Unaffordable(_) | PurchaseOutcome::Hidden => continue,
         }
     }
-    if !bought.is_empty() {
-        set_notice(state, |language: GameLanguage| {
-            if language.is_chinese() {
-                format!(
-                    "自动购买：{}",
-                    bought
-                        .iter()
-                        .map(|item| item.name(language))
-                        .collect::<Vec<_>>()
-                        .join("、")
-                )
-            } else {
-                format!(
-                    "Auto-bought {}",
-                    bought
-                        .iter()
-                        .map(|item| item.name(language))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            }
-        });
-    }
+    bought
 }
 
 fn tick_market_effects(
@@ -1691,400 +1231,13 @@ fn tick_market_notice(time: Res<Time<Real>>, mut state: ResMut<MarketState>) {
     }
     state.notice_timer = (state.notice_timer - time.delta_secs()).max(0.0);
     if state.notice_timer == 0.0 {
-        state.notice.iter_mut().for_each(String::clear);
-    }
-}
-
-#[allow(clippy::type_complexity)]
-fn apply_market_layout(
-    state: Res<MarketState>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    nodes: Query<
-        (
-            &mut Node,
-            Option<&MarketPanel>,
-            Option<&MarketHeader>,
-            Option<&MarketOfferGrid>,
-            Option<&MarketOfferRow>,
-            Option<&MarketOfferButton>,
-            Option<&MarketMarkButton>,
-            Option<&MarketRefreshButton>,
-            Option<&MarketToggleButton>,
-            Option<&presentation::Preview>,
-        ),
-        Or<(
-            With<MarketPanel>,
-            With<MarketHeader>,
-            With<MarketOfferGrid>,
-            With<MarketOfferRow>,
-            With<MarketOfferButton>,
-            With<MarketMarkButton>,
-            With<MarketRefreshButton>,
-            With<MarketToggleButton>,
-            With<presentation::Preview>,
-        )>,
-    >,
-) {
-    presentation::layout(state, windows, nodes);
-}
-
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn update_market_ui(
-    mut commands: Commands,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    language: Res<GameLanguage>,
-    state: Res<MarketState>,
-    effects: Res<MarketEffects>,
-
-    session: Res<GameSession>,
-    mut item_labels: Query<
-        (
-            Option<&MarketOfferLabel>,
-            Option<&MarketMarkLabel>,
-            &mut Text,
-            &mut TextColor,
-            &mut TextFont,
-        ),
-        (
-            Or<(With<MarketOfferLabel>, With<MarketMarkLabel>)>,
-            Without<MarketWalletLabel>,
-            Without<MarketRefreshLabel>,
-            Without<MarketToggleLabel>,
-        ),
-    >,
-    mut wallet_labels: Query<
-        (&mut Text, &mut TextFont),
-        (
-            With<MarketWalletLabel>,
-            Without<MarketOfferLabel>,
-            Without<MarketMarkLabel>,
-            Without<MarketRefreshLabel>,
-            Without<MarketToggleLabel>,
-        ),
-    >,
-    mut refresh_labels: Query<
-        (&mut Text, &mut TextFont),
-        (
-            With<MarketRefreshLabel>,
-            Without<MarketOfferLabel>,
-            Without<MarketMarkLabel>,
-            Without<MarketWalletLabel>,
-            Without<MarketToggleLabel>,
-        ),
-    >,
-    mut action_buttons: Query<
-        (
-            Entity,
-            Has<super::controller_input::ControllerDisabled>,
-            Option<&MarketOfferButton>,
-            Option<&MarketMarkButton>,
-            &mut BackgroundColor,
-        ),
-        (
-            Or<(With<MarketOfferButton>, With<MarketMarkButton>)>,
-            Without<MarketPanel>,
-            Without<MarketOfferRow>,
-        ),
-    >,
-    mut panels: Query<
-        &mut Node,
-        (
-            With<MarketPanel>,
-            Without<MarketOfferRow>,
-            Without<MarketOfferButton>,
-            Without<MarketMarkButton>,
-        ),
-    >,
-    mut toggle_labels: Query<
-        (&mut Text, &mut TextFont),
-        (
-            With<MarketToggleLabel>,
-            Without<MarketOfferLabel>,
-            Without<MarketMarkLabel>,
-            Without<MarketWalletLabel>,
-            Without<MarketRefreshLabel>,
-        ),
-    >,
-) {
-    let language = *language;
-    let layout = windows
-        .single()
-        .map(|window| market_layout(window.width(), window.height()))
-        .unwrap_or_else(|_| market_layout(1280.0, 720.0));
-
-    if let Ok(mut panel) = panels.single_mut() {
-        panel
-            .reborrow()
-            .map_unchanged(|node| &mut node.display)
-            .set_if_neq(if state.open {
-                Display::Flex
-            } else {
-                Display::None
-            });
-    }
-    if let Ok((mut label, mut font)) = toggle_labels.single_mut() {
-        label
-            .reborrow()
-            .map_unchanged(|value| &mut value.0)
-            .set_if_neq(if layout.portrait {
-                String::new()
-            } else if session.elapsed < MARKET_UNLOCK_AT {
-                let remaining = (MARKET_UNLOCK_AT - session.elapsed).ceil() as u32;
-                format!("{:02}:{:02}", remaining / 60, remaining % 60)
-            } else if state.open {
-                "×".to_string()
-            } else {
-                "B".to_string()
-            });
-        font.reborrow()
-            .map_unchanged(|value| &mut value.font_size)
-            .set_if_neq(FontSize::Px(13.0));
-    }
-
-    for (offer_label, mark_label, mut text, mut color, mut font) in &mut item_labels {
-        font.reborrow()
-            .map_unchanged(|value| &mut value.font_size)
-            .set_if_neq(FontSize::Px(if layout.compact { 12.0 } else { 11.0 }));
-        if let Some(label) = offer_label {
-            let item = state.offers[label.0].item;
-            text.reborrow()
-                .map_unchanged(|value| &mut value.0)
-                .set_if_neq(item.name(language).to_owned());
-            color
-                .reborrow()
-                .map_unchanged(|value| &mut value.0)
-                .set_if_neq(item.color());
-        } else if let Some(label) = mark_label {
-            let item = state.offers[label.0].item;
-            let marked = state.marked[label.0] == Some(item);
-            text.reborrow()
-                .map_unchanged(|value| &mut value.0)
-                .set_if_neq(if marked {
-                    "✓".to_string()
-                } else {
-                    String::new()
-                });
-            color
-                .reborrow()
-                .map_unchanged(|value| &mut value.0)
-                .set_if_neq(if marked {
-                    Color::srgb(0.30, 1.0, 0.68)
-                } else {
-                    Color::srgb(0.68, 0.84, 0.92)
-                });
-        }
-    }
-
-    let next_stock = (state.next_stock_at - session.elapsed).max(0.0).ceil() as u32;
-    for (mut text, mut font) in &mut wallet_labels {
-        font.reborrow()
-            .map_unchanged(|value| &mut value.font_size)
-            .set_if_neq(FontSize::Px(if layout.compact { 12.0 } else { 11.0 }));
-        let label = if language.is_chinese() && layout.compact {
-            format!(
-                "等级{}｜击杀 {}｜补货 {:02}:{:02}",
-                state.level,
-                session.kills,
-                next_stock / 60,
-                next_stock % 60
-            )
-        } else if language.is_chinese() {
-            format!(
-                "等级{}  击杀 {:04}\n补货 {:02}:{:02}",
-                state.level,
-                session.kills,
-                next_stock / 60,
-                next_stock % 60
-            )
-        } else if layout.compact {
-            format!(
-                "LV{} | KILLS {} | STOCK {:02}:{:02}",
-                state.level,
-                session.kills,
-                next_stock / 60,
-                next_stock % 60
-            )
-        } else {
-            format!(
-                "LV{}  KILLS {:04}\nRESTOCK {:02}:{:02}",
-                state.level,
-                session.kills,
-                next_stock / 60,
-                next_stock % 60
-            )
-        };
-        text.reborrow()
-            .map_unchanged(|value| &mut value.0)
-            .set_if_neq(label);
-    }
-
-    for (mut text, mut font) in &mut refresh_labels {
-        font.reborrow()
-            .map_unchanged(|value| &mut value.font_size)
-            .set_if_neq(FontSize::Px(if layout.compact { 13.0 } else { 12.0 }));
-        let price = state.refresh_price(&effects);
-        text.reborrow()
-            .map_unchanged(|value| &mut value.0)
-            .set_if_neq(if price == 0 {
-                language.pick("Free", "免费").to_string()
-            } else {
-                price.to_string()
-            });
-    }
-
-    for (entity, disabled, offer_button, mark_button, mut background) in &mut action_buttons {
-        if let Some(button) = offer_button {
-            let item = state.offers[button.0].item;
-            let affordable = session.kills >= discounted_cost(item.price(), &effects);
-            let enabled = !effects.owns(item);
-            if !enabled && !disabled {
-                commands
-                    .entity(entity)
-                    .insert(super::controller_input::ControllerDisabled);
-            }
-            if enabled && disabled {
-                commands
-                    .entity(entity)
-                    .remove::<super::controller_input::ControllerDisabled>();
-            }
-            background.0 = if effects.owns(item) {
-                Color::srgb(0.05, 0.045, 0.055)
-            } else if affordable {
-                Color::srgb(0.12, 0.105, 0.15)
-            } else {
-                Color::srgb(0.065, 0.055, 0.075)
-            };
-        } else if let Some(button) = mark_button {
-            let item = state.offers[button.0].item;
-            background.0 = if effects.owns(item) {
-                Color::srgb(0.05, 0.045, 0.055)
-            } else if state.marked[button.0] == Some(item) {
-                Color::srgb(0.06, 0.36, 0.25)
-            } else {
-                Color::srgb(0.10, 0.16, 0.20)
-            };
-        }
-    }
-}
-
-fn update_market_tooltip(
-    scheme: Option<Res<super::ControlScheme>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    language: Res<GameLanguage>,
-    session: Res<GameSession>,
-    state: Res<MarketState>,
-    buttons: Query<
-        (
-            &Interaction,
-            Has<super::controller_input::ControllerFocused>,
-        ),
-        With<MarketToggleButton>,
-    >,
-    mut tips: Query<&mut Node, With<MarketTooltip>>,
-    mut labels: Query<&mut Text, With<MarketTooltipText>>,
-) {
-    let layout = windows
-        .single()
-        .map(|w| market_layout(w.width(), w.height()))
-        .unwrap_or_else(|_| market_layout(1280.0, 720.0));
-    let visible = !state.open
-        && buttons
-            .iter()
-            .any(|(i, focused)| focused || *i != Interaction::None);
-    for mut node in &mut tips {
-        node.reborrow()
-            .map_unchanged(|value| &mut value.display)
-            .set_if_neq(if visible {
-                Display::Flex
-            } else {
-                Display::None
-            });
-        node.reborrow()
-            .map_unchanged(|value| &mut value.right)
-            .set_if_neq(px(layout.safe_x));
-        node.reborrow()
-            .map_unchanged(|value| &mut value.top)
-            .set_if_neq(if layout.compact {
-                px(layout.safe_y + 60.0)
-            } else {
-                Val::Auto
-            });
-        node.reborrow()
-            .map_unchanged(|value| &mut value.bottom)
-            .set_if_neq(if layout.compact { Val::Auto } else { px(76) });
-    }
-    if !visible {
-        return;
-    }
-    for mut text in &mut labels {
-        text.reborrow()
-            .map_unchanged(|value| &mut value.0)
-            .set_if_neq(format!(
-                "{}\n{}",
-                market_toggle_label(
-                    *language,
-                    layout.compact || scheme.as_ref().is_some_and(|mode| mode.controller()),
-                    session.elapsed,
-                    state.open,
-                    state.level
-                ),
-                language.pick(
-                    "Spend kills on equipment and supplies. Preview each offer before buying.",
-                    "使用击杀数兑换装备与补给，购买前可查看商品详情。"
-                )
-            ));
-    }
-}
-
-fn market_toggle_label(
-    language: GameLanguage,
-    compact: bool,
-    elapsed: f32,
-    open: bool,
-    level: u8,
-) -> String {
-    if elapsed < MARKET_UNLOCK_AT {
-        let remaining = (MARKET_UNLOCK_AT - elapsed).ceil() as u32;
-        if language.is_chinese() && compact {
-            format!("黑市锁定 {:02}:{:02}", remaining / 60, remaining % 60)
-        } else if language.is_chinese() {
-            format!(
-                "B  黑市  [锁定 {:02}:{:02}]",
-                remaining / 60,
-                remaining % 60
-            )
-        } else if compact {
-            format!("MARKET LOCKED {:02}:{:02}", remaining / 60, remaining % 60)
-        } else {
-            format!(
-                "B  BLACK MARKET  [LOCKED {:02}:{:02}]",
-                remaining / 60,
-                remaining % 60
-            )
-        }
-    } else if open {
-        if language.is_chinese() && compact {
-            format!("关闭黑市  等级{level}")
-        } else if language.is_chinese() {
-            format!("B  关闭黑市  等级{level}")
-        } else if compact {
-            format!("CLOSE MARKET  LV{level}")
-        } else {
-            format!("B  CLOSE BLACK MARKET  LV{level}")
-        }
-    } else if language.is_chinese() && compact {
-        format!("黑市  等级{level}")
-    } else if language.is_chinese() {
-        format!("B  打开黑市  等级{level}")
-    } else if compact {
-        format!("MARKET  LV{level}")
-    } else {
-        format!("B  OPEN BLACK MARKET  LV{level}")
+        state.notice.clear();
     }
 }
 
 fn close_market(state: &mut MarketState, session: &mut GameSession) {
     state.open = false;
+    state.notice.clear();
     if state.paused_by_market {
         if !session.finished {
             session.paused = false;
@@ -2095,14 +1248,6 @@ fn close_market(state: &mut MarketState, session: &mut GameSession) {
 
 fn discounted_cost(price: u32, effects: &MarketEffects) -> u32 {
     (price as f32 * (1.0 - effects.market_discount)).ceil() as u32
-}
-
-fn set_notice(state: &mut MarketState, message: impl Fn(GameLanguage) -> String) {
-    state.notice = [
-        message(GameLanguage::English),
-        message(GameLanguage::SimplifiedChinese),
-    ];
-    state.notice_timer = 2.2;
 }
 
 fn reroll_all(state: &mut MarketState, effects: &MarketEffects, rng: &mut RunRng, level: u8) {
@@ -2119,7 +1264,6 @@ fn replace_offer(
     index: usize,
     state: &mut MarketState,
     effects: &MarketEffects,
-
     rng: &mut RunRng,
     level: u8,
 ) {
@@ -2131,7 +1275,6 @@ fn replace_offer(
 fn roll_slot(
     index: usize,
     effects: &MarketEffects,
-
     rng: &mut RunRng,
     level: u8,
     avoid: &[MarketItem],
@@ -2215,50 +1358,6 @@ pub(crate) fn reset_run(world: &mut World) {
     reroll_all(&mut state, &effects, &mut world.resource_mut::<RunRng>(), 1);
     world.insert_resource(state);
     world.insert_resource(effects);
-}
-
-pub fn prepare_crafting_market(world: &mut World, phase: u8) {
-    let items = if phase == 0 {
-        [
-            MarketItem::SerratedDisc,
-            MarketItem::BloodContract,
-            MarketItem::HardenedPlate,
-            MarketItem::WindBoots,
-            MarketItem::AscendantCrown,
-        ]
-    } else {
-        [
-            MarketItem::ArcLens,
-            MarketItem::EchoCore,
-            MarketItem::EmberHeart,
-            MarketItem::StormCoil,
-            MarketItem::PrismaticEngine,
-        ]
-    };
-    let mut state = world.resource_mut::<MarketState>();
-    state.offers = items.map(|item| MarketOffer { item });
-    state.level = 1;
-    state.next_stock_at = 10000.0;
-    state.open = true;
-    state.paused_by_market = true;
-}
-
-/// Deterministic stock for the native input capture harness; purchases still
-/// pass through the normal button handler, prices and ownership validation.
-pub fn prepare_attribute_growth_market(world: &mut World) {
-    let mut state = world.resource_mut::<MarketState>();
-    state.offers = [
-        MarketItem::SerratedDisc,
-        MarketItem::ArcLens,
-        MarketItem::WindBoots,
-        MarketItem::HardenedPlate,
-        MarketItem::BloodContract,
-    ]
-    .map(|item| MarketOffer { item });
-    state.level = 1;
-    state.next_stock_at = 10000.0;
-    state.open = true;
-    state.paused_by_market = true;
 }
 
 #[cfg(test)]
@@ -2361,14 +1460,11 @@ mod tests {
 
     #[test]
     fn consumed_crafting_material_cannot_be_bought_again_or_reapply_its_stats() {
-        let (mut build, vitals, effects) = purchased_attribute_equipment_for_test();
-        let mut world = World::new();
-        world.insert_resource(vitals);
-        world.insert_resource(effects);
-        world.init_resource::<super::super::crafting::CraftingState>();
-        assert!(super::super::crafting::craft_recipe(
-            &mut world,
-            super::super::crafting::RecipeId::Bloodreaver
+        let (mut build, mut vitals, mut effects) = purchased_attribute_equipment_for_test();
+        assert!(super::CraftingState::default().craft(
+            super::super::RecipeId::Bloodreaver,
+            &mut effects,
+            &mut vitals
         ));
         let mut state = MarketState::default();
         state.offers[0] = MarketOffer {
@@ -2378,26 +1474,23 @@ mod tests {
             kills: 1000,
             ..default()
         };
-        let mut vitals = world.resource::<HeroVitals>().clone();
         let before = build.attack_damage;
-        world.resource_scope(|_world, mut effects: Mut<MarketEffects>| {
-            assert_eq!(
-                purchase_offer(
-                    0,
-                    &mut state,
-                    &mut effects,
-                    &mut session,
-                    &mut build,
-                    &mut vitals,
-                    &mut RunRng::default()
-                ),
-                PurchaseOutcome::Owned
-            );
-            assert_eq!(session.kills, 1000);
-            assert_eq!(build.attack_damage, before);
-            assert_eq!(effects.physical_penetration(), 6.0);
-            assert!(!effects.equipment().contains(&MarketItem::SerratedDisc));
-        });
+        assert_eq!(
+            purchase_offer(
+                0,
+                &mut state,
+                &mut effects,
+                &mut session,
+                &mut build,
+                &mut vitals,
+                &mut RunRng::default()
+            ),
+            PurchaseOutcome::Owned
+        );
+        assert_eq!(session.kills, 1000);
+        assert_eq!(build.attack_damage, before);
+        assert_eq!(effects.physical_penetration(), 6.0);
+        assert!(!effects.equipment().contains(&MarketItem::SerratedDisc));
     }
 
     #[test]
@@ -2444,135 +1537,68 @@ mod tests {
         assert_eq!(vitals.armor, 6.0);
     }
 
-    fn paused_purchase_app() -> (App, String) {
+    /// Presses a button of the stall.
+    fn deal(app: &mut App, wanted: Deal) {
+        let world = app.world_mut();
+        let button = world
+            .query::<(Entity, &Deal)>()
+            .iter(world)
+            .find_map(|(entity, deal)| (*deal == wanted).then_some(entity))
+            .expect("the stall has this button");
+        world.entity_mut(button).insert(kit::Tap(true));
+        app.update();
+        if let Ok(mut button) = app.world_mut().get_entity_mut(button) {
+            button.insert(kit::Tap(false));
+        }
+    }
+
+    fn line(app: &mut App, wanted: stall::Line) -> String {
+        let world = app.world_mut();
+        world
+            .query::<(&stall::Line, &Text)>()
+            .iter(world)
+            .find_map(|(line, text)| (*line == wanted).then(|| text.0.clone()))
+            .expect("the stall has this line")
+    }
+
+    /// Somebody has just bought the first thing on offer and has 37 skulls left.
+    fn after_a_purchase() -> (App, String) {
         let mut app = test_app(MARKET_UNLOCK_AT + 1.0);
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_millis(250),
+            std::time::Duration::from_millis(500),
         ));
         let item = app.world().resource::<MarketState>().offers[0].item;
         assert!(!item.is_consumable());
         app.world_mut().resource_mut::<GameSession>().kills = item.price() + 37;
         tap_b(&mut app);
-        assert!(app.world().resource::<GameSession>().paused);
-        let world = app.world_mut();
-        for (button, mut interaction) in world
-            .query::<(&MarketOfferButton, &mut Interaction)>()
-            .iter_mut(world)
-        {
-            *interaction = if button.0 == 0 {
-                Interaction::Pressed
-            } else {
-                Interaction::None
-            };
-        }
-        app.update();
-        assert_eq!(app.world().resource::<GameSession>().kills, 37);
+        deal(&mut app, Deal::Take(0));
         assert!(app.world().resource::<MarketEffects>().owns(item));
         (app, item.name(GameLanguage::English).to_owned())
     }
 
     #[test]
-    fn touch_inspection_does_not_spend_and_explicit_buy_charges_the_previewed_item() {
-        let mut app = test_app(MARKET_UNLOCK_AT + 1.0);
-        app.insert_resource(super::super::ControlScheme::Touch);
-        // Fix stock to equipment: consumables are applied immediately and never owned.
-        let item = MarketItem::ArcLens;
-        app.world_mut().resource_mut::<MarketState>().offers[2].item = item;
-        app.world_mut().resource_mut::<GameSession>().kills = item.price() + 11;
-        tap_b(&mut app);
-        for (button, mut interaction) in app
-            .world_mut()
-            .query::<(&MarketOfferButton, &mut Interaction)>()
-            .iter_mut(app.world_mut())
-        {
-            *interaction = if button.0 == 2 {
-                Interaction::Pressed
-            } else {
-                Interaction::None
-            };
-        }
-        app.update();
-        assert_eq!(app.world().resource::<presentation::ShopPreview>().index, 2);
+    fn a_purchase_shows_at_once_what_is_left_and_what_was_bought() {
+        let (mut app, name) = after_a_purchase();
+        assert_eq!(app.world().resource::<GameSession>().kills, 37);
+        assert_eq!(line(&mut app, stall::Line::Purse), "37");
+        assert_eq!(line(&mut app, stall::Line::Restock), "New goods in 2:59");
         assert_eq!(
-            app.world().resource::<GameSession>().kills,
-            item.price() + 11
+            line(&mut app, stall::Line::Notice),
+            format!("Bought: {name}")
         );
-        assert!(!app.world().resource::<MarketEffects>().owns(item));
-        for mut interaction in app
-            .world_mut()
-            .query_filtered::<&mut Interaction, With<presentation::PreviewBuy>>()
-            .iter_mut(app.world_mut())
-        {
-            *interaction = Interaction::Pressed;
-        }
-        app.update();
-        assert_eq!(app.world().resource::<GameSession>().kills, 11);
-        assert!(app.world().resource::<MarketEffects>().owns(item));
+        assert!(app.world().resource::<GameSession>().paused);
     }
 
     #[test]
-    fn controller_can_inspect_an_unaffordable_offer_without_spending() {
+    fn a_purchase_takes_what_lies_in_the_place_that_was_pressed_at_the_lowered_price() {
         let mut app = test_app(MARKET_UNLOCK_AT + 1.0);
-        app.insert_resource(super::super::ControlScheme::Controller);
-        tap_b(&mut app);
-        let entity = app
-            .world_mut()
-            .query::<(Entity, &MarketOfferButton)>()
-            .iter(app.world())
-            .find(|(_, b)| b.0 == 3)
-            .unwrap()
-            .0;
-        app.world_mut()
-            .entity_mut(entity)
-            .insert(super::super::controller_input::ControllerFocused);
-        app.update();
-        assert_eq!(app.world().resource::<presentation::ShopPreview>().index, 3);
-        assert!(
-            !app.world()
-                .entity(entity)
-                .contains::<super::super::controller_input::ControllerDisabled>()
-        );
-        let before = app.world().resource::<GameSession>().kills;
-        for mut interaction in app
-            .world_mut()
-            .query_filtered::<&mut Interaction, With<presentation::PreviewBuy>>()
-            .iter_mut(app.world_mut())
-        {
-            *interaction = Interaction::Pressed;
-        }
-        app.update();
-        assert_eq!(app.world().resource::<GameSession>().kills, before);
-        assert!(
-            !app.world()
-                .resource::<MarketEffects>()
-                .owns(app.world().resource::<MarketState>().offers[3].item)
-        );
-    }
-
-    #[test]
-    fn paused_purchase_updates_hud_and_market_wallet_in_the_purchase_frame() {
-        let mut app = test_app(MARKET_UNLOCK_AT + 1.0);
-        // The real plugin must order its purchase/presentation before this consumer.
-        app.add_systems(Update, super::super::ui::update_resource_counters);
-        let hud = app
-            .world_mut()
-            .spawn((super::super::ui::HudValue::Kills, Text::new("0")))
-            .id();
         app.world_mut()
             .resource_mut::<MarketEffects>()
             .market_discount = 0.20;
-        app.world_mut().resource_mut::<MarketState>().offers[0].item = MarketItem::HardenedPlate;
+        app.world_mut().resource_mut::<MarketState>().offers[2].item = MarketItem::HardenedPlate;
         app.world_mut().resource_mut::<GameSession>().kills = 424;
         tap_b(&mut app);
-        assert_eq!(app.world().get::<Text>(hud).unwrap().0, "424");
-        for mut interaction in app
-            .world_mut()
-            .query_filtered::<&mut Interaction, With<presentation::PreviewBuy>>()
-            .iter_mut(app.world_mut())
-        {
-            *interaction = Interaction::Pressed;
-        }
-        app.update();
+        deal(&mut app, Deal::Take(2));
         assert_eq!(app.world().resource::<GameSession>().kills, 280);
         assert!(
             app.world()
@@ -2580,149 +1606,57 @@ mod tests {
                 .owns(MarketItem::HardenedPlate)
         );
         assert_ne!(
-            app.world().resource::<MarketState>().offers[0].item,
+            app.world().resource::<MarketState>().offers[2].item,
             MarketItem::HardenedPlate
         );
-        assert!(market_feedback(&mut app).contains("Bought Hardened Plate"));
-        let wallet = app
-            .world_mut()
-            .query_filtered::<&Text, With<MarketWalletLabel>>()
-            .single(app.world())
-            .unwrap()
-            .0
-            .clone();
-        assert!(wallet.contains("KILLS 0280"), "{wallet}");
-        assert_eq!(
-            app.world().get::<Text>(hud).unwrap().0,
-            "280",
-            "HUD must show the same actual post-purchase balance as the market in this frame"
-        );
-        assert!(app.world().resource::<GameSession>().paused);
     }
 
     #[test]
-    fn paused_market_purchase_keeps_balance_and_restock_visible_with_feedback() {
-        let (mut app, name) = paused_purchase_app();
-        let wallet = app
-            .world_mut()
-            .query_filtered::<&Text, With<MarketWalletLabel>>()
-            .single(app.world())
-            .unwrap()
-            .0
-            .clone();
-        assert!(
-            wallet.contains("KILLS 0037"),
-            "actual paused balance vanished: {wallet}"
-        );
-        assert!(
-            wallet.contains("RESTOCK 02:59"),
-            "restock vanished: {wallet}"
-        );
-        assert!(market_feedback(&mut app).contains(&format!("Bought {name}")));
-        assert!(app.world().resource::<GameSession>().paused);
-    }
-
-    #[test]
-    fn paused_market_feedback_expires_in_real_time_without_advancing_battle() {
-        let (mut app, _) = paused_purchase_app();
+    fn what_has_just_happened_fades_while_the_battle_stands_still() {
+        let (mut app, _) = after_a_purchase();
         app.world_mut()
             .resource_mut::<Time<bevy::time::Virtual>>()
             .pause();
-        let virtual_elapsed = app
-            .world()
-            .resource::<Time<bevy::time::Virtual>>()
-            .elapsed();
         let stock = app.world().resource::<MarketState>().offers;
-        let rng = app.world().resource::<RunRng>().state();
-        for _ in 0..10 {
+        for _ in 0..8 {
             app.update();
         }
-        assert_eq!(app.world().resource::<MarketState>().notice_timer, 0.0);
-        assert!(
-            app.world()
-                .resource::<MarketState>()
-                .notice
-                .iter()
-                .all(String::is_empty)
-        );
-        assert_eq!(
-            app.world()
-                .resource::<Time<bevy::time::Virtual>>()
-                .elapsed(),
-            virtual_elapsed
-        );
+        assert_eq!(line(&mut app, stall::Line::Notice), "");
+        assert_eq!(line(&mut app, stall::Line::Purse), "37");
         assert_eq!(
             app.world().resource::<GameSession>().elapsed,
             MARKET_UNLOCK_AT + 1.0
         );
-        assert_eq!(app.world().resource::<GameSession>().kills, 37);
         assert!(app.world().resource::<GameSession>().paused);
         assert_eq!(app.world().resource::<MarketState>().offers, stock);
-        assert_eq!(app.world().resource::<RunRng>().state(), rng);
-        let wallet = app
-            .world_mut()
-            .query_filtered::<&Text, With<MarketWalletLabel>>()
-            .single(app.world())
-            .unwrap()
-            .0
-            .clone();
-        assert!(wallet.contains("KILLS 0037") && wallet.contains("RESTOCK 02:59"));
-        assert!(!market_feedback(&mut app).contains("Bought"));
     }
 
     #[test]
-    fn live_market_language_keeps_stock_wallet_and_translates_existing_notice() {
+    fn the_stall_speaks_the_language_that_is_chosen_and_keeps_its_goods() {
         let mut app = test_app(MARKET_UNLOCK_AT);
-        {
-            let mut state = app.world_mut().resource_mut::<MarketState>();
-            state.open = true;
-            set_notice(&mut state, |language| {
-                language.pick("Stock refreshed", "货品已刷新").into()
-            });
-        }
-        app.world_mut().resource_mut::<GameSession>().paused = true;
-        let offers = app
-            .world()
-            .resource::<MarketState>()
-            .offers
-            .map(|offer| offer.item);
-        let rng = app.world().resource::<RunRng>().0;
-        let kills = app.world().resource::<GameSession>().kills;
+        tap_b(&mut app);
+        let offers = app.world().resource::<MarketState>().offers;
+        let rng = app.world().resource::<RunRng>().state();
         *app.world_mut().resource_mut::<GameLanguage>() = GameLanguage::SimplifiedChinese;
         app.update();
-        assert_eq!(
-            app.world()
-                .resource::<MarketState>()
-                .offers
-                .map(|offer| offer.item),
-            offers
-        );
-        assert_eq!(app.world().resource::<RunRng>().0, rng);
-        assert_eq!(app.world().resource::<GameSession>().kills, kills);
-        assert!(app.world().resource::<MarketState>().open);
-        let titles: Vec<_> = app
-            .world_mut()
-            .query_filtered::<&Text, With<MarketTitle>>()
-            .iter(app.world())
-            .map(|text| text.0.clone())
-            .collect();
-        assert_eq!(titles, ["黑市"]);
-        assert!(
-            app.world_mut()
-                .query_filtered::<&Text, With<MarketWalletLabel>>()
-                .iter(app.world())
-                .any(|text| text.0.contains("击杀 0000") && text.0.contains("补货 03:00"))
-        );
-        assert!(market_feedback(&mut app).contains("货品已刷新"));
+        assert_eq!(line(&mut app, stall::Line::Restock), "补货倒计时 3:00");
+        assert_eq!(app.world().resource::<MarketState>().offers, offers);
+        assert_eq!(app.world().resource::<RunRng>().state(), rng);
     }
 
-    fn market_feedback(app: &mut App) -> String {
-        app.world_mut()
-            .query_filtered::<&Text, With<presentation::HelpText>>()
-            .single(app.world())
-            .unwrap()
-            .0
-            .clone()
+    #[test]
+    fn other_goods_cost_skulls_and_more_every_time() {
+        let mut app = test_app(MARKET_UNLOCK_AT);
+        app.world_mut().resource_mut::<GameSession>().kills = 150;
+        tap_b(&mut app);
+        deal(&mut app, Deal::Fresh);
+        assert_eq!(app.world().resource::<GameSession>().kills, 90);
+        deal(&mut app, Deal::Fresh);
+        assert_eq!(app.world().resource::<GameSession>().kills, 10);
+        let offers = app.world().resource::<MarketState>().offers;
+        deal(&mut app, Deal::Fresh);
+        assert_eq!(app.world().resource::<GameSession>().kills, 10);
+        assert_eq!(app.world().resource::<MarketState>().offers, offers);
     }
 
     #[test]
@@ -2789,59 +1723,38 @@ mod tests {
         assert_eq!(MarketItem::RevivalSeed.build_rarity(), BuildRarity::Ur);
         assert_eq!(MarketItem::ThreefoldRelic.build_rarity(), BuildRarity::Ssr);
         assert_eq!(MarketItem::AscendantCrown.build_rarity(), BuildRarity::Ssr);
-
-        for item in CONSUMABLES.into_iter().chain(ALL_EQUIPMENT) {
-            assert!(matches!(item.tag(), "R" | "SR" | "SSR" | "UR"));
-            assert_eq!(item.color(), rarity_color(item.build_rarity()));
-        }
     }
 
     #[test]
-    fn initializes_ui_and_market_owns_its_pause() {
+    fn the_stall_stands_only_while_the_market_is_open_and_holds_the_battle() {
+        fn stalls(app: &mut App) -> usize {
+            let world = app.world_mut();
+            world
+                .query_filtered::<Entity, With<stall::Stall>>()
+                .iter(world)
+                .count()
+        }
         let mut app = test_app(MARKET_UNLOCK_AT - 1.0);
-        assert_eq!(
-            app.world_mut()
-                .query_filtered::<Entity, With<MarketToggleButton>>()
-                .iter(app.world())
-                .count(),
-            1
-        );
-        assert_eq!(
-            app.world_mut()
-                .query_filtered::<Entity, With<MarketOfferButton>>()
-                .iter(app.world())
-                .count(),
-            OFFER_COUNT
-        );
-        assert_eq!(
-            app.world_mut()
-                .query_filtered::<Entity, With<MarketMarkButton>>()
-                .iter(app.world())
-                .count(),
-            OFFER_COUNT
-        );
-        assert_eq!(
-            app.world_mut()
-                .query_filtered::<Entity, With<MarketOfferGrid>>()
-                .iter(app.world())
-                .count(),
-            1
-        );
-
         tap_b(&mut app);
         assert!(!app.world().resource::<MarketState>().open);
         assert!(!app.world().resource::<GameSession>().paused);
+        assert_eq!(stalls(&mut app), 0);
 
         app.world_mut().resource_mut::<GameSession>().elapsed = MARKET_UNLOCK_AT;
         tap_b(&mut app);
         assert!(app.world().resource::<MarketState>().open);
-        assert!(app.world().resource::<MarketState>().paused_by_market);
         assert!(app.world().resource::<GameSession>().paused);
+        assert_eq!(stalls(&mut app), 1);
 
         tap_b(&mut app);
         assert!(!app.world().resource::<MarketState>().open);
-        assert!(!app.world().resource::<MarketState>().paused_by_market);
         assert!(!app.world().resource::<GameSession>().paused);
+        assert_eq!(stalls(&mut app), 0);
+
+        tap_b(&mut app);
+        deal(&mut app, Deal::Leave);
+        assert!(!app.world().resource::<GameSession>().paused);
+        assert_eq!(stalls(&mut app), 0);
     }
 
     fn expedition_market_app(seed: u64) -> App {
@@ -3081,7 +1994,7 @@ mod tests {
         );
     }
 
-    fn install_autoplay_priority_stock(app: &mut App, kills: u32) {
+    fn stock_up(app: &mut App, kills: u32) {
         {
             let mut session = app.world_mut().resource_mut::<GameSession>();
             session.kills = kills;
@@ -3107,48 +2020,9 @@ mod tests {
     }
 
     #[test]
-    fn autoplay_buys_two_priorities_once_per_generation_and_keeps_a_reserve() {
+    fn the_market_buys_nothing_that_was_not_asked_for() {
         let mut app = test_app(MARKET_UNLOCK_AT);
-        install_autoplay_priority_stock(&mut app, 900);
-        app.insert_resource(Autoplay);
-
-        app.update();
-
-        let effects = app.world().resource::<MarketEffects>();
-        assert!(effects.owns(MarketItem::GuardianSeed));
-        assert!(effects.owns(MarketItem::WorldAnchor));
-        assert!(!effects.owns(MarketItem::SerratedDisc));
-        assert_eq!(
-            app.world().resource::<GameSession>().kills,
-            AUTOPLAY_KILL_RESERVE
-        );
-        assert_eq!(
-            app.world()
-                .resource::<MarketState>()
-                .autoplay_purchases_generation,
-            AUTOPLAY_MAX_PURCHASES_PER_GENERATION as u8
-        );
-
-        let owned_after_plan = effects.owned_equipment;
-        app.world_mut().resource_mut::<GameSession>().kills += 1_000;
-        app.update();
-        assert_eq!(
-            app.world().resource::<MarketEffects>().owned_equipment,
-            owned_after_plan
-        );
-        assert_eq!(
-            app.world()
-                .resource::<MarketState>()
-                .autoplay_purchases_generation,
-            AUTOPLAY_MAX_PURCHASES_PER_GENERATION as u8
-        );
-        assert_eq!(app.world().resource::<GameSession>().kills, 1_100);
-    }
-
-    #[test]
-    fn market_never_buys_without_autoplay_or_a_player_mark() {
-        let mut app = test_app(MARKET_UNLOCK_AT);
-        install_autoplay_priority_stock(&mut app, 900);
+        stock_up(&mut app, 900);
         let rng_before = app.world().resource::<RunRng>().state();
 
         app.update();
@@ -3156,70 +2030,6 @@ mod tests {
         assert_eq!(app.world().resource::<GameSession>().kills, 900);
         assert_eq!(app.world().resource::<MarketEffects>().owned_equipment, 0);
         assert_eq!(app.world().resource::<RunRng>().state(), rng_before);
-        assert_eq!(
-            app.world()
-                .resource::<MarketState>()
-                .autoplay_planned_generation,
-            None
-        );
-    }
-
-    #[test]
-    fn autoplay_waits_until_price_plus_reserve_is_available() {
-        let mut app = test_app(MARKET_UNLOCK_AT);
-        install_autoplay_priority_stock(
-            &mut app,
-            MarketItem::GuardianSeed.price() + AUTOPLAY_KILL_RESERVE - 1,
-        );
-        app.insert_resource(Autoplay);
-
-        app.update();
-        assert_eq!(
-            app.world().resource::<GameSession>().kills,
-            MarketItem::GuardianSeed.price() + AUTOPLAY_KILL_RESERVE - 1
-        );
-        assert!(
-            !app.world()
-                .resource::<MarketEffects>()
-                .owns(MarketItem::GuardianSeed)
-        );
-
-        app.world_mut().resource_mut::<GameSession>().kills += 1;
-        app.update();
-        assert_eq!(
-            app.world().resource::<GameSession>().kills,
-            AUTOPLAY_KILL_RESERVE
-        );
-        assert!(
-            app.world()
-                .resource::<MarketEffects>()
-                .owns(MarketItem::GuardianSeed)
-        );
-    }
-
-    #[test]
-    fn autoplay_market_results_are_deterministic_and_stay_five_rows() {
-        fn run_once() -> (u32, u32, [MarketOffer; OFFER_COUNT], u64, usize) {
-            let mut app = test_app(MARKET_UNLOCK_AT);
-            install_autoplay_priority_stock(&mut app, 900);
-            app.insert_resource(Autoplay);
-            app.update();
-            (
-                app.world().resource::<GameSession>().kills,
-                app.world().resource::<MarketEffects>().owned_equipment,
-                app.world().resource::<MarketState>().offers,
-                app.world().resource::<RunRng>().state(),
-                app.world_mut()
-                    .query_filtered::<Entity, With<MarketOfferRow>>()
-                    .iter(app.world())
-                    .count(),
-            )
-        }
-
-        let first = run_once();
-        let second = run_once();
-        assert_eq!(first, second);
-        assert_eq!(first.4, OFFER_COUNT);
     }
 
     #[test]
@@ -3244,39 +2054,23 @@ mod tests {
     }
 
     #[test]
-    fn mark_button_toggles_a_specific_offer() {
+    fn what_cannot_be_paid_yet_is_set_aside_and_comes_with_the_skulls_for_it() {
         let mut app = test_app(MARKET_UNLOCK_AT);
+        let item = MarketItem::CorePatch;
         app.world_mut().resource_mut::<GameSession>().kills = 0;
-        app.world_mut().resource_mut::<MarketState>().offers[0] = MarketOffer {
-            item: MarketItem::CorePatch,
-        };
+        app.world_mut().resource_mut::<MarketState>().offers[0] = MarketOffer { item };
         tap_b(&mut app);
-        let mark_button = {
-            let world = app.world_mut();
-            let mut buttons = world.query::<(Entity, &MarketMarkButton)>();
-            buttons
-                .iter(world)
-                .find_map(|(entity, button)| (button.0 == 0).then_some(entity))
-                .expect("first market mark button")
-        };
 
-        app.world_mut()
-            .entity_mut(mark_button)
-            .insert(Interaction::Pressed);
-        app.update();
-        assert_eq!(
-            app.world().resource::<MarketState>().marked[0],
-            Some(MarketItem::CorePatch)
-        );
+        deal(&mut app, Deal::Take(0));
+        assert_eq!(app.world().resource::<MarketState>().marked[0], Some(item));
+        deal(&mut app, Deal::Take(0));
+        assert_eq!(app.world().resource::<MarketState>().marked[0], None);
 
-        app.world_mut()
-            .entity_mut(mark_button)
-            .insert(Interaction::None);
+        deal(&mut app, Deal::Take(0));
+        tap_b(&mut app);
+        app.world_mut().resource_mut::<GameSession>().kills = item.price() + 5;
         app.update();
-        app.world_mut()
-            .entity_mut(mark_button)
-            .insert(Interaction::Pressed);
-        app.update();
+        assert_eq!(app.world().resource::<GameSession>().kills, 5);
         assert_eq!(app.world().resource::<MarketState>().marked[0], None);
     }
 
@@ -3295,18 +2089,7 @@ mod tests {
         let wood = app.world().resource::<GameSession>().wood;
 
         tap_b(&mut app);
-        let button = {
-            let world = app.world_mut();
-            let mut buttons = world.query::<(Entity, &MarketOfferButton)>();
-            buttons
-                .iter(world)
-                .find_map(|(entity, button)| (button.0 == 0).then_some(entity))
-                .expect("first market offer button")
-        };
-        app.world_mut()
-            .entity_mut(button)
-            .insert(Interaction::Pressed);
-        app.update();
+        deal(&mut app, Deal::Take(0));
 
         let session = app.world().resource::<GameSession>();
         assert_eq!(session.kills, 1_000 - MarketItem::CorePatch.price());
@@ -3616,20 +2399,5 @@ mod tests {
         effects.advance(0.001);
         assert_eq!(effects.last_oath_damage_multiplier(), 1.0);
         assert!(!effects.intercept_hero_fatal(&mut vitals));
-    }
-}
-
-#[derive(Component)]
-struct MarketTitle;
-
-fn refresh_market_language(
-    language: Res<GameLanguage>,
-    mut titles: Query<&mut Text, With<MarketTitle>>,
-) {
-    if !language.is_changed() {
-        return;
-    }
-    for mut title in &mut titles {
-        title.set_if_neq(Text::new(language.pick("BLACK MARKET", "黑市")));
     }
 }

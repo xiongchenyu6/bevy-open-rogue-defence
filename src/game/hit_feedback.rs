@@ -4,7 +4,7 @@
 //! `projectile_hits` is the single entry point of damage, so it records one [`HitEvent`] per hit.
 //! Everybody reads the events of the same frame; they are forgotten in `Last`.
 use super::{
-    Autoplay, Enemy, GameSession, Hero, HeroVitals,
+    Enemy, GameSession, Hero, HeroVitals,
     arena::BattleCamera,
     bonds::DamageElement,
     combat::{CombatSet, SurvivalSet},
@@ -223,12 +223,11 @@ fn react_to_hits(
     feedback: Res<HitFeedback>,
     deeds: Option<Res<super::deeds::Deeds>>,
     session: Res<GameSession>,
-    autoplay: Option<Res<Autoplay>>,
     gate: Option<Res<GateImpact>>,
     mut jolt: ResMut<Jolt>,
     mut hit_stop: ResMut<HitStop>,
 ) {
-    if session.finished || autoplay.is_some() {
+    if session.finished {
         return;
     }
     let (mut trauma, mut punch) = (0.0_f32, 0.0_f32);
@@ -326,7 +325,7 @@ fn apply_jolt(
     let Ok(mut camera) = cameras.single_mut() else {
         return;
     };
-    let (shake, punch) = if session.paused {
+    let (shake, punch) = if session.still() {
         (Vec2::ZERO, 0.0)
     } else {
         jolt.feel(time.elapsed_secs(), time.delta_secs())
@@ -338,11 +337,10 @@ fn apply_jolt(
 fn animate_hurt_flash(
     time: Res<Time<Real>>,
     feedback: Res<HitFeedback>,
-    autoplay: Option<Res<Autoplay>>,
     mut flashes: Query<(&mut HurtFlash, &mut BorderColor)>,
 ) {
     for (mut flash, mut border) in &mut flashes {
-        if feedback.hero_hurt() && autoplay.is_none() {
+        if feedback.hero_hurt() {
             flash.remaining = HURT_FLASH_SECONDS;
         }
         flash.remaining = (flash.remaining - time.delta_secs()).max(0.0);

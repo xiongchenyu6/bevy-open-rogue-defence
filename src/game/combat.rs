@@ -34,7 +34,7 @@ pub struct RaidWarning {
     pub origin: Vec3,
 }
 use super::{
-    ActiveSkill, AttackClock, BossEnemy, Burrowed, ChallengeKind, Core, DamageMeter, DodgeState,
+    ActiveSkill, AttackClock, BossEnemy, Burrowed, ChallengeKind, Core, DamageLedger, DodgeState,
     Enemy, EnemyArchetype, EnemyAttackCue, EnemyAttackKind, GameSession, GoldChallengeState,
     HERO_RESPAWN_INVULNERABILITY, HERO_RESPAWN_POSITION, Hero, HeroKind, HeroVitals, MoveIntent,
     PlayerBuild, Projectile, RunRng, SpawnDirector, TrialEnemy, TrialState, revive_delay_for_death,
@@ -173,11 +173,17 @@ enum DamageOutcome {
 struct DamageResolution {
     outcome: DamageOutcome,
     hp_damage: f32,
+    /// what a shield took of it
+    absorbed: f32,
 }
 
 impl DamageResolution {
-    const fn new(outcome: DamageOutcome, hp_damage: f32) -> Self {
-        Self { outcome, hp_damage }
+    const fn new(outcome: DamageOutcome, hp_damage: f32, absorbed: f32) -> Self {
+        Self {
+            outcome,
+            hp_damage,
+            absorbed,
+        }
     }
 }
 
@@ -242,7 +248,7 @@ impl Plugin for CombatPlugin {
             .init_resource::<WaveSpawnRuntime>()
             .init_resource::<RaidWarning>()
             .init_resource::<ElitePressure>()
-            .init_resource::<DamageMeter>()
+            .init_resource::<DamageLedger>()
             .init_resource::<AttackVolleyRuntime>()
             .init_resource::<BasicAttackAim>()
             .add_systems(Update, tick_hero_survival.in_set(SurvivalSet))
@@ -251,7 +257,6 @@ impl Plugin for CombatPlugin {
                 (
                     tick_gate_rebuild,
                     advance_run,
-                    tick_damage_meter,
                     spawn_wave,
                     enemy_auras,
                     elite_pressure::tick_pressure,
@@ -403,22 +408,10 @@ fn advance_run(time: Res<Time>, mut session: ResMut<GameSession>) {
     .min(25);
 }
 
-fn tick_damage_meter(
-    time: Res<Time>,
-    session: Res<GameSession>,
-    mut damage_meter: ResMut<DamageMeter>,
-) {
-    if session.paused || session.finished {
-        return;
-    }
-    damage_meter.advance(time.delta_secs());
-}
-
 /// The fight is over: nothing flies any more, and after a victory nobody of them stands.
 fn clear_finished_field(
     mut commands: Commands,
     session: Res<GameSession>,
-    mut field: Field,
     projectiles: Query<Entity, With<Projectile>>,
 ) {
     if !session.finished {
@@ -426,9 +419,6 @@ fn clear_finished_field(
     }
     for projectile in &projectiles {
         commands.entity(projectile).try_despawn();
-    }
-    if session.victory {
-        field.roster.fell_all(&mut commands);
     }
 }
 
@@ -1733,44 +1723,35 @@ fn apply_enemy_damage(
     enemy: &mut Enemy,
     mut affix: Option<&mut EliteAffix>,
     damage: f32,
-    damage_meter: Option<&mut DamageMeter>,
 ) -> DamageResolution {
     if affix
         .as_deref()
         .is_some_and(|affix| affix.is_volatile_pending())
     {
-        return DamageResolution::new(DamageOutcome::Pending, 0.0);
+        return DamageResolution::new(DamageOutcome::Pending, 0.0, 0.0);
     }
 
     let mut remaining = damage.max(0.0);
-    let mut applied = 0.0;
+    let mut absorbed = 0.0;
     if let Some(affix) = affix.as_deref_mut()
         && affix.shield > 0.0
     {
-        let absorbed = remaining.min(affix.shield);
+        absorbed = remaining.min(affix.shield);
         affix.shield -= absorbed;
         remaining -= absorbed;
-        applied += absorbed;
     }
     if remaining <= 0.0 {
-        if let Some(meter) = damage_meter {
-            meter.record(applied);
-        }
-        return DamageResolution::new(DamageOutcome::Alive, 0.0);
+        return DamageResolution::new(DamageOutcome::Alive, 0.0, absorbed);
     }
 
     let hp_before = enemy.hp.max(0.0);
     let hp_damage = remaining.min(hp_before);
-    applied += hp_damage;
     enemy.hp -= remaining;
-    if let Some(meter) = damage_meter {
-        meter.record(applied);
-    }
     if enemy.hp > 0.0 {
-        return DamageResolution::new(DamageOutcome::Alive, hp_damage);
+        return DamageResolution::new(DamageOutcome::Alive, hp_damage, absorbed);
     }
     let Some(affix) = affix else {
-        return DamageResolution::new(DamageOutcome::Defeated, hp_damage);
+        return DamageResolution::new(DamageOutcome::Defeated, hp_damage, absorbed);
     };
     let outcome = match affix.kind {
         EliteAffixKind::Regeneration if !affix.regenerated => {
@@ -1787,7 +1768,7 @@ fn apply_enemy_damage(
         }
         _ => DamageOutcome::Defeated,
     };
-    DamageResolution::new(outcome, hp_damage)
+    DamageResolution::new(outcome, hp_damage, absorbed)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1921,7 +1902,7 @@ fn show_affix(fx: &mut Fx, at: Vec3, kind: EliteAffixKind) {
 fn projectile_hits(
     mut commands: Commands,
     frame: ProjectileHitFrame,
-    mut damage_meter: ResMut<DamageMeter>,
+    mut ledger: ResMut<DamageLedger>,
     mut archive: ResMut<ArchiveState>,
     mut trial: ResMut<TrialState>,
     mut gold_trial: ResMut<GoldChallengeState>,
@@ -2156,12 +2137,8 @@ fn projectile_hits(
                     raw_damage
                 };
                 let hp_before = enemy.hp;
-                let resolution = apply_enemy_damage(
-                    &mut enemy,
-                    affix.as_deref_mut(),
-                    damage,
-                    Some(&mut damage_meter),
-                );
+                let resolution = apply_enemy_damage(&mut enemy, affix.as_deref_mut(), damage);
+                ledger.record(profile, resolution.hp_damage + resolution.absorbed);
                 // Opt-in resolver observation only. The one critical RNG draw
                 // above stays in its original position; trace arguments allocate
                 // nothing and are evaluated only when this target is enabled.
@@ -2351,12 +2328,12 @@ fn projectile_hits(
         if first_frame.is_some() {
             commands
                 .entity(projectile_entity)
-                .remove::<ProjectileFirstFrameTravel>();
+                .try_remove::<ProjectileFirstFrameTravel>();
         }
         if !consumed && hit_memory.is_none() && !first_frame_hits.is_empty() {
             commands
                 .entity(projectile_entity)
-                .insert(ProjectileHitMemory {
+                .try_insert(ProjectileHitMemory {
                     enemies: first_frame_hits,
                 });
         }

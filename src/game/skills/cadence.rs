@@ -45,6 +45,22 @@ pub struct SkillCastTelemetry {
     pub casts: [u64; SkillId::COUNT],
 }
 impl SkillRuntime {
+    /// How much of its wait a skill still has before it: 1 right after it was used, 0 when it is ready.
+    pub(crate) fn waiting(&self, index: usize, rank: u8) -> f32 {
+        let whole = rank_cooldown(index, rank);
+        // what comes again every moment does not wait
+        if whole < 1.5 {
+            return 0.0;
+        }
+        let charge = attack_charge_requirement(index, rank);
+        let missing = charge.saturating_sub(
+            self.attack_count
+                .saturating_sub(self.cadence.last_attacks[index]),
+        );
+        (self.cooldowns[index] / whole)
+            .max(missing as f32 / charge.max(1) as f32)
+            .clamp(0.0, 1.0)
+    }
     pub(super) fn cast_ready(&self, index: usize) -> bool {
         let charge = attack_charge_requirement(index, self.cadence.ranks[index].max(1));
         self.cooldowns[index] <= 0.0

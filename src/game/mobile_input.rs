@@ -5,10 +5,13 @@ use bevy::{
 
 use super::combat::{CombatSet, SurvivalSet};
 use super::market::MarketEffects;
-use super::mobile_layout::{ControlScheme, HudMetrics, hud_metrics, update_control_scheme};
 use super::{
-    Autoplay, DODGE_COOLDOWN_SECONDS, DODGE_DISTANCE, DODGE_INVULNERABILITY, DodgeButton,
-    DodgeState, GameSession, Hero, HeroVitals, MoveIntent, PlayerBuild,
+    DODGE_COOLDOWN_SECONDS, DODGE_DISTANCE, DODGE_INVULNERABILITY, DodgeButton, DodgeState,
+    GameSession, Hero, HeroVitals, MoveIntent, PlayerBuild,
+};
+use super::{
+    control_scheme::{ControlScheme, update_control_scheme},
+    kit::Shape,
 };
 
 #[cfg(test)]
@@ -46,6 +49,11 @@ impl TouchJoystickState {
         self.touch_id.is_some()
     }
 
+    /// Where the thumb came down.
+    pub(super) fn origin(&self) -> Option<Vec2> {
+        self.active().then_some(self.origin)
+    }
+
     fn begin(&mut self, id: u64, origin: Vec2) -> bool {
         if self.touch_id.is_some() {
             return false;
@@ -63,7 +71,6 @@ impl TouchJoystickState {
 
 #[allow(clippy::too_many_arguments)]
 fn read_move_input(
-    time: Res<Time>,
     keyboard: Res<ButtonInput<KeyCode>>,
     controller: Option<Res<super::ControllerInput>>,
     touches: Res<Touches>,
@@ -74,16 +81,13 @@ fn read_move_input(
     mut intent: ResMut<MoveIntent>,
     mut joystick: ResMut<TouchJoystickState>,
     mut dodge: ResMut<DodgeState>,
-    dodge_buttons: Query<
-        (
-            Ref<Interaction>,
-            &ComputedNode,
-            &UiGlobalTransform,
-            &InheritedVisibility,
-        ),
-        With<DodgeButton>,
+    dodge_buttons: Query<Ref<Interaction>, With<DodgeButton>>,
+    controls: Query<
+        (&ComputedNode, &UiGlobalTransform, &InheritedVisibility),
+        // whoever is in the picture itself may be under the thumb: a tap is meant for them, a drag
+        // steers
+        (With<Interaction>, Without<super::camps::Lair>),
     >,
-    autoplay: Option<Res<Autoplay>>,
 ) {
     let primary_window = window_query.single().ok();
     let lost_focus = focus_events.read().any(|event| {
@@ -97,17 +101,6 @@ fn read_move_input(
 
     if session.paused || session.finished || !vitals.can_act() {
         clear_transient_input(&mut intent, &mut joystick, &mut dodge);
-        return;
-    }
-
-    if autoplay.is_some() {
-        // `session.elapsed` deliberately freezes during Archive. Use Bevy's
-        // deterministic simulation clock so the capture bot keeps circling
-        // instead of walking into one arena edge for the whole epilogue.
-        intent.0 = autoplay_movement(time.elapsed_secs());
-        if dodge.ready() && session.elapsed > 1.0 {
-            dodge.request();
-        }
         return;
     }
 
@@ -127,75 +120,45 @@ fn read_move_input(
     if controller.as_ref().is_some_and(|input| input.dodge) {
         dodge.request();
     }
-    if keyboard.pressed(KeyCode::ArrowLeft) {
-        movement.x -= 1.0;
-    }
-    if keyboard.pressed(KeyCode::ArrowRight) {
-        movement.x += 1.0;
-    }
-    if keyboard.pressed(KeyCode::ArrowUp) {
-        movement.y -= 1.0;
-    }
-    if keyboard.pressed(KeyCode::ArrowDown) {
-        movement.y += 1.0;
+    for (keys, way) in [
+        ([KeyCode::ArrowLeft, KeyCode::KeyA], Vec2::NEG_X),
+        ([KeyCode::ArrowRight, KeyCode::KeyD], Vec2::X),
+        ([KeyCode::ArrowUp, KeyCode::KeyW], Vec2::NEG_Y),
+        ([KeyCode::ArrowDown, KeyCode::KeyS], Vec2::Y),
+    ] {
+        if keyboard.any_pressed(keys) {
+            movement += way;
+        }
     }
     if let Some((_, window)) = primary_window {
-        // Bevy's legacy `Interaction` focus path uses only the first active touch.
-        // Hit-test every newly pressed touch as well so a right-hand action still
-        // fires while the left hand keeps the movement stick held down.
-        let pressed_touch_positions = touches
-            .iter_just_pressed()
-            .map(|touch| touch.position() * window.scale_factor())
-            .collect::<Vec<_>>();
-        let dodge_pressed =
-            dodge_buttons
-                .iter()
-                .any(|(interaction, node, transform, visibility)| {
-                    (*interaction == Interaction::Pressed && interaction.is_changed())
-                        || (visibility.get()
-                            && pressed_touch_positions
-                                .iter()
-                                .any(|position| node.contains_point(*transform, *position)))
-                });
-        if keyboard.just_pressed(KeyCode::ShiftLeft)
-            || keyboard.just_pressed(KeyCode::ShiftRight)
-            || keyboard.just_pressed(KeyCode::ControlLeft)
-            || keyboard.just_pressed(KeyCode::ControlRight)
+        // at once, not when the finger is lifted
+        let dodge_pressed = dodge_buttons
+            .iter()
+            .any(|button| *button == Interaction::Pressed && button.is_changed());
+        if keyboard.any_just_pressed([KeyCode::Space, KeyCode::ShiftLeft, KeyCode::ShiftRight])
             || dodge_pressed
         {
             dodge.request();
         }
 
-        let metrics = hud_metrics(window.width(), window.height());
-        if joystick.touch_id.is_none() {
-            let candidate = touches
-                .iter_just_pressed()
-                .filter(|touch| joystick_contains(touch.start_position(), metrics))
-                .min_by(|left, right| {
-                    let left_distance = left
-                        .start_position()
-                        .distance_squared(metrics.joystick_center);
-                    let right_distance = right
-                        .start_position()
-                        .distance_squared(metrics.joystick_center);
-                    left_distance
-                        .total_cmp(&right_distance)
-                        .then_with(|| left.id().cmp(&right.id()))
-                });
-            if let Some(touch) = candidate {
-                joystick.begin(touch.id(), touch.start_position());
+        if !joystick.active() {
+            let thumb = touches.iter_just_pressed().find(|touch| {
+                let at = touch.start_position();
+                steers(window.size(), at)
+                    && !controls.iter().any(|(node, transform, visibility)| {
+                        visibility.get()
+                            && node.contains_point(*transform, at * window.scale_factor())
+                    })
+            });
+            if let Some(thumb) = thumb {
+                joystick.begin(thumb.id(), thumb.start_position());
             }
         }
         if let Some(touch) = joystick
             .touch_id
             .and_then(|touch_id| touches.get_pressed(touch_id))
         {
-            movement = joystick_intent(
-                joystick.origin,
-                touch.position(),
-                metrics.drag_radius,
-                metrics.deadzone,
-            );
+            movement = joystick_intent(joystick.origin, touch.position());
         }
     }
 
@@ -212,35 +175,36 @@ fn clear_transient_input(
     dodge.requested = false;
 }
 
-fn joystick_contains(position: Vec2, metrics: HudMetrics) -> bool {
-    position.distance_squared(metrics.joystick_center) <= (metrics.joystick_size * 0.5).powi(2)
+/// How far the thumb goes for full speed, and how far it may tremble without a step.
+const STICK_REACH: f32 = 46.0;
+const STICK_REST: f32 = 8.0;
+
+/// A thumb that comes down here steers, unless there is a button under it: the lower left of the
+/// picture, on an upright phone the lower left of the deck.
+pub(super) fn steers(window: Vec2, at: Vec2) -> bool {
+    let (right, top) = match Shape::of(window) {
+        Shape::Wide | Shape::Low => (0.45, 0.36),
+        Shape::Tall => (0.42, 0.74),
+    };
+    at.x < window.x * right && at.y > window.y * top
 }
 
 fn touch_tracking_ended(is_pressed: bool, just_released: bool, just_canceled: bool) -> bool {
     !is_pressed || just_released || just_canceled
 }
 
-fn joystick_intent(origin: Vec2, position: Vec2, drag_radius: f32, deadzone: f32) -> Vec2 {
+fn joystick_intent(origin: Vec2, position: Vec2) -> Vec2 {
     let drag = position - origin;
-    let distance = drag.length();
-    if distance <= deadzone || drag_radius <= deadzone {
-        return Vec2::ZERO;
-    }
-    let strength = ((distance - deadzone) / (drag_radius - deadzone)).clamp(0.0, 1.0);
-    drag.normalize_or_zero() * strength
+    let strength = (drag.length() - STICK_REST) / (STICK_REACH - STICK_REST);
+    drag.normalize_or_zero() * strength.clamp(0.0, 1.0)
 }
 
 /// So long he slides when he dodges; he cannot be hurt a little longer than that.
 const DASH_SECONDS: f32 = 0.18;
 
-fn autoplay_movement(elapsed: f32) -> Vec2 {
-    let phase = elapsed * 0.58;
-    Vec2::new(phase.cos(), phase.sin() * 0.72).clamp_length_max(1.0)
-}
-
 // Intent stays in screen coordinates for the joystick knob. Only the movement
-// consumer converts it; Autoplay and camera-less simulations keep world axes.
-fn ground_movement(input: Vec2, camera_rotation: Option<Quat>) -> Vec2 {
+// consumer converts it; without a camera they are world axes.
+pub(super) fn ground_movement(input: Vec2, camera_rotation: Option<Quat>) -> Vec2 {
     let input = input.clamp_length_max(1.0);
     let Some(rotation) = camera_rotation else {
         return input;
@@ -274,7 +238,6 @@ fn move_and_dodge_hero(
     cast_lock: Option<Res<super::cast_lock::HeroCastLock>>,
     mut hero_query: Query<&mut Transform, With<Hero>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    autoplay: Option<Res<Autoplay>>,
 ) {
     if session.paused || session.finished {
         dodge.requested = false;
@@ -292,15 +255,11 @@ fn move_and_dodge_hero(
     };
 
     let input = intent.0.clamp_length_max(1.0);
-    let camera_rotation = if autoplay.is_some() {
-        None
-    } else {
-        cameras
-            .iter()
-            .filter(|(camera, _)| camera.is_active)
-            .max_by_key(|(camera, _)| camera.order)
-            .map(|(_, transform)| transform.rotation())
-    };
+    let camera_rotation = cameras
+        .iter()
+        .filter(|(camera, _)| camera.is_active)
+        .max_by_key(|(camera, _)| camera.order)
+        .map(|(_, transform)| transform.rotation());
     if input.length_squared() > 0.01 {
         // Same input space as MoveIntent, including the initial rightward dodge.
         dodge.last_direction = input.normalize();
@@ -309,8 +268,7 @@ fn move_and_dodge_hero(
     if dodge.requested && dodge.ready() {
         let way = ground_movement(dodge.last_direction, camera_rotation).normalize_or_zero();
         dodge.dash = Vec3::new(way.x, 0.0, way.y) * DODGE_DISTANCE;
-        dodge.cooldown_remaining =
-            dodge_cooldown_duration(market_effects.dodge_cooldown_multiplier());
+        dodge.cooldown_remaining = dodge_cooldown(&market_effects);
         vitals.invulnerable_remaining = vitals.invulnerable_remaining.max(DODGE_INVULNERABILITY);
         market_effects.begin_dodge_control_guard();
     }
@@ -323,10 +281,7 @@ fn move_and_dodge_hero(
         return;
     }
 
-    let cast_move_scale = match cast_lock {
-        Some(lock) if autoplay.is_none() => lock.move_speed_scale(),
-        _ => 1.0,
-    };
+    let cast_move_scale = cast_lock.map_or(1.0, |lock| lock.move_speed_scale());
     let direction = Vec3::new(movement.x, 0.0, movement.y);
     transform.translation = super::road_collision::sweep_and_slide(
         transform.translation,
@@ -334,8 +289,8 @@ fn move_and_dodge_hero(
     );
 }
 
-fn dodge_cooldown_duration(multiplier: f32) -> f32 {
-    DODGE_COOLDOWN_SECONDS * multiplier
+pub(super) fn dodge_cooldown(effects: &MarketEffects) -> f32 {
+    DODGE_COOLDOWN_SECONDS * effects.dodge_cooldown_multiplier()
 }
 
 #[cfg(test)]
@@ -459,10 +414,10 @@ mod tests {
                     app.insert_resource(pad);
                 }
                 _ => {
-                    let metrics = hud_metrics(844.0, 390.0);
+                    let thumb = Vec2::new(98.0, 310.0);
                     app.world_mut().write_message(TouchInput {
                         phase: TouchPhase::Started,
-                        position: metrics.joystick_center,
+                        position: thumb,
                         window,
                         force: None,
                         id: 7,
@@ -470,7 +425,7 @@ mod tests {
                     app.world_mut().run_schedule(Update);
                     app.world_mut().write_message(TouchInput {
                         phase: TouchPhase::Moved,
-                        position: metrics.joystick_center + Vec2::X * metrics.drag_radius * 2.0,
+                        position: thumb + Vec2::X * STICK_REACH * 2.0,
                         window,
                         force: None,
                         id: 7,
@@ -499,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn camera_less_manual_and_camera_present_autoplay_keep_world_routes() {
+    fn without_a_camera_the_keys_mean_the_axes_of_the_world() {
         let (mut app, hero, _) = manual_app(false);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
@@ -511,22 +466,6 @@ mod tests {
         let position = app.world().get::<Transform>(hero).unwrap().translation;
         assert_eq!(position.x, 0.0);
         assert!(position.z < 0.0);
-        let (mut app, hero, _) = manual_app(true);
-        app.insert_resource(Autoplay);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_millis(100));
-        app.world_mut().run_schedule(Update);
-        let route = autoplay_movement(0.1);
-        let speed = app.world().resource::<PlayerBuild>().move_speed;
-        assert!(
-            app.world()
-                .get::<Transform>(hero)
-                .unwrap()
-                .translation
-                .distance(Vec3::new(route.x, 0.0, route.y) * speed * 0.1)
-                < 1e-5
-        );
     }
 
     /// Runs one whole dash and not a step more.
@@ -566,52 +505,56 @@ mod tests {
     }
 
     #[test]
-    fn phone_joystick_only_starts_inside_the_visible_lower_left_pad() {
-        for (width, height) in [(667.0, 375.0), (844.0, 390.0)] {
-            let metrics = hud_metrics(width, height);
-            assert!(joystick_contains(metrics.joystick_center, metrics));
-            assert!(joystick_contains(
-                metrics.joystick_center + Vec2::X * metrics.joystick_size * 0.49,
-                metrics
-            ));
-            assert!(!joystick_contains(Vec2::new(metrics.safe_x, 40.0), metrics));
-            assert!(!joystick_contains(
-                Vec2::new(width - 40.0, height - 40.0),
-                metrics
-            ));
+    fn a_thumb_steers_from_the_lower_left_only() {
+        for window in [Vec2::new(667.0, 375.0), Vec2::new(844.0, 390.0)] {
+            assert!(steers(window, Vec2::new(90.0, 300.0)));
+            assert!(!steers(window, Vec2::new(90.0, 60.0)), "the challenges");
+            assert!(!steers(window, window - 40.0), "the dodge");
+        }
+        let upright = Vec2::new(390.0, 844.0);
+        assert!(steers(upright, Vec2::new(70.0, 760.0)));
+        assert!(!steers(upright, Vec2::new(70.0, 300.0)), "the field");
+    }
+
+    #[test]
+    fn a_thumb_on_a_button_does_not_steer() {
+        use bevy::input::touch::{TouchInput, TouchPhase};
+        let (mut app, _, window) = manual_app(true);
+        app.world_mut().spawn((
+            Interaction::None,
+            ComputedNode {
+                size: Vec2::splat(50.0),
+                ..default()
+            },
+            UiGlobalTransform::from_translation(Vec2::new(200.0, 350.0)),
+            InheritedVisibility::VISIBLE,
+        ));
+        for (id, position, steering) in [
+            (1, Vec2::new(200.0, 350.0), false),
+            (2, Vec2::new(90.0, 300.0), true),
+        ] {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Started,
+                position,
+                window,
+                force: None,
+                id,
+            });
+            app.world_mut().run_schedule(Update);
+            assert_eq!(
+                app.world().resource::<TouchJoystickState>().active(),
+                steering
+            );
         }
     }
 
     #[test]
-    fn joystick_deadzone_scales_then_clamps_drag_strength() {
-        let metrics = hud_metrics(844.0, 390.0);
-        let origin = metrics.joystick_center;
-
-        assert_eq!(
-            joystick_intent(
-                origin,
-                origin + Vec2::X * (metrics.deadzone - 0.1),
-                metrics.drag_radius,
-                metrics.deadzone,
-            ),
-            Vec2::ZERO
-        );
-        let partial = joystick_intent(
-            origin,
-            origin + Vec2::new(metrics.drag_radius * 0.5, 0.0),
-            metrics.drag_radius,
-            metrics.deadzone,
-        );
-        assert!(partial.x > 0.0 && partial.x < 1.0);
-        assert_eq!(
-            joystick_intent(
-                origin,
-                origin + Vec2::Y * metrics.drag_radius * 2.0,
-                metrics.drag_radius,
-                metrics.deadzone,
-            ),
-            Vec2::Y
-        );
+    fn the_stick_rests_near_the_middle_and_is_full_at_its_edge() {
+        let at = |x: f32| joystick_intent(Vec2::splat(100.0), Vec2::new(100.0 + x, 100.0));
+        assert_eq!(at(STICK_REST - 0.1), Vec2::ZERO);
+        let half = at((STICK_REST + STICK_REACH) * 0.5).x;
+        assert!((half - 0.5).abs() < 1e-5);
+        assert_eq!(at(STICK_REACH * 3.0), Vec2::X);
     }
 
     #[test]
@@ -676,18 +619,14 @@ mod tests {
 
     #[test]
     fn wind_boots_reduce_dodge_cooldown_by_fifteen_percent() {
-        let expected = DODGE_COOLDOWN_SECONDS * 0.85;
-        assert!((dodge_cooldown_duration(0.85) - expected).abs() < f32::EPSILON);
+        let (_, _, worn) = super::super::market::purchased_attribute_equipment_for_test();
+        assert_eq!(
+            dodge_cooldown(&MarketEffects::default()),
+            DODGE_COOLDOWN_SECONDS
+        );
+        assert!((dodge_cooldown(&worn) - DODGE_COOLDOWN_SECONDS * 0.85).abs() < 1e-5);
     }
 
-    #[test]
-    fn autoplay_direction_keeps_changing_when_run_elapsed_is_frozen() {
-        let before = autoplay_movement(1_500.0);
-        let during_archive = autoplay_movement(1_501.0);
-        assert_ne!(before, during_archive);
-        assert!(before.length() <= 1.0);
-        assert!(during_archive.length() <= 1.0);
-    }
     #[test]
     fn collision_regression_recovers_paused_and_dead_heroes() {
         for dead in [false, true] {

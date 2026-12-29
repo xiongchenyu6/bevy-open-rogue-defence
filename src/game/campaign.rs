@@ -6,6 +6,21 @@ pub use config::ChapterCatalog;
 pub(crate) use config::install as install_config;
 
 pub const CHAPTER_COUNT: usize = 6;
+/// The gates along the road: the names of their files.
+pub(crate) const PLACES: [&str; CHAPTER_COUNT] = [
+    "dawn_pass",
+    "tidal_causeway",
+    "ember_foundry",
+    "frozen_bridge",
+    "green_cloister",
+    "rift_citadel",
+];
+
+/// The painting of a gate that menus show.
+pub(crate) fn still(stage: usize) -> String {
+    format!("ui/places/{}.webp", PLACES[stage])
+}
+
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Chapter {

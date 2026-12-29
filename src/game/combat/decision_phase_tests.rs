@@ -1,107 +1,16 @@
 // These checks exercise the registered production Update schedule, including InputPlugin.
-fn decision_phase_key(app: &mut App, code: KeyCode, text: &str, state: bevy::input::ButtonState) {
-    let window = app
-        .world_mut()
-        .query_filtered::<Entity, With<Window>>()
-        .single(app.world())
-        .unwrap();
-    app.world_mut()
-        .write_message(bevy::input::keyboard::KeyboardInput {
-            key_code: code,
-            logical_key: bevy::input::keyboard::Key::Character(text.into()),
-            state,
-            text: Some(text.into()),
-            repeat: false,
-            window,
-        });
+fn decision_phase_key(app: &mut App, code: KeyCode, state: bevy::input::ButtonState) {
+    super::super::testing::key(app, code, state);
 }
 
 fn decision_phase_app() -> App {
-    let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(AssetPlugin {
-                file_path: format!("{}/assets", env!("CARGO_MANIFEST_DIR")),
-                ..default()
-            })
-            .set(bevy::window::WindowPlugin {
-                primary_window: Some(Window::default()),
-                exit_condition: bevy::window::ExitCondition::DontExit,
-                ..default()
-            })
-            .disable::<bevy::log::LogPlugin>()
-            .disable::<bevy::app::TerminalCtrlCHandlerPlugin>()
-            .disable::<bevy::render::RenderPlugin>()
-            .disable::<bevy::winit::WinitPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<bevy::core_pipeline::CorePipelinePlugin>()
-            .disable::<bevy::post_process::PostProcessPlugin>()
-            .disable::<bevy::anti_alias::AntiAliasPlugin>()
-            .disable::<bevy::sprite_render::SpriteRenderPlugin>()
-            .disable::<bevy::ui_render::UiRenderPlugin>()
-            .disable::<bevy::pbr::PbrPlugin>()
-            .disable::<bevy::gizmos_render::GizmoRenderPlugin>()
-            .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
-    )
-    .init_asset::<StandardMaterial>()
-    // RenderPlugin normally registers this loader in TexturePlugin::finish.
-    .insert_resource(bevy::image::CompressedImageFormatSupport(
-        bevy::image::CompressedImageFormats::NONE,
-    ))
-    .register_asset_loader(bevy::image::ImageLoader::new(
-        bevy::image::CompressedImageFormats::NONE,
-    ))
-    .init_asset::<bevy::audio::AudioSource>()
-    .init_asset_loader::<bevy::audio::AudioLoader>()
-    .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-        std::time::Duration::from_secs_f64(1.0 / 60.0),
-    ))
-    .insert_resource(super::super::RunSeed(0xA11CE))
-    .add_plugins((
-        super::super::GamePlugin,
-        super::super::AssetReadinessPlugin,
-        super::super::OnboardingPlugin,
-    ));
-    app.world_mut()
-        .resource_mut::<super::super::CampaignMenu>()
-        .0 = false;
-    app.world_mut()
-        .resource_mut::<super::super::OnboardingState>()
-        .dismissed = true;
-    app.finish();
-    app.cleanup();
-
-    let started = std::time::Instant::now();
-    loop {
-        app.update();
-        if app.world().resource::<super::super::AssetReadiness>().ready {
-            break;
-        }
-        let gate = app.world().resource::<super::super::AssetReadiness>();
-        assert!(
-            started.elapsed().as_secs() < 20,
-            "real assets did not become ready: loaded={} total={} failed={}",
-            gate.loaded,
-            gate.total,
-            gate.failed
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    // Production-schedule tests settle artificial runs in memory.
-    app.insert_resource(super::super::CampaignProgress::default());
-    app.insert_resource(super::super::CampaignReward::default());
-    decision_phase_key(
-        &mut app,
-        KeyCode::Digit1,
-        "1",
-        bevy::input::ButtonState::Pressed,
-    );
+    let mut app = super::super::testing::whole_game(Vec2::new(1280.0, 720.0));
+    decision_phase_key(&mut app, KeyCode::Digit1, bevy::input::ButtonState::Pressed);
     app.update();
     assert!(app.world().resource::<super::super::SelectedHero>().locked);
     decision_phase_key(
         &mut app,
         KeyCode::Digit1,
-        "1",
         bevy::input::ButtonState::Released,
     );
     app.world_mut().resource_mut::<SpawnDirector>().enabled = false;
@@ -192,12 +101,7 @@ fn production_decision_phase_g_pauses_before_actual_contact() {
                 .insert(DamageProfile::PHYSICAL_ATTACK);
         })
         .unwrap();
-    decision_phase_key(
-        &mut app,
-        KeyCode::KeyG,
-        "g",
-        bevy::input::ButtonState::Pressed,
-    );
+    decision_phase_key(&mut app, KeyCode::KeyG, bevy::input::ButtonState::Pressed);
     app.update();
     let health = app.world().get::<Enemy>(target).unwrap().hp;
     let session = app.world().resource::<GameSession>();
@@ -260,12 +164,7 @@ fn production_decision_phase_milestones_precede_g_including_kill_healing() {
                 session.total_kills = 3;
             }
         }
-        decision_phase_key(
-            &mut app,
-            KeyCode::KeyG,
-            "g",
-            bevy::input::ButtonState::Pressed,
-        );
+        decision_phase_key(&mut app, KeyCode::KeyG, bevy::input::ButtonState::Pressed);
         app.update();
         let session = app.world().resource::<GameSession>();
         let pending = app
@@ -302,7 +201,7 @@ fn production_decision_phase_milestones_precede_g_including_kill_healing() {
                 .query_filtered::<Entity, With<super::super::hero::HeroChoiceButton>>()
                 .iter(app.world())
                 .count(),
-            6
+            3
         );
         if needs_healing {
             let vitals = app.world().resource::<HeroVitals>();
@@ -330,12 +229,7 @@ fn decision_phase_stock_draw(separate_stock_update: bool) -> (Vec<super::super::
         assert_eq!(super::super::market::test_stock_generation(app.world()), 1);
         app.world_mut().resource_mut::<GameSession>().gold = 80;
     }
-    decision_phase_key(
-        &mut app,
-        KeyCode::KeyG,
-        "g",
-        bevy::input::ButtonState::Pressed,
-    );
+    decision_phase_key(&mut app, KeyCode::KeyG, bevy::input::ButtonState::Pressed);
     app.update();
     assert_eq!(super::super::market::test_stock_generation(app.world()), 1);
     assert_eq!(app.world().resource::<GameSession>().gold, 0);
@@ -375,12 +269,7 @@ fn production_decision_phase_recruitment_refreshes_capacity_before_continued_g()
     let mut app = decision_phase_app();
     prepare_decision_phase(&mut app, 9);
     app.world_mut().resource_mut::<GameSession>().skill_points = 2;
-    decision_phase_key(
-        &mut app,
-        KeyCode::KeyG,
-        "g",
-        bevy::input::ButtonState::Pressed,
-    );
+    decision_phase_key(&mut app, KeyCode::KeyG, bevy::input::ButtonState::Pressed);
     app.update();
     assert!(
         app.world()
@@ -388,12 +277,7 @@ fn production_decision_phase_recruitment_refreshes_capacity_before_continued_g()
             .root
             .is_some()
     );
-    decision_phase_key(
-        &mut app,
-        KeyCode::Digit1,
-        "1",
-        bevy::input::ButtonState::Pressed,
-    );
+    decision_phase_key(&mut app, KeyCode::Digit1, bevy::input::ButtonState::Pressed);
     app.update();
     assert!(
         app.world()
@@ -401,16 +285,10 @@ fn production_decision_phase_recruitment_refreshes_capacity_before_continued_g()
             .root
             .is_none()
     );
-    decision_phase_key(
-        &mut app,
-        KeyCode::KeyG,
-        "g",
-        bevy::input::ButtonState::Released,
-    );
+    decision_phase_key(&mut app, KeyCode::KeyG, bevy::input::ButtonState::Released);
     decision_phase_key(
         &mut app,
         KeyCode::Digit1,
-        "1",
         bevy::input::ButtonState::Released,
     );
     {
@@ -428,7 +306,7 @@ fn production_decision_phase_recruitment_refreshes_capacity_before_continued_g()
     loop {
         app.update();
         let gate = app.world().resource::<super::super::AssetReadiness>();
-        if gate.ready && gate.heroes.len() == 6 {
+        if gate.ready {
             break;
         }
         assert!(
@@ -444,7 +322,8 @@ fn production_decision_phase_recruitment_refreshes_capacity_before_continued_g()
         .find(|(_, name)| name.as_str() == "Commander card 0")
         .unwrap()
         .0
-        .kind();
+        .0
+        .kind;
     // Existing learned skills can include every possible starting skill of the new hero.
     let mut owned: Vec<usize> = super::super::content::HEROES[incoming.index()]
         .starting_skill_pool
@@ -471,12 +350,7 @@ fn production_decision_phase_recruitment_refreshes_capacity_before_continued_g()
             build.skills[index] = 1;
         }
     }
-    decision_phase_key(
-        &mut app,
-        KeyCode::Digit1,
-        "1",
-        bevy::input::ButtonState::Pressed,
-    );
+    decision_phase_key(&mut app, KeyCode::Digit1, bevy::input::ButtonState::Pressed);
     app.update();
     let capacity = app
         .world()

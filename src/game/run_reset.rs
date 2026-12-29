@@ -89,9 +89,8 @@ pub fn reset_run(world: &mut World, stage: usize) {
     world.insert_resource(DraftState::default());
     world.insert_resource(EncounterState::default());
     encounter_bosses::reset_run(world);
-    encounter_boss_ui::reset_run(world);
     basic_relics::reset_run(world);
-    world.insert_resource(DamageMeter::default());
+    world.insert_resource(DamageLedger::default());
     world.insert_resource(ArchiveState::default());
     world.insert_resource(skill_evolution::SkillEvolution::default());
     world.insert_resource(bonds::BondRuntime::default());
@@ -110,7 +109,8 @@ pub fn reset_run(world: &mut World, stage: usize) {
     combat::reset_run(world);
     bosses::reset_run(world);
     progression::reset_run(world);
-    ui::reset_run(world);
+    hud::reset_run(world);
+    commander::reset_run(world);
     audio::reset_run(world);
     hit_feedback::reset_run(world);
     gate_feedback::reset_run(world);
@@ -157,7 +157,7 @@ mod tests {
     fn return_to_chapters_discards_run_without_awarding_or_losing_permanent_progress() {
         let mut app = App::new();
         app.init_resource::<CampaignProgress>()
-            .add_plugins((RunResetPlugin, campaign_ui::CampaignUiPlugin));
+            .add_plugins((RunResetPlugin, campaign_ui::plugin));
         let world = app.world_mut();
         world.insert_resource(CampaignRun {
             stage: 0,

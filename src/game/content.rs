@@ -140,20 +140,6 @@ pub struct Stats {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct PassiveDef {
-    pub name: &'static str,
-    pub description: &'static str,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct UltimateDef {
-    pub name: &'static str,
-    pub cooldown_secs: f32,
-    pub tags: &'static [Tag],
-    pub description: &'static str,
-}
-
-#[derive(Debug, Clone, Copy)]
 pub struct HeroDef {
     pub id: ContentId,
     pub name: &'static str,
@@ -169,8 +155,8 @@ pub struct HeroDef {
     /// Seeded hero offers choose exactly one of these thematic skills. Each is
     /// at most one rarity tier above the hero and skips the draft's level/time gates.
     pub starting_skill_pool: [ContentId; 3],
-    pub passive: PassiveDef,
-    pub ultimate: UltimateDef,
+    /// Seconds, before the rarity shortens it.
+    pub ultimate_cooldown: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,7 +203,6 @@ impl ScaledValue {
 pub struct SkillEffect {
     pub kind: SkillEffectKind,
     pub power: ScaledValue,
-    pub description: &'static str,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -267,7 +252,6 @@ pub struct EnemyDef {
     pub xp: u16,
     pub breach_damage: u16,
     pub behavior: EnemyBehavior,
-    pub description: &'static str,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -328,16 +312,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 280.0,
         starting_skill: "arc_chain",
         starting_skill_pool: ["arc_chain", "static_seal", "storm_matrix"],
-        passive: PassiveDef {
-            name: "余响算式",
-            description: "每累积六枚法术投射物，追加一发40%攻击伤害的雷霆回响。",
-        },
-        ultimate: UltimateDef {
-            name: "雷域",
-            cooldown_secs: 50.0,
-            tags: &[Tag::Spell, Tag::Storm],
-            description: "展开6秒雷域，每0.6秒轰击一组敌人。",
-        },
+        ultimate_cooldown: 50.0,
     },
     HeroDef {
         id: "ember_ranger",
@@ -359,16 +334,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 210.0,
         starting_skill: "ember_arrow",
         starting_skill_pool: ["ember_arrow", "cinder_aura", "meteor_seed"],
-        passive: PassiveDef {
-            name: "追猎节拍",
-            description: "连续攻击叠加攻速；移动时层数缓慢衰减。",
-        },
-        ultimate: UltimateDef {
-            name: "赤羽齐射",
-            cooldown_secs: 45.0,
-            tags: &[Tag::Attack, Tag::Flame],
-            description: "连续五轮向敌群自动瞄准的扇形箭雨。",
-        },
+        ultimate_cooldown: 45.0,
     },
     HeroDef {
         id: "stone_warden",
@@ -390,16 +356,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 190.0,
         starting_skill: "ground_pulse",
         starting_skill_pool: ["ground_pulse", "execution_brand", "bone_sentry"],
-        passive: PassiveDef {
-            name: "守门山势",
-            description: "英雄位于城门8米内时，返还城门所受伤害的15%。",
-        },
-        ultimate: UltimateDef {
-            name: "山岳锚定",
-            cooldown_secs: 50.0,
-            tags: &[Tag::Guard, Tag::Control],
-            description: "附近敌人减速72%持续6秒，并立即修复90城门耐久。",
-        },
+        ultimate_cooldown: 50.0,
     },
     HeroDef {
         id: "spirit_keeper",
@@ -421,16 +378,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 300.0,
         starting_skill: "bone_sentry",
         starting_skill_pool: ["bone_sentry", "spirit_hound", "tide_elemental"],
-        passive: PassiveDef {
-            name: "契群",
-            description: "在共享召唤上限内维持一只永久灵体，以110%攻击伤害协战。",
-        },
-        ultimate: UltimateDef {
-            name: "万灵行军",
-            cooldown_secs: 55.0,
-            tags: &[Tag::Summon, Tag::Physical],
-            description: "在共享召唤槽内召来最多六只灵兽协战12秒。",
-        },
+        ultimate_cooldown: 55.0,
     },
     HeroDef {
         id: "tide_walker",
@@ -452,16 +400,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 270.0,
         starting_skill: "tidal_fan",
         starting_skill_pool: ["tidal_fan", "frost_lance", "vortex_column"],
-        passive: PassiveDef {
-            name: "潮霜交界",
-            description: "每3.2秒在最近敌人间交替施加潮湿与冻结，并触发一次潮霜伤害。",
-        },
-        ultimate: UltimateDef {
-            name: "静海",
-            cooldown_secs: 52.0,
-            tags: &[Tag::Tide, Tag::Frost, Tag::Control],
-            description: "掀起三重推进巨浪，造成潮汐伤害并施加潮湿与减速。",
-        },
+        ultimate_cooldown: 52.0,
     },
     HeroDef {
         id: "star_wagerer",
@@ -483,16 +422,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 240.0,
         starting_skill: "arcane_star",
         starting_skill_pool: ["arcane_star", "transmute_spark", "prism_echo"],
-        passive: PassiveDef {
-            name: "有利筹码",
-            description: "每累计12个有效击杀获得18金币和1木材。",
-        },
-        ultimate: UltimateDef {
-            name: "满载命运",
-            cooldown_secs: 48.0,
-            tags: &[Tag::Fortune, Tag::Arcane],
-            description: "城门低于65%时治疗；敌人至少8名时攻击，否则获得资源。",
-        },
+        ultimate_cooldown: 48.0,
     },
     HeroDef {
         id: "frost_oracle",
@@ -514,16 +444,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 310.0,
         starting_skill: "frost_lance",
         starting_skill_pool: ["frost_lance", "glacier_core", "frost_wyrm"],
-        passive: PassiveDef {
-            name: "冰镜预言",
-            description: "每累计五枚法术投射物，在优先目标处触发一次55%攻击伤害的冰爆。",
-        },
-        ultimate: UltimateDef {
-            name: "绝对零度",
-            cooldown_secs: 54.0,
-            tags: &[Tag::Spell, Tag::Frost, Tag::Control],
-            description: "冻结普通敌人并重度减速首领，随后连续引爆四次寒霜冲击。",
-        },
+        ultimate_cooldown: 54.0,
     },
     HeroDef {
         id: "iron_berserker",
@@ -545,16 +466,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 180.0,
         starting_skill: "execution_brand",
         starting_skill_pool: ["execution_brand", "blood_wheel", "ember_rebirth"],
-        passive: PassiveDef {
-            name: "铁血续战",
-            description: "每累计八个有效击杀，恢复6%最大生命。",
-        },
-        ultimate: UltimateDef {
-            name: "钢铁狂袭",
-            cooldown_secs: 48.0,
-            tags: &[Tag::Attack, Tag::Physical],
-            description: "冲入狂战状态，以连续重击撕开附近敌群并恢复自身。",
-        },
+        ultimate_cooldown: 48.0,
     },
     HeroDef {
         id: "rift_dancer",
@@ -576,16 +488,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 215.0,
         starting_skill: "orbit_blade",
         starting_skill_pool: ["orbit_blade", "flying_swords", "prism_echo"],
-        passive: PassiveDef {
-            name: "相位步",
-            description: "移动时攻击速度提高15%；停止移动后立即还原。",
-        },
-        ultimate: UltimateDef {
-            name: "相位剑暴",
-            cooldown_secs: 46.0,
-            tags: &[Tag::Attack, Tag::Qi, Tag::Arcane],
-            description: "在敌人位置连续发动八次裂隙斩击。",
-        },
+        ultimate_cooldown: 46.0,
     },
     HeroDef {
         id: "grove_artificer",
@@ -607,16 +510,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 250.0,
         starting_skill: "bolt_turret",
         starting_skill_pool: ["bolt_turret", "bone_sentry", "oath_banner"],
-        passive: PassiveDef {
-            name: "活木修缮",
-            description: "位于城门9米内时，每6秒修复12点城门耐久。",
-        },
-        ultimate: UltimateDef {
-            name: "城垒超载",
-            cooldown_secs: 58.0,
-            tags: &[Tag::Summon, Tag::Guard, Tag::Storm],
-            description: "立即大幅修复城门，并从堡垒连续发动六轮索敌炮击。",
-        },
+        ultimate_cooldown: 58.0,
     },
     HeroDef {
         id: "solar_vanguard",
@@ -638,16 +532,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 245.0,
         starting_skill: "ground_pulse",
         starting_skill_pool: ["ground_pulse", "sky_judgment", "meteor_seed"],
-        passive: PassiveDef {
-            name: "黎明誓约",
-            description: "每累计十个有效击杀，修复24点城门耐久。",
-        },
-        ultimate: UltimateDef {
-            name: "曙光壁垒",
-            cooldown_secs: 52.0,
-            tags: &[Tag::Guard, Tag::Flame, Tag::Spell],
-            description: "召来日轮守护防线，以灼热冲击清理并压制敌群。",
-        },
+        ultimate_cooldown: 52.0,
     },
     HeroDef {
         id: "void_reaper",
@@ -669,16 +554,7 @@ pub const HEROES: [HeroDef; 12] = [
         base_energy: 245.0,
         starting_skill: "piercing_volley",
         starting_skill_pool: ["piercing_volley", "arcane_star", "triune_engine"],
-        passive: PassiveDef {
-            name: "虚相回声",
-            description: "每五次攻击追加两枚造成45%攻击伤害的虚空回声。",
-        },
-        ultimate: UltimateDef {
-            name: "事件视界",
-            cooldown_secs: 50.0,
-            tags: &[Tag::Attack, Tag::Arcane, Tag::Control],
-            description: "展开事件视界牵制全场，并在中心连续收割敌群。",
-        },
+        ultimate_cooldown: 50.0,
     },
 ];
 
@@ -700,7 +576,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.55,
                 summon_ratio: 0.0,
             },
-            description: "弹射3次；技能等级每提高2级，额外弹射1次。",
         },
     },
     SkillDef {
@@ -720,7 +595,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.0,
             },
-            description: "附加伤害并在3秒内造成等量燃烧；满级改为每两次攻击触发。",
         },
     },
     SkillDef {
@@ -740,7 +614,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.65,
                 summon_ratio: 0.0,
             },
-            description: "穿透两个目标并减速30%；3级双发，5级冻结。",
         },
     },
     SkillDef {
@@ -760,7 +633,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.28,
                 summon_ratio: 0.0,
             },
-            description: "掀起宽阔水幕向前席卷；沿浪头命中敌人并施加潮湿与减速，等级提高浪宽。",
         },
     },
     SkillDef {
@@ -780,7 +652,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.25,
             },
-            description: "召唤守门骨卫；等级提高攻击、体型与同时存在上限。",
         },
     },
     SkillDef {
@@ -800,7 +671,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.35,
             },
-            description: "召唤2至4只灵兽追猎敌群，持续10秒。",
         },
     },
     SkillDef {
@@ -820,7 +690,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.0,
             },
-            description: "维持2至4枚环刃；同一目标每秒最多受击一次。",
         },
     },
     SkillDef {
@@ -840,7 +709,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.0,
             },
-            description: "发射3至5支贯穿箭，每支造成60%攻击伤害。",
         },
     },
     SkillDef {
@@ -860,7 +728,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.7,
                 summon_ratio: 0.0,
             },
-            description: "飞星命中后在小范围爆裂。",
         },
     },
     SkillDef {
@@ -880,7 +747,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.0,
             },
-            description: "向城门前方震出锥形冲击并眩晕0.6秒。",
         },
     },
     SkillDef {
@@ -900,7 +766,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.8,
                 summon_ratio: 0.0,
             },
-            description: "法术附加感电；四层时爆炸并清除印记。",
         },
     },
     SkillDef {
@@ -920,7 +785,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.15,
                 summon_ratio: 0.0,
             },
-            description: "每0.5秒灼烧英雄身边的敌人。",
         },
     },
     SkillDef {
@@ -940,7 +804,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.22,
                 summon_ratio: 0.0,
             },
-            description: "雷区持续4秒，每0.6秒脉冲一次。",
         },
     },
     SkillDef {
@@ -960,7 +823,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 1.6,
                 summon_ratio: 0.0,
             },
-            description: "显示0.8秒落点预警后造成大范围火焰伤害。",
         },
     },
     SkillDef {
@@ -980,7 +842,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.3,
                 summon_ratio: 0.0,
             },
-            description: "冰锥从天而降击中落点，留下持续5秒的寒冰领域；同一目标累计三次脉冲后冻结。",
         },
     },
     SkillDef {
@@ -1000,7 +861,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 1.2,
                 summon_ratio: 0.0,
             },
-            description: "聚拢普通敌人并在4秒内持续造成伤害。",
         },
     },
     SkillDef {
@@ -1020,7 +880,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.45,
             },
-            description: "召唤远程潮灵；攻击施加潮湿，死亡时修复城门。",
         },
     },
     SkillDef {
@@ -1040,7 +899,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.4,
             },
-            description: "在城墙上部署16秒固定雷弩塔，优先射击冲城单位；城门倒下时停止射击，重建后恢复。",
         },
     },
     SkillDef {
@@ -1054,7 +912,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         effect: SkillEffect {
             kind: SkillEffectKind::Mark,
             power: ScaledValue::ZERO,
-            description: "标记最高生命敌人并附带疫蚀：持续伤害并向附近敌人传染两代；杂兵12%、精英与Boss 4%生命以下处决。",
         },
     },
     SkillDef {
@@ -1074,7 +931,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.35,
                 summon_ratio: 0.0,
             },
-            description: "放出1至3柄自动寻敌的飞剑。",
         },
     },
     SkillDef {
@@ -1094,7 +950,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.0,
             },
-            description: "复制上一个非回响技能，效果随等级从35%提升。",
         },
     },
     SkillDef {
@@ -1108,7 +963,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         effect: SkillEffect {
             kind: SkillEffectKind::Summon,
             power: ScaledValue::ZERO,
-            description: "旗帜存在10秒，提供减伤与攻速，并每秒修复城门1点。",
         },
     },
     SkillDef {
@@ -1128,7 +982,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.8,
                 summon_ratio: 0.0,
             },
-            description: "爆炸击杀目标时有4%至12%概率额外掉落金币。",
         },
     },
     SkillDef {
@@ -1148,7 +1001,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.0,
             },
-            description: "巨轮往返穿过战线；回程造成等量燃烧并可重复命中。",
         },
     },
     SkillDef {
@@ -1168,7 +1020,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 1.1,
                 summon_ratio: 0.0,
             },
-            description: "锁定6至10个目标，各降下一次裁决雷击。",
         },
     },
     SkillDef {
@@ -1188,7 +1039,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 1.8,
                 summon_ratio: 0.0,
             },
-            description: "免除一次致命伤，恢复35%生命并产生范围爆燃。",
         },
     },
     SkillDef {
@@ -1208,7 +1058,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 0.8,
             },
-            description: "召唤原创霜翼兽20秒；吐息穿透并累积冻结。",
         },
     },
     SkillDef {
@@ -1228,7 +1077,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.0,
                 summon_ratio: 1.0,
             },
-            description: "大型守门召唤物持续牵引非Boss敌人并每3秒震地，持续18秒。",
         },
     },
     SkillDef {
@@ -1242,7 +1090,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         effect: SkillEffect {
             kind: SkillEffectKind::Orbit,
             power: ScaledValue::ZERO,
-            description: "每4秒轮换强化攻击、法术或召唤；满级时三种强化常驻。",
         },
     },
     SkillDef {
@@ -1256,7 +1103,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         effect: SkillEffect {
             kind: SkillEffectKind::Echo,
             power: ScaledValue::ZERO,
-            description: "随机触发雷暴、火雨、治疗、金币或召唤；等级提高高阶结果权重。",
         },
     },
     SkillDef {
@@ -1276,7 +1122,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.18,
                 summon_ratio: 0.0,
             },
-            description: "持续两秒扫射贯穿火焰束，每0.25秒灼烧束内敌人；升级提高束宽与伤害。",
         },
     },
     SkillDef {
@@ -1296,7 +1141,6 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
                 spell_ratio: 0.8,
                 summon_ratio: 0.0,
             },
-            description: "在前方布置地雷，0.6秒后武装；敌人靠近引发范围爆炸，最多六枚，15秒后失效。",
         },
     },
 ];
@@ -1317,7 +1161,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 4,
         breach_damage: 8,
         behavior: EnemyBehavior::MarchToGate,
-        description: "从右侧出生带向左侧城门稳定推进的基础近战单位。",
     },
     EnemyDef {
         id: "gnawling",
@@ -1334,7 +1177,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 2,
         breach_damage: 4,
         behavior: EnemyBehavior::Swarm,
-        description: "高速成群推进，以数量压缩英雄走位空间。",
     },
     EnemyDef {
         id: "shell_guard",
@@ -1351,7 +1193,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 7,
         breach_damage: 14,
         behavior: EnemyBehavior::FrontalGuard,
-        description: "正面受到的物理伤害降低40%，绕到侧面或使用范围攻击。",
     },
     EnemyDef {
         id: "acid_archer",
@@ -1368,7 +1209,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 5,
         breach_damage: 9,
         behavior: EnemyBehavior::HuntHero,
-        description: "进入射程后停步并射击英雄；箭矢可以闪避。",
     },
     EnemyDef {
         id: "core_rusher",
@@ -1385,7 +1225,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 4,
         breach_damage: 20,
         behavior: EnemyBehavior::RushGate,
-        description: "忽略英雄，沿横向战线直接冲击左侧城门。",
     },
     EnemyDef {
         id: "war_chanter",
@@ -1402,7 +1241,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 7,
         breach_damage: 10,
         behavior: EnemyBehavior::HasteAura,
-        description: "使附近敌人的移动速度与攻击速度提高20%。",
     },
     EnemyDef {
         id: "stone_brute",
@@ -1419,7 +1257,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 14,
         breach_damage: 24,
         behavior: EnemyBehavior::Unstoppable,
-        description: "缓慢而坚固，免疫普通击退。",
     },
     EnemyDef {
         id: "burrow_stalker",
@@ -1436,7 +1273,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 7,
         breach_damage: 12,
         behavior: EnemyBehavior::BurrowAmbush,
-        description: "沿道路潜地逼近，在英雄脚下破土而出并短暂眩晕；尘迹会暴露它，击中尘迹可将其提前逼出。",
     },
     EnemyDef {
         id: "blood_mender",
@@ -1453,7 +1289,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 8,
         breach_damage: 10,
         behavior: EnemyBehavior::HealAura,
-        description: "每秒治疗附近敌人2%最大生命。",
     },
     EnemyDef {
         id: "split_spore",
@@ -1470,7 +1305,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 7,
         breach_damage: 12,
         behavior: EnemyBehavior::SplitOnDeath,
-        description: "死亡分裂为三只幼体；幼体不再提供资源。",
     },
     EnemyDef {
         id: "null_eye",
@@ -1487,7 +1321,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 9,
         breach_damage: 14,
         behavior: EnemyBehavior::SilenceAura,
-        description: "以光束灼烧目标，并使附近英雄的终极技能恢复速度降低15%。",
     },
     EnemyDef {
         id: "siege_lobber",
@@ -1504,7 +1337,6 @@ pub const ENEMIES: [EnemyDef; 12] = [
         xp: 12,
         breach_damage: 28,
         behavior: EnemyBehavior::SiegeGate,
-        description: "远距离投掷巨石轰击城门；城门倒塌时瞄准英雄，落点会提前显现。",
     },
 ];
 
@@ -1512,7 +1344,7 @@ pub const BOSSES: [BossDef; 5] = [
     BossDef {
         id: "cinder_colossus",
         name: "炽烬巨像",
-        name_en: "CINDER COLOSSUS",
+        name_en: "Cinder Colossus",
         spawn_seconds: 300.0,
         hp: 8_000.0,
         speed: 0.85,
@@ -1526,7 +1358,7 @@ pub const BOSSES: [BossDef; 5] = [
     BossDef {
         id: "abyssal_leviathan",
         name: "深渊潮兽",
-        name_en: "ABYSSAL LEVIATHAN",
+        name_en: "Abyssal Leviathan",
         spawn_seconds: 600.0,
         hp: 28_000.0,
         speed: 0.62,
@@ -1540,7 +1372,7 @@ pub const BOSSES: [BossDef; 5] = [
     BossDef {
         id: "dread_veil",
         name: "恐幕行者",
-        name_en: "DREAD VEIL",
+        name_en: "Dread Veil",
         spawn_seconds: 900.0,
         hp: 70_000.0,
         speed: 0.92,
@@ -1554,7 +1386,7 @@ pub const BOSSES: [BossDef; 5] = [
     BossDef {
         id: "sun_crown_magus",
         name: "日冕术王",
-        name_en: "SUN CROWN MAGUS",
+        name_en: "Sun Crown Magus",
         spawn_seconds: 1_200.0,
         hp: 160_000.0,
         speed: 1.18,
@@ -1568,7 +1400,7 @@ pub const BOSSES: [BossDef; 5] = [
     BossDef {
         id: "green_regent",
         name: "翠绿摄政",
-        name_en: "THE GREEN REGENT",
+        name_en: "The Green Regent",
         spawn_seconds: 1_500.0,
         hp: 420_000.0,
         speed: 0.78,

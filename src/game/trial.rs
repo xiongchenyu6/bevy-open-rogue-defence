@@ -5,7 +5,7 @@ use super::figures::cast;
 use super::roster::{Field, Rank};
 use super::{
     ChallengeKind, CommandGrowth, Enemy, GameSession, GoldChallengeState, HeroVitals, PlayerBuild,
-    TrialAction, TrialButton, TrialEnemy, TrialState,
+    TrialButton, TrialEnemy, TrialState,
 };
 use bevy::prelude::*;
 
@@ -62,10 +62,10 @@ pub(crate) const GOLD_LEVEL_COUNT: usize = 15;
 // seconds start-to-start, rather than 20 seconds plus another 60 seconds.
 pub(crate) const GOLD_TARGET_COUNT: u8 = 10;
 pub(crate) const GOLD_UNLOCK_AT: f32 = 60.0;
-const TOWER_DURATION: f32 = 25.0;
-const GOLD_DURATION: f32 = 20.0;
-const TOWER_COOLDOWN: f32 = 8.0;
-const GOLD_COOLDOWN: f32 = 60.0;
+pub(crate) const TOWER_DURATION: f32 = 25.0;
+pub(crate) const GOLD_DURATION: f32 = 20.0;
+pub(crate) const TOWER_COOLDOWN: f32 = 8.0;
+pub(crate) const GOLD_COOLDOWN: f32 = 60.0;
 const COMMAND_ATTACK_MULTIPLIER: f32 = 1.08;
 const COMMAND_HEALTH_MULTIPLIER: f32 = 1.10;
 const COMMAND_XP_BONUS: f32 = 0.10;
@@ -75,8 +75,7 @@ fn challenge_input(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
     session: Res<GameSession>,
-    challenges: Query<(Entity, &TrialEnemy)>,
-    interactions: Query<(&Interaction, &TrialButton), Changed<Interaction>>,
+    taps: Query<(&super::kit::Tap, &TrialButton)>,
     mut field: Field,
     mut tower: ResMut<TrialState>,
     mut gold: ResMut<GoldChallengeState>,
@@ -86,82 +85,22 @@ fn challenge_input(
         return;
     }
 
-    let cancel_pressed = keyboard.just_pressed(KeyCode::F4)
-        || interactions.iter().any(|(interaction, button)| {
-            *interaction == Interaction::Pressed && button.0 == TrialAction::CancelAll
-        });
-    if cancel_pressed {
-        cancel_all(
-            &mut commands,
-            &mut field,
-            &challenges,
-            &mut tower,
-            &mut gold,
-        );
-        tower.auto = false;
-        gold.auto = false;
-        return;
+    // One press starts a series: the next challenge follows as long as the last one was won.
+    // Another press ends it with the challenge that is going on.
+    let asked = |key: KeyCode, kind: ChallengeKind| {
+        keyboard.just_pressed(key) || taps.iter().any(|(tap, button)| tap.0 && button.0 == kind)
+    };
+    if asked(KeyCode::KeyQ, ChallengeKind::Tower) && session.elapsed >= TOWER_UNLOCK_AT {
+        tower.series = !tower.series;
     }
-    for (interaction, button) in &interactions {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
-        match button.0 {
-            TrialAction::ToggleTowerAuto => tower.auto = !tower.auto,
-            TrialAction::ToggleGoldAuto => gold.auto = !gold.auto,
-            _ => {}
-        }
+    if asked(KeyCode::KeyR, ChallengeKind::Gold) && session.elapsed >= GOLD_UNLOCK_AT {
+        gold.series = !gold.series;
     }
-
-    // Automatic starts use the same unlock/cooldown/capacity rules as manual input.
-    // A quiet lane or a Boss must not silently disable the player's auto toggle.
-    let bypass = false;
-
-    if keyboard.just_pressed(KeyCode::KeyQ) {
-        start_tower(&mut commands, &mut field, &session, &mut tower, bypass);
+    if tower.series {
+        start_tower(&mut commands, &mut field, &session, &mut tower);
     }
-    if keyboard.just_pressed(KeyCode::KeyW) {
-        start_gold(
-            &mut commands,
-            &mut field,
-            &session,
-            &encounters,
-            &mut gold,
-            bypass,
-        );
-    }
-    for (interaction, button) in &interactions {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
-        match button.0 {
-            TrialAction::StartTower => {
-                start_tower(&mut commands, &mut field, &session, &mut tower, bypass)
-            }
-            TrialAction::StartGold => start_gold(
-                &mut commands,
-                &mut field,
-                &session,
-                &encounters,
-                &mut gold,
-                bypass,
-            ),
-            _ => {}
-        }
-    }
-
-    if tower.auto && !tower.active {
-        start_tower(&mut commands, &mut field, &session, &mut tower, bypass);
-    }
-    if gold.auto && !gold.active {
-        start_gold(
-            &mut commands,
-            &mut field,
-            &session,
-            &encounters,
-            &mut gold,
-            bypass,
-        );
+    if gold.series {
+        start_gold(&mut commands, &mut field, &session, &encounters, &mut gold);
     }
 }
 
@@ -170,9 +109,8 @@ fn start_tower(
     field: &mut Field,
     session: &GameSession,
     state: &mut TrialState,
-    bypass_unlock: bool,
 ) {
-    if !can_start_tower(session, state, bypass_unlock) {
+    if !can_start_tower(session, state) {
         return;
     }
     let index = state.level as usize;
@@ -198,9 +136,8 @@ fn start_gold(
     session: &GameSession,
     encounters: &EncounterState,
     state: &mut GoldChallengeState,
-    bypass_unlock: bool,
 ) {
-    if !can_start_gold(session, state, bypass_unlock) {
+    if !can_start_gold(session, state) {
         return;
     }
     // Treasure Map: richer targets that take longer to break.
@@ -235,19 +172,33 @@ fn start_gold(
     state.remaining_targets = GOLD_TARGET_COUNT;
 }
 
-fn can_start_tower(session: &GameSession, state: &TrialState, bypass_unlock: bool) -> bool {
+/// What the next floor of the tower would give: a lasting growth, and wood.
+pub(crate) fn tower_prize(state: &TrialState) -> (CommandGrowth, u32) {
+    let floor = usize::from(state.level).min(TOWER_FLOOR_COUNT - 1);
+    (
+        CommandGrowth::from_point(state.command_points),
+        TOWER_REWARD[floor],
+    )
+}
+
+/// The gold that the next level of the gold trial would give.
+pub(crate) fn gold_prize(state: &GoldChallengeState, encounters: &EncounterState) -> u32 {
+    encounters.gold_challenge_reward(gold_total_reward(state.level))
+}
+
+fn can_start_tower(session: &GameSession, state: &TrialState) -> bool {
     let index = state.level as usize;
     !state.active
         && state.cooldown <= 0.0
         && index < TOWER_FLOOR_COUNT
-        && (bypass_unlock || session.elapsed >= TOWER_UNLOCK_AT)
+        && session.elapsed >= TOWER_UNLOCK_AT
 }
 
-fn can_start_gold(session: &GameSession, state: &GoldChallengeState, bypass_unlock: bool) -> bool {
+fn can_start_gold(session: &GameSession, state: &GoldChallengeState) -> bool {
     !state.active
         && state.cooldown <= 0.0
         && (state.level as usize) < GOLD_LEVEL_COUNT
-        && (bypass_unlock || session.elapsed >= GOLD_UNLOCK_AT)
+        && session.elapsed >= GOLD_UNLOCK_AT
 }
 
 fn gold_hp(level: u8) -> f32 {
@@ -325,32 +276,6 @@ fn challenge_name(kind: ChallengeKind, level: u8, slot: u8) -> String {
     }
 }
 
-fn cancel_all(
-    commands: &mut Commands,
-    field: &mut Field,
-    challenges: &Query<(Entity, &TrialEnemy)>,
-    tower: &mut TrialState,
-    gold: &mut GoldChallengeState,
-) {
-    for (entity, _) in challenges {
-        field.roster.dismiss(commands, entity);
-    }
-    abandon_challenge_states(tower, gold);
-}
-
-fn abandon_challenge_states(tower: &mut TrialState, gold: &mut GoldChallengeState) {
-    if tower.active {
-        tower.cooldown = TOWER_COOLDOWN;
-    }
-    tower.active = false;
-    tower.remaining = 0.0;
-    tower.entity = None;
-    gold.active = false;
-    gold.remaining = 0.0;
-    gold.entity = None;
-    gold.remaining_targets = 0;
-}
-
 fn update_challenges(
     mut commands: Commands,
     time: Res<Time>,
@@ -361,13 +286,13 @@ fn update_challenges(
     mut field: Field,
 ) {
     if session.finished {
-        cancel_all(
-            &mut commands,
-            &mut field,
-            &challenges,
-            &mut tower,
-            &mut gold,
-        );
+        if tower.active || gold.active {
+            for (entity, _) in &challenges {
+                field.roster.dismiss(&mut commands, entity);
+            }
+            (tower.active, tower.series, tower.entity) = (false, false, None);
+            (gold.active, gold.series, gold.entity) = (false, false, None);
+        }
         return;
     }
     if session.paused {
@@ -381,6 +306,7 @@ fn update_challenges(
         if tower.remaining <= 0.0 {
             retire_challenge_kind(&mut commands, &mut field, &challenges, ChallengeKind::Tower);
             tower.active = false;
+            tower.series = false;
             tower.remaining = 0.0;
             tower.cooldown = TOWER_COOLDOWN;
             tower.entity = None;
@@ -391,6 +317,7 @@ fn update_challenges(
         if gold.remaining <= 0.0 {
             retire_challenge_kind(&mut commands, &mut field, &challenges, ChallengeKind::Gold);
             gold.active = false;
+            gold.series = false;
             gold.remaining = 0.0;
             gold.entity = None;
             gold.remaining_targets = 0;
@@ -490,111 +417,97 @@ mod tests {
         app
     }
 
-    #[test]
-    fn auto_buttons_start_at_unlock_without_dps_and_retry_after_timeout() {
-        let mut app = auto_app(17.0);
-        let tower_button = app
-            .world_mut()
-            .spawn((
-                Interaction::Pressed,
-                TrialButton(TrialAction::ToggleTowerAuto),
-            ))
-            .id();
-        let gold_button = app
-            .world_mut()
-            .spawn((
-                Interaction::Pressed,
-                TrialButton(TrialAction::ToggleGoldAuto),
-            ))
-            .id();
-        app.update();
-        assert!(app.world().resource::<TrialState>().auto);
-        assert!(app.world().resource::<GoldChallengeState>().auto);
-        assert!(!app.world().resource::<TrialState>().active);
-        for entity in [tower_button, gold_button] {
-            *app.world_mut().get_mut::<Interaction>(entity).unwrap() = Interaction::None;
+    fn ask(app: &mut App, keys: &[KeyCode]) {
+        for key in keys {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(*key);
         }
-        app.world_mut().resource_mut::<GameSession>().elapsed = 18.;
         app.update();
-        assert!(app.world().resource::<TrialState>().active);
-        assert!(!app.world().resource::<GoldChallengeState>().active);
-        app.world_mut().resource_mut::<GameSession>().elapsed = 60.;
+        let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keyboard.reset_all();
+    }
+
+    fn pass(app: &mut App, seconds: u64) {
+        let mut time = app.world_mut().resource_mut::<Time>();
+        time.advance_by(std::time::Duration::from_secs(seconds));
         app.update();
-        assert!(app.world().resource::<GoldChallengeState>().active);
-        assert_eq!(
-            app.world()
-                .resource::<GoldChallengeState>()
-                .remaining_targets,
-            10
-        );
-        assert_eq!(app.world().resource::<Roster>().foes(), 11);
+        let mut time = app.world_mut().resource_mut::<Time>();
+        time.advance_by(std::time::Duration::ZERO);
+    }
+
+    fn running(app: &App) -> (bool, bool) {
+        let world = app.world();
+        (
+            world.resource::<TrialState>().active,
+            world.resource::<GoldChallengeState>().active,
+        )
+    }
+
+    #[test]
+    fn challenges_open_in_time_and_start_once() {
+        let mut app = auto_app(17.0);
+        ask(&mut app, &[KeyCode::KeyQ, KeyCode::KeyR]);
+        assert_eq!(running(&app), (false, false));
+        app.world_mut().resource_mut::<GameSession>().elapsed = 60.0;
         app.update();
-        assert_eq!(
-            app.world().resource::<Roster>().foes(),
-            11,
-            "active challenges must not spawn twice"
-        );
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_secs(26));
+        assert_eq!(running(&app), (false, false), "too early is not kept");
+        ask(&mut app, &[KeyCode::KeyQ, KeyCode::KeyR]);
+        assert_eq!(running(&app), (true, true));
         app.update();
-        assert!(!app.world().resource::<TrialState>().active);
-        assert!(!app.world().resource::<GoldChallengeState>().active);
-        assert_eq!(app.world().resource::<Roster>().foes(), 0);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_secs(34));
-        app.update();
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::ZERO);
-        app.update();
-        assert!(app.world().resource::<TrialState>().active);
-        assert!(app.world().resource::<GoldChallengeState>().active);
         assert_eq!(app.world().resource::<Roster>().foes(), 11);
     }
 
     #[test]
-    fn auto_respects_pause_completion_and_explicit_clear_disables_repeat() {
-        let mut app = auto_app(1510.);
-        app.world_mut().resource_mut::<TrialState>().auto = true;
-        app.world_mut().resource_mut::<GoldChallengeState>().auto = true;
+    fn a_won_challenge_calls_the_next_and_a_lost_one_ends_the_series() {
+        let mut app = auto_app(60.0);
+        ask(&mut app, &[KeyCode::KeyQ]);
+        {
+            let (mut session, mut build, mut vitals) = default();
+            let mut tower = app.world_mut().resource_mut::<TrialState>();
+            assert!(complete_tower_challenge(
+                1,
+                50,
+                &mut session,
+                &mut tower,
+                &mut build,
+                &mut vitals
+            ));
+        }
+        pass(&mut app, 9);
+        app.update();
+        assert!(running(&app).0, "the second floor follows by itself");
+        pass(&mut app, 26);
+        assert!(!running(&app).0);
+        assert_eq!(app.world().resource::<Roster>().foes(), 0);
+        pass(&mut app, 9);
+        app.update();
+        assert!(!running(&app).0, "after a defeat nothing follows");
+        assert_eq!(app.world().resource::<TrialState>().level, 1);
+    }
+
+    #[test]
+    fn a_second_press_ends_the_series_but_not_the_fight() {
+        let mut app = auto_app(60.0);
+        ask(&mut app, &[KeyCode::KeyR]);
+        ask(&mut app, &[KeyCode::KeyR]);
+        let gold = app.world().resource::<GoldChallengeState>();
+        assert!(gold.active && !gold.series);
+    }
+
+    #[test]
+    fn nothing_starts_while_the_battle_stands_still_or_when_all_is_won() {
+        let mut app = auto_app(1510.0);
+        app.world_mut().resource_mut::<TrialState>().series = true;
+        app.world_mut().resource_mut::<GoldChallengeState>().series = true;
         app.world_mut().resource_mut::<GameSession>().paused = true;
         app.update();
-        assert!(!app.world().resource::<TrialState>().active);
+        assert_eq!(running(&app), (false, false));
+        app.world_mut().resource_mut::<TrialState>().level = TOWER_FLOOR_COUNT as u8;
+        app.world_mut().resource_mut::<GoldChallengeState>().level = GOLD_LEVEL_COUNT as u8;
         app.world_mut().resource_mut::<GameSession>().paused = false;
         app.update();
-        assert!(app.world().resource::<TrialState>().active);
-        assert!(app.world().resource::<GoldChallengeState>().active);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::F4);
-        app.update();
-        assert!(!app.world().resource::<TrialState>().auto);
-        assert!(!app.world().resource::<GoldChallengeState>().auto);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .clear();
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_secs(61));
-        app.update();
-        app.update();
-        assert!(!app.world().resource::<TrialState>().active);
-        assert!(!app.world().resource::<GoldChallengeState>().active);
-        {
-            let mut tower = app.world_mut().resource_mut::<TrialState>();
-            tower.auto = true;
-            tower.level = 24;
-        }
-        {
-            let mut gold = app.world_mut().resource_mut::<GoldChallengeState>();
-            gold.auto = true;
-            gold.level = 15;
-        }
-        app.update();
-        assert!(!app.world().resource::<TrialState>().active);
-        assert!(!app.world().resource::<GoldChallengeState>().active);
+        assert_eq!(running(&app), (false, false));
     }
 
     #[test]
@@ -622,7 +535,6 @@ mod tests {
                         &session,
                         &EncounterState::default(),
                         &mut state,
-                        false,
                     );
                     state
                 })
@@ -651,8 +563,8 @@ mod tests {
             run_id: 0,
         })
         .add_systems(Update, scale_enemies.after(update_challenges));
-        app.world_mut().resource_mut::<TrialState>().auto = true;
-        app.world_mut().resource_mut::<GoldChallengeState>().auto = true;
+        app.world_mut().resource_mut::<TrialState>().series = true;
+        app.world_mut().resource_mut::<GoldChallengeState>().series = true;
         let regular = app
             .world_mut()
             .spawn(Enemy {
@@ -743,15 +655,12 @@ mod tests {
         for index in 0..TOWER_FLOOR_COUNT {
             tower.level = index as u8;
             session.elapsed = TOWER_UNLOCK_AT - 0.01;
-            assert!(!can_start_tower(&session, &tower, false));
+            assert!(!can_start_tower(&session, &tower));
             session.elapsed = TOWER_UNLOCK_AT;
-            assert!(can_start_tower(&session, &tower, false));
+            assert!(can_start_tower(&session, &tower));
         }
         tower.level = TOWER_FLOOR_COUNT as u8;
-        assert!(!can_start_tower(&session, &tower, false));
-        tower.level = 23;
-        session.elapsed = 0.0;
-        assert!(can_start_tower(&session, &tower, true));
+        assert!(!can_start_tower(&session, &tower));
     }
 
     #[test]
@@ -789,28 +698,14 @@ mod tests {
     }
 
     #[test]
-    fn f4_abandons_both_groups_without_touching_rewards() {
-        let session = GameSession::default();
-        let rewards = (session.gold, session.wood);
-        let mut tower = TrialState {
-            active: true,
-            remaining: 12.0,
-            ..default()
-        };
-        let mut gold = GoldChallengeState {
-            active: true,
-            remaining: 9.0,
-            remaining_targets: 5,
-            cooldown: 51.0,
-            ..default()
-        };
-        abandon_challenge_states(&mut tower, &mut gold);
-        assert!(!tower.active && !gold.active);
-        assert_eq!(tower.remaining, 0.0);
-        assert_eq!(gold.remaining_targets, 0);
-        assert_eq!(tower.cooldown, TOWER_COOLDOWN);
-        assert_eq!(gold.cooldown, 51.0);
-        assert_eq!((session.gold, session.wood), rewards);
+    fn challengers_leave_when_the_expedition_ends() {
+        let mut app = auto_app(60.0);
+        ask(&mut app, &[KeyCode::KeyQ, KeyCode::KeyR]);
+        app.world_mut().resource_mut::<GameSession>().finished = true;
+        app.update();
+        assert_eq!(running(&app), (false, false));
+        assert_eq!(app.world().resource::<Roster>().foes(), 0);
+        assert!(!app.world().resource::<TrialState>().series);
     }
 
     #[test]

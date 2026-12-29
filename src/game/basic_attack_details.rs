@@ -1,123 +1,101 @@
-//! Player-facing numbers read from the same class profile as native and inherited attacks.
+//! What a basic attack does, in words, from the numbers that combat itself uses.
 use super::basic_attacks::{
     BasicWeapon, RICOCHET_DAMAGE_RATIO, RICOCHET_RANGE, class_basic_stats, weapon,
 };
 use super::{GameLanguage, HeroKind, PlayerBuild};
 
-pub(crate) fn summary(
-    language: GameLanguage,
-    kind: HeroKind,
-    level: u32,
-    build: &PlayerBuild,
-    cleave_bonus: usize,
-) -> String {
-    let mut stats = class_basic_stats(kind, level, build);
-    if weapon(kind).melee() {
-        stats.cleave_targets += cleave_bonus;
-    }
-    match weapon(kind) {
-        BasicWeapon::Crossbow => {
-            if language.is_chinese() {
-                format!("齐射 {} 箭 · 弹射 {} 次", stats.shots, stats.bounces)
-            } else {
-                format!("{} arrows · {} bounces", stats.shots, stats.bounces)
-            }
-        }
-        BasicWeapon::Sword | BasicWeapon::Axe => {
-            if language.is_chinese() {
-                format!(
-                    "劈砍 {} 目标 · 附伤 {:.0}%",
-                    stats.cleave_targets,
-                    stats.cleave_ratio * 100.0
-                )
-            } else {
-                format!(
-                    "Cleave {} targets · {:.0}% splash",
-                    stats.cleave_targets,
-                    stats.cleave_ratio * 100.0
-                )
-            }
-        }
-        BasicWeapon::Daggers => {
-            if language.is_chinese() {
-                format!("刺击 {} 目标 · {:.1} 米", stats.cleave_targets, stats.range)
-            } else {
-                format!(
-                    "{} targets · {:.1}m strike",
-                    stats.cleave_targets, stats.range
-                )
-            }
-        }
-        _ => {
-            if language.is_chinese() {
-                format!("{} 发投射物 · {:.1} 米", stats.shots, stats.range)
-            } else {
-                format!("{} projectiles · {:.1}m", stats.shots, stats.range)
-            }
-        }
-    }
+pub(crate) fn weapon_name(language: GameLanguage, kind: HeroKind) -> &'static str {
+    let (english, chinese) = match kind {
+        HeroKind::StormSavant => ("Lightning bolt", "雷霆弹"),
+        HeroKind::EmberRanger => ("Flaming crossbow", "烈焰弩"),
+        HeroKind::StoneWarden => ("Stone sword", "岩刃"),
+        HeroKind::SpiritKeeper => ("Spirit orb", "灵体法球"),
+        HeroKind::TideWalker => ("Tidal daggers", "潮汐双刃"),
+        HeroKind::StarWagerer => ("Arcane star", "奥术星弹"),
+        HeroKind::FrostOracle => ("Frost shard", "寒冰棱晶"),
+        HeroKind::IronBerserker => ("Blood axe", "血斧"),
+        HeroKind::RiftDancer => ("Rift daggers", "裂隙双刃"),
+        HeroKind::GroveArtificer => ("Mechanical crossbow", "机巧弩"),
+        HeroKind::SolarVanguard => ("Solar sword", "日耀剑"),
+        HeroKind::VoidReaper => ("Void axe", "虚空斧"),
+    };
+    language.pick(english, chinese)
 }
-pub(crate) fn detail(
+
+/// `hit` is the damage of one hit, `more_targets` what bonds add to a sweep.
+pub(crate) fn attack_words(
     language: GameLanguage,
     kind: HeroKind,
     level: u32,
     build: &PlayerBuild,
-    hit_damage: f32,
-    cleave_bonus: usize,
+    hit: f32,
+    more_targets: usize,
 ) -> String {
     let stats = class_basic_stats(kind, level, build);
-    let header = summary(language, kind, level, build, cleave_bonus);
-    match weapon(kind) {
-        BasicWeapon::Crossbow => {
-            if language.is_chinese() {
-                format!(
-                    "{header}\n物理伤害 {hit_damage:.0}／箭 · 射程 {:.1} 米 · 穿透 {} 次\n弹射距离 {RICOCHET_RANGE:.1} 米 · 每跳保留 {:.0}% 伤害 · 首跳 {:.0}",
-                    stats.range,
-                    build.pierce,
-                    RICOCHET_DAMAGE_RATIO * 100.0,
-                    hit_damage * RICOCHET_DAMAGE_RATIO
-                )
+    let range = stats.range;
+    let weapon = weapon(kind);
+    let mut said = Vec::new();
+    if weapon.melee() {
+        let others = (stats.cleave_targets + more_targets).saturating_sub(1);
+        let share = hit * stats.cleave_ratio;
+        said.push(if language.is_chinese() {
+            format!("挥击 {range:.1} 米内的敌人，造成 {hit:.0} 点伤害。")
+        } else {
+            format!("Strikes an enemy within {range:.1} m for {hit:.0} damage.")
+        });
+        if others > 0 {
+            said.push(if language.is_chinese() {
+                format!("同时波及身前另外 {others} 名敌人，造成 {share:.0} 点伤害。")
             } else {
-                format!(
-                    "{header}\nPhysical {hit_damage:.0}/arrow · {:.1}m range · {} pierces\n{RICOCHET_RANGE:.1}m bounce range · {:.0}% damage retained per hop · first hop {:.0}",
-                    stats.range,
-                    build.pierce,
-                    RICOCHET_DAMAGE_RATIO * 100.0,
-                    hit_damage * RICOCHET_DAMAGE_RATIO
-                )
-            }
+                format!("The swing also catches {others} more in front of you for {share:.0}.")
+            });
         }
-        BasicWeapon::Sword | BasicWeapon::Axe => {
-            if language.is_chinese() {
-                format!(
-                    "{header}\n物理伤害：主目标 {hit_damage:.0} · 额外目标 {:.0}\n扇形范围 {:.1} 米／{:.0}°",
-                    hit_damage * stats.cleave_ratio,
-                    stats.range,
-                    (stats.half_angle * 2.0).to_degrees()
-                )
-            } else {
-                format!(
-                    "{header}\nPhysical: primary {hit_damage:.0} · additional targets {:.0}\n{:.1}m / {:.0}° forward cone",
-                    hit_damage * stats.cleave_ratio,
-                    stats.range,
-                    (stats.half_angle * 2.0).to_degrees()
-                )
-            }
-        }
-        _ => {
-            if language.is_chinese() {
-                format!("{header}\n物理伤害 {hit_damage:.0}／命中")
-            } else {
-                format!("{header}\nPhysical {hit_damage:.0}/hit")
-            }
-        }
+        return said.join(language.pick(" ", ""));
     }
+    let shots = stats.shots;
+    let crossbow = weapon == BasicWeapon::Crossbow;
+    said.push(if language.is_chinese() {
+        let missile = if crossbow { "支箭" } else { "枚法弹" };
+        format!("向 {range:.0} 米内的敌人射出 {shots} {missile}，每次命中造成 {hit:.0} 点伤害。")
+    } else {
+        let missile = match (crossbow, shots) {
+            (true, 1) => "arrow",
+            (true, _) => "arrows",
+            (false, 1) => "bolt",
+            (false, _) => "bolts",
+        };
+        format!("Shoots {shots} {missile} up to {range:.0} m far. A hit deals {hit:.0} damage.")
+    });
+    if build.pierce > 1 {
+        said.push(if language.is_chinese() {
+            format!("最多贯穿 {} 名敌人。", build.pierce)
+        } else {
+            format!("Each goes through up to {} enemies.", build.pierce)
+        });
+    }
+    if stats.bounces > 0 {
+        let kept = RICOCHET_DAMAGE_RATIO * 100.0;
+        said.push(if language.is_chinese() {
+            format!(
+                "随后在 {RICOCHET_RANGE:.0} 米内弹射 {} 次，每次保留 {kept:.0}% 伤害。",
+                stats.bounces
+            )
+        } else {
+            format!(
+                "Then it leaps on, up to {} times within {RICOCHET_RANGE:.0} m, and keeps {kept:.0}% of its damage each time.",
+                stats.bounces
+            )
+        });
+    }
+    said.join(language.pick(" ", ""))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn archer_and_warrior_text_tracks_real_level_and_equipment() {
+    fn the_words_carry_the_numbers_of_the_attack() {
         let build = PlayerBuild {
             multishot: 2,
             ricochet: 1,
@@ -125,7 +103,7 @@ mod tests {
             ..Default::default()
         };
         let archer = class_basic_stats(HeroKind::EmberRanger, 20, &build);
-        let en = detail(
+        let words = attack_words(
             GameLanguage::English,
             HeroKind::EmberRanger,
             20,
@@ -133,14 +111,18 @@ mod tests {
             120.0,
             0,
         );
-        assert!(en.contains(&format!(
-            "{} arrows · {} bounces",
-            archer.shots, archer.bounces
-        )));
-        assert!(en.contains("first hop 90"));
-        assert!(!en.contains("伤害"));
+        assert!(
+            words.contains(&format!("{} arrows", archer.shots)),
+            "{words}"
+        );
+        assert!(
+            words.contains(&format!("{} times", archer.bounces)),
+            "{words}"
+        );
+        assert!(words.contains("120 damage"), "{words}");
+
         let warrior = class_basic_stats(HeroKind::StoneWarden, 40, &build);
-        let zh = detail(
+        let words = attack_words(
             GameLanguage::SimplifiedChinese,
             HeroKind::StoneWarden,
             40,
@@ -148,8 +130,11 @@ mod tests {
             100.0,
             3,
         );
-        assert!(zh.contains(&format!("劈砍 {} 目标", warrior.cleave_targets + 3)));
-        assert!(zh.contains("额外目标 90"));
-        assert!(!zh.contains("Physical"));
+        let others = warrior.cleave_targets + 3 - 1;
+        assert!(words.contains(&format!("另外 {others} 名")), "{words}");
+        assert!(
+            words.contains(&format!("{:.0} 点", 100.0 * warrior.cleave_ratio)),
+            "{words}"
+        );
     }
 }

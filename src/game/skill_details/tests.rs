@@ -1,532 +1,265 @@
 use super::*;
-use bevy::prelude::*;
+use crate::game::{
+    GameSession, RunRng, encounters::EncounterId, market::MarketItem,
+    skill_evolution::SkillEvolution,
+};
+use bevy::ecs::system::RunSystemOnce;
 
-#[derive(Default)]
-struct PreviewModifiers {
-    bonds: BondRuntime,
-    market: MarketEffects,
-    encounters: EncounterState,
+fn table() -> World {
+    let mut world = World::new();
+    world.init_resource::<GameLanguage>();
+    world.init_resource::<PlayerBuild>();
+    world.init_resource::<HeroVitals>();
+    world.init_resource::<SkillRuntime>();
+    world.init_resource::<BondRuntime>();
+    world.init_resource::<MarketEffects>();
+    world.init_resource::<EncounterState>();
+    world.insert_resource(GameLanguage::English);
+    world
 }
 
-impl PreviewModifiers {
-    fn context(&self) -> DamagePreviewContext<'_> {
-        DamagePreviewContext {
-            bonds: &self.bonds,
-            market: &self.market,
-            encounters: &self.encounters,
-        }
+fn learn(world: &mut World, skill: u8, rank: u8) {
+    world.resource_mut::<PlayerBuild>().skills[usize::from(skill)] = rank;
+}
+
+/// He buys something at the market.
+fn buy(world: &mut World, item: MarketItem) {
+    world.resource_scope(|world, mut market: Mut<MarketEffects>| {
+        world.resource_scope(|world, mut build: Mut<PlayerBuild>| {
+            let mut vitals = world.resource_mut::<HeroVitals>();
+            item.apply(
+                &mut GameSession::default(),
+                &mut build,
+                &mut vitals,
+                &mut market,
+            );
+        });
+    });
+}
+
+fn facts(world: &mut World, skill: u8, rank: u8) -> Vec<Fact> {
+    world
+        .run_system_once(move |book: Book| book.facts(SkillId(skill), rank, &book.build))
+        .unwrap()
+}
+
+fn damage(world: &mut World, skill: u8, rank: u8) -> Option<f32> {
+    world
+        .run_system_once(move |book: Book| book.damage(SkillId(skill), rank, &book.build))
+        .unwrap()
+}
+
+fn base_damage(world: &mut World, skill: u8, rank: u8) -> Option<f32> {
+    world
+        .run_system_once(
+            move |build: Res<PlayerBuild>, vitals: Res<HeroVitals>, runtime: Res<SkillRuntime>| {
+                skills::skill_preview_damage(skill.into(), rank, &build, &vitals, &runtime)
+            },
+        )
+        .unwrap()
+}
+
+fn find<'a>(facts: &'a [Fact], name: &str) -> &'a Fact {
+    facts
+        .iter()
+        .find(|fact| fact.name == name)
+        .unwrap_or_else(|| panic!("no {name} in {facts:?}"))
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+#[test]
+fn a_lesson_shows_what_the_fight_will_use() {
+    let mut world = table();
+    learn(&mut world, 13, 2);
+    let facts = facts(&mut world, 13, 2);
+    let (now, then) = (
+        base_damage(&mut world, 13, 2).unwrap(),
+        base_damage(&mut world, 13, 3).unwrap(),
+    );
+    let shown = find(&facts, "Damage");
+    assert_eq!(shown.now.as_deref(), Some(format!("{now:.0}").as_str()));
+    assert_eq!(shown.then, format!("{then:.0}"));
+    assert!(shown.changes());
+    let radius = find(&facts, "Radius");
+    assert_eq!(
+        (radius.now.as_deref(), radius.then.as_str()),
+        (Some("4 m"), "4.8 m")
+    );
+    let every = find(&facts, "Every");
+    assert_eq!(
+        every.now.as_deref(),
+        Some(format!("{} s", round(skills::rank_cooldown(13, 2), 10.0)).as_str())
+    );
+}
+
+#[test]
+fn an_unknown_skill_has_no_numbers_yet() {
+    let mut world = table();
+    for index in 0..SkillId::COUNT as u8 {
+        assert!(facts(&mut world, index, 0).iter().all(|f| f.now.is_none()));
     }
 }
 
 #[test]
-fn crown_rank_six_evolution_preview_never_offers_a_downgrade() {
-    let modifiers = PreviewModifiers::default();
-    use crate::game::{
-        GameSession,
-        market::{MarketEffects, MarketItem},
-        skill_evolution::SkillEvolution,
-    };
-    for index in 0..SkillId::COUNT {
-        let skill = SkillId(index as u8);
-        let mut build = PlayerBuild::default();
-        build.skills.fill(0);
-        build.skills[index] = 5;
-        let mut vitals = HeroVitals::default();
-        MarketItem::AscendantCrown.apply(
-            &mut GameSession::default(),
-            &mut build,
-            &mut vitals,
-            &mut MarketEffects::default(),
-        );
-        assert_eq!(build.skill_rank(skill), 6, "actual Crown effect");
+fn a_mastered_skill_never_promises_more_or_less() {
+    let mut world = table();
+    for index in 0..SkillId::COUNT as u8 {
+        let skill = SkillId(index);
+        assert_eq!(next_rank(skill, 0), 1);
+        assert_eq!(next_rank(skill, 4), 5);
+        // the crown lifts a mastered skill to the sixth rank
+        for rank in [5, 6] {
+            assert_eq!(next_rank(skill, rank), rank);
+            learn(&mut world, index, rank);
+            for fact in facts(&mut world, index, rank) {
+                assert!(!fact.changes(), "{index}: {fact:?}");
+            }
+        }
+        learn(&mut world, index, 0);
+    }
+}
+
+#[test]
+fn the_crown_lifts_the_skill_it_belongs_to() {
+    for index in 0..SkillId::COUNT as u8 {
+        let mut world = table();
+        world.resource_mut::<PlayerBuild>().skills.fill(0);
+        learn(&mut world, index, 5);
+        buy(&mut world, MarketItem::AscendantCrown);
+        let build = world.resource::<PlayerBuild>();
+        assert_eq!(build.skill_rank(SkillId(index)), 6);
         let evolution = SkillEvolution {
             unlocked_stage: 1,
-            ..Default::default()
+            ..default()
         };
-        assert!(evolution.branch_ready(skill, &build) || evolution.eligible(skill, &build));
-        let runtime = SkillRuntime::default();
-        let damage = skills::skill_preview_damage(index, 6, &build, &vitals, &runtime);
-        for language in [GameLanguage::English, GameLanguage::SimplifiedChinese] {
-            let short = simple(language, skill, 6);
-            let full = detailed(
-                language,
-                skill,
-                6,
-                &build,
-                &vitals,
-                &runtime,
-                modifiers.context(),
-            );
-            assert!(short.contains("6 → 6/6"), "{index}: {short}");
-            assert!(
-                full.lines().next().unwrap().contains("6 → 6/6"),
-                "{index}: {full}"
-            );
-            assert!(!full.contains("6 → 5/5"));
-            if let Some(value) = damage {
-                assert!(
-                    full.contains(&format!("{value:.1} → {value:.1}")),
-                    "{index}: {full}"
-                );
-            }
-        }
-        assert_eq!(build.skill_rank(skill), 6);
+        let skill = SkillId(index);
+        assert!(evolution.branch_ready(skill, build) || evolution.eligible(skill, build));
     }
+    let mut world = table();
+    world.resource_mut::<PlayerBuild>().skills.fill(0);
+    learn(&mut world, 26, 5);
+    buy(&mut world, MarketItem::AscendantCrown);
+    let base = base_damage(&mut world, 26, 6).unwrap();
+    assert!(close(damage(&mut world, 26, 6).unwrap(), base * 1.3));
 }
 
 #[test]
-fn base_rank_preview_advances_only_until_mastery_in_both_modes() {
-    let modifiers = PreviewModifiers::default();
-    let build = PlayerBuild::default();
-    let vitals = HeroVitals::default();
-    let runtime = SkillRuntime::default();
-    for index in 0..SkillId::COUNT {
-        for language in [GameLanguage::English, GameLanguage::SimplifiedChinese] {
-            for (rank, next) in [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 5)] {
-                let short = simple(language, SkillId(index as u8), rank);
-                let full = detailed(
-                    language,
-                    SkillId(index as u8),
-                    rank,
-                    &build,
-                    &vitals,
-                    &runtime,
-                    modifiers.context(),
-                );
-                let progression = format!("{rank} → {next}/5");
-                assert!(short.contains(&progression));
-                assert!(full.lines().next().unwrap().contains(&progression));
-                // A controlled snapshot for exact before/after text comparison,
-                // in addition to the mastery progression assertions above.
-                println!(
-                    "BASE_RANK_DETAIL index={index} language={} rank={rank} texts=({short:?}, {full:?})",
-                    language.pick("en", "zh")
-                );
-            }
-        }
-    }
+fn the_next_rank_may_win_the_crown_without_touching_the_real_ranks() {
+    let mut world = table();
+    world.resource_mut::<PlayerBuild>().skills.fill(0);
+    learn(&mut world, 27, 4);
+    buy(&mut world, MarketItem::AscendantCrown);
+    learn(&mut world, 26, 4);
+    let ranks = world.resource::<PlayerBuild>().skills;
+    let base = |world: &mut World, rank| base_damage(world, 26, rank).unwrap();
+    let four = base(&mut world, 4);
+    let five = base(&mut world, 5);
+    assert!(close(damage(&mut world, 26, 4).unwrap(), four));
+    assert!(close(damage(&mut world, 26, 5).unwrap(), five * 1.3));
+    assert_eq!(world.resource::<PlayerBuild>().skills, ranks);
 }
 
 #[test]
-fn detailed_preview_uses_live_damage_cooldown_and_next_radius() {
-    let modifiers = PreviewModifiers::default();
-    let build = PlayerBuild::default();
-    let vitals = HeroVitals::default();
-    let runtime = SkillRuntime::default();
-    let detail = detailed(
-        GameLanguage::English,
-        SkillId(13),
-        2,
-        &build,
-        &vitals,
-        &runtime,
-        modifiers.context(),
-    );
-    let a = skills::skill_preview_damage(13, 2, &build, &vitals, &runtime).unwrap();
-    let b = skills::skill_preview_damage(13, 3, &build, &vitals, &runtime).unwrap();
-    assert!(detail.contains(&format!("{a:.1} → {b:.1}")));
-    assert!(detail.contains(&format!("Cooldown {:.1}s", skills::rank_cooldown(13, 2))));
-    assert!(detail.contains("Effect radius 4.00 → 4.80 m"));
-    assert!(detail.contains("spell power"));
-    assert!(!simple(GameLanguage::English, SkillId(13), 2).contains("Formula:"));
-}
-#[test]
-fn passive_and_infection_previews_do_not_invent_catalog_damage() {
-    let modifiers = PreviewModifiers::default();
-    let build = PlayerBuild::default();
-    let vitals = HeroVitals::default();
-    let runtime = SkillRuntime::default();
-    let prism = detailed(
-        GameLanguage::English,
-        SkillId(20),
-        4,
-        &build,
-        &vitals,
-        &runtime,
-        modifiers.context(),
-    );
-    assert!(prism.contains("Copied spell damage 94% → Copied spell damage 100%"));
-    assert!(!prism.contains("Damage ("));
-    let infection = detailed(
-        GameLanguage::SimplifiedChinese,
-        SkillId(18),
-        2,
-        &build,
-        &vitals,
-        &runtime,
-        modifiers.context(),
-    );
-    assert!(infection.contains("物理疫蚀每跳"));
-    assert!(infection.contains("0.14 + 0.04"));
-    let volley = detailed(
-        GameLanguage::English,
-        SkillId(7),
-        2,
-        &build,
-        &vitals,
-        &runtime,
-        modifiers.context(),
-    );
-    assert!(volley.contains(&format!(
-        "{:.1} → {:.1}",
-        build.attack_damage * 0.6,
-        build.attack_damage * 0.6
-    )));
-    assert!(volley.contains("Formula: 0.60 × attack damage"));
-}
-#[test]
-fn all_skill_descriptions_are_localized_and_bounded_at_max_rank() {
-    let modifiers = PreviewModifiers::default();
-    let build = PlayerBuild::default();
-    let vitals = HeroVitals::default();
-    let runtime = SkillRuntime::default();
-    for index in 0..SkillId::COUNT {
-        for language in [GameLanguage::English, GameLanguage::SimplifiedChinese] {
-            let text = detailed(
-                language,
-                SkillId(index as u8),
-                5,
-                &build,
-                &vitals,
-                &runtime,
-                modifiers.context(),
-            );
-            assert!(text.contains("5 → 5/5"));
-            assert!(!text.contains("NaN") && !text.contains("infinity"));
-            assert!(!text.is_empty());
-        }
-    }
-}
-
-#[test]
-fn adjusted_damage_uses_actual_crown_without_changing_the_base_formula() {
-    use crate::game::{GameSession, market::MarketItem};
-    let mut modifiers = PreviewModifiers::default();
-    let mut build = PlayerBuild::default();
-    build.skills.fill(0);
-    build.skills[26] = 5;
-    let mut vitals = HeroVitals::default();
-    MarketItem::AscendantCrown.apply(
-        &mut GameSession::default(),
-        &mut build,
-        &mut vitals,
-        &mut modifiers.market,
-    );
-    assert_eq!(build.skills[26], 6);
-    let runtime = SkillRuntime::default();
-    let raw = skills::skill_preview_damage(26, 6, &build, &vitals, &runtime).unwrap();
-    let adjusted = modifiers
-        .context()
-        .adjusted(SkillId(26), 6, raw, &build, &vitals)
-        .unwrap();
-    assert!((adjusted - raw * 1.30).abs() < 0.001);
-    for language in [GameLanguage::English, GameLanguage::SimplifiedChinese] {
-        let text = detailed(
-            language,
-            SkillId(26),
-            6,
-            &build,
-            &vitals,
-            &runtime,
-            modifiers.context(),
-        );
-        assert!(text.contains(&format!("{raw:.1} → {raw:.1}")));
-        assert!(text.contains(&format!("{adjusted:.1} → {adjusted:.1}")));
-        assert!(text.contains(language.pick(
-            "With current bonuses (non-critical)",
-            "计入当前增伤（非暴击）"
-        )));
-        assert!(text.contains(language.pick("before target type, distance", "未计目标类型、距离")));
-        assert!(!text.contains("Values include active power bonuses"));
-        assert!(!text.contains("数值包含当前强度增幅"));
-    }
-    assert_eq!(
-        skills::skill_preview_damage(26, 6, &build, &vitals, &runtime),
-        Some(raw)
-    );
-    assert_eq!(build.skills[26], 6);
-}
-
-#[test]
-fn adjusted_next_rank_uses_candidate_crown_owner_without_mutating_live_ranks() {
-    use crate::game::{GameSession, market::MarketItem};
-    let mut modifiers = PreviewModifiers::default();
-    let mut build = PlayerBuild::default();
-    build.skills.fill(0);
-    build.skills[27] = 5;
-    let mut vitals = HeroVitals::default();
-    MarketItem::AscendantCrown.apply(
-        &mut GameSession::default(),
-        &mut build,
-        &mut vitals,
-        &mut modifiers.market,
-    );
-    build.skills[26] = 4;
-    assert_eq!(build.skills[27], 6);
-    assert_eq!(
-        modifiers
-            .context()
-            .adjusted(SkillId(26), 5, 100.0, &build, &vitals),
-        Some(100.0)
-    );
-    // A separately acquired Crown can leave27 at5 before26 catches up. The
-    // actual stable lower-index tie break then changes the next-rank owner.
-    let mut modifiers = PreviewModifiers::default();
-    let mut build = PlayerBuild::default();
-    build.skills.fill(0);
-    build.skills[27] = 4;
-    MarketItem::AscendantCrown.apply(
-        &mut GameSession::default(),
-        &mut build,
-        &mut vitals,
-        &mut modifiers.market,
-    );
-    build.skills[26] = 4;
-    let original = build.skills;
-    let context = modifiers.context();
-    assert_eq!(
-        context.adjusted(SkillId(26), 4, 100.0, &build, &vitals),
-        Some(100.0)
-    );
-    assert!(
-        (context
-            .adjusted(SkillId(26), 5, 100.0, &build, &vitals)
-            .unwrap()
-            - 130.0)
-            .abs()
-            < 0.001
-    );
-    assert_eq!(build.skills, original);
-}
-
-#[test]
-fn adjusted_damage_reads_the_actual_summon_bond_runtime_and_not_spell_or_attack_bonuses() {
-    use crate::game::{BondCardId, GameSession, bonds::BondsPlugin};
-    let mut app = App::new();
-    app.init_resource::<Time>()
-        .init_resource::<GameSession>()
-        .init_resource::<PlayerBuild>()
-        .init_resource::<HeroVitals>()
-        .add_plugins(BondsPlugin);
-    app.world_mut()
-        .resource_mut::<PlayerBuild>()
-        .owned_bond_cards[BondCardId::SpiritVessel.index()] = true;
-    app.update();
-    let market = MarketEffects::default();
-    let encounters = EncounterState::default();
-    let context = DamagePreviewContext {
-        bonds: app.world().resource::<BondRuntime>(),
-        market: &market,
-        encounters: &encounters,
-    };
-    let build = app.world().resource::<PlayerBuild>();
-    let vitals = app.world().resource::<HeroVitals>();
-    assert!(
-        (context
-            .adjusted(SkillId(26), 5, 100.0, build, vitals)
-            .unwrap()
-            - 120.0)
-            .abs()
-            < 0.001
-    );
-    assert_eq!(
-        context.adjusted(SkillId(0), 1, 100.0, build, vitals),
-        Some(100.0)
-    );
-    assert_eq!(
-        context.adjusted(SkillId(7), 1, 100.0, build, vitals),
-        Some(100.0)
-    );
-}
-
-#[test]
-fn adjusted_damage_uses_current_encounter_and_health_but_never_rolls_random_damage() {
-    use crate::game::{GameSession, RunRng, encounters::EncounterId, market::MarketItem};
-    let mut modifiers = PreviewModifiers::default();
-    let mut build = PlayerBuild::default();
-    build.skills.fill(0);
-    build.skills[26] = 5;
-    let mut vitals = HeroVitals::default();
-    let mut session = GameSession::default();
+fn passing_strength_counts_but_luck_does_not() {
+    let mut world = table();
+    learn(&mut world, 26, 5);
+    let base = base_damage(&mut world, 26, 5).unwrap();
     let mut rng = RunRng::from_seed(0xC0126);
-    assert!(modifiers.encounters.bank_for_boss(0));
-    assert!(modifiers.encounters.open_hand(&mut rng, &build).is_some());
-    assert!(modifiers.encounters.accept(
-        EncounterId::BloodOath,
-        &mut session,
-        &mut build,
-        &mut vitals,
-        &mut rng
-    ));
-    MarketItem::ChaosDie.apply(&mut session, &mut build, &mut vitals, &mut modifiers.market);
-    let before = rng.state();
-    assert_eq!(modifiers.market.chaos_damage_bounds(), (0.7, 1.8));
-    let adjusted = modifiers
-        .context()
-        .adjusted(SkillId(26), 5, 100.0, &build, &vitals)
-        .unwrap();
-    assert!(
-        (adjusted - 112.0).abs() < 0.001,
-        "random result is not a fixed card multiplier"
-    );
-    let runtime = SkillRuntime::default();
-    let first = detailed(
-        GameLanguage::English,
-        SkillId(26),
-        5,
-        &build,
-        &vitals,
-        &runtime,
-        modifiers.context(),
-    );
-    assert_eq!(
-        first,
-        detailed(
-            GameLanguage::English,
-            SkillId(26),
-            5,
-            &build,
-            &vitals,
-            &runtime,
-            modifiers.context()
-        )
-    );
-    assert_eq!(rng.state(), before);
-    MarketItem::BloodContract.apply(&mut session, &mut build, &mut vitals, &mut modifiers.market);
+    world.resource_scope(|world, mut encounters: Mut<EncounterState>| {
+        assert!(encounters.bank_for_boss(0));
+        world.resource_scope(|world, mut build: Mut<PlayerBuild>| {
+            assert!(encounters.open_hand(&mut rng, &build).is_some());
+            let mut vitals = world.resource_mut::<HeroVitals>();
+            assert!(encounters.accept(
+                EncounterId::BloodOath,
+                &mut GameSession::default(),
+                &mut build,
+                &mut vitals,
+                &mut rng
+            ));
+        });
+    });
+    buy(&mut world, MarketItem::ChaosDie);
+    assert!(close(damage(&mut world, 26, 5).unwrap(), base * 1.12));
+    buy(&mut world, MarketItem::BloodContract);
+    let mut vitals = world.resource_mut::<HeroVitals>();
     vitals.health = vitals.max_health * 0.4;
-    let low = modifiers
-        .context()
-        .adjusted(SkillId(26), 5, 100.0, &build, &vitals)
-        .unwrap();
-    assert!((low - 112.0 * 1.4).abs() < 0.001);
-    vitals.health = vitals.max_health;
-    assert!(
-        (modifiers
-            .context()
-            .adjusted(SkillId(26), 5, 100.0, &build, &vitals)
-            .unwrap()
-            - 112.0)
-            .abs()
-            < 0.001
+    assert!(close(damage(&mut world, 26, 5).unwrap(), base * 1.12 * 1.4));
+    // the phoenix bursts after he has risen, and then he is no longer near death
+    let phoenix = base_damage(&mut world, 25, 1).unwrap();
+    assert!(close(damage(&mut world, 25, 1).unwrap(), phoenix * 1.12));
+}
+
+#[test]
+fn what_deals_no_damage_of_its_own_names_none() {
+    let mut world = table();
+    for index in [20, 21, 28, 29] {
+        assert_eq!(damage(&mut world, index, 5), None);
+        assert!(
+            facts(&mut world, index, 4)
+                .iter()
+                .all(|fact| !fact.name.contains("Damage") || fact.name == "Damage taken")
+        );
+    }
+    let echo = facts(&mut world, 20, 1);
+    let strength = find(&echo, "Strength");
+    assert_eq!(
+        strength.then,
+        format!("{:.0}%", skills::prism_echo_share(2) * 100.0)
+    );
+    assert_eq!(find(&echo, "Every").then, "5 spells");
+}
+
+#[test]
+fn the_wheel_burns_only_on_its_way_back() {
+    let mut world = table();
+    world.resource_mut::<PlayerBuild>().skills.fill(0);
+    world.resource_mut::<PlayerBuild>().attack_damage = 100.0;
+    learn(&mut world, 23, 4);
+    buy(&mut world, MarketItem::AscendantCrown);
+    let base = base_damage(&mut world, 23, 5).unwrap();
+    let facts = facts(&mut world, 23, 5);
+    assert_eq!(find(&facts, "Damage").then, format!("{base:.0}"));
+    assert_eq!(
+        find(&facts, "On its way back").then,
+        format!("{:.0}", base * 1.3)
     );
 }
 
 #[test]
-fn adjusted_damage_never_fabricates_outgoing_values_for_utilities_or_fate_outcomes() {
-    let modifiers = PreviewModifiers::default();
-    let build = PlayerBuild::default();
-    let vitals = HeroVitals::default();
-    let runtime = SkillRuntime::default();
-    for index in [20, 21, 28, 29] {
-        assert_eq!(
-            modifiers
-                .context()
-                .adjusted(SkillId(index), 5, 100.0, &build, &vitals),
-            None
-        );
-        for language in [GameLanguage::English, GameLanguage::SimplifiedChinese] {
-            let text = detailed(
-                language,
-                SkillId(index),
-                5,
-                &build,
-                &vitals,
-                &runtime,
-                modifiers.context(),
-            );
-            assert!(!text.contains(language.pick("With current bonuses", "计入当前增伤")));
-            if index == 29 {
-                assert!(text.contains(language.pick("base formula only", "为基础公式")));
+fn every_skill_is_told_in_both_languages_in_a_few_lines() {
+    let mut world = table();
+    for language in [GameLanguage::English, GameLanguage::SimplifiedChinese] {
+        world.insert_resource(language);
+        for index in 0..SkillId::COUNT as u8 {
+            let skill = SkillId(index);
+            let words = sentence(language, skill);
+            let most = if language.is_chinese() { 50 } else { 130 };
+            assert!(words.chars().count() <= most, "{words}");
+            assert_eq!(language.is_chinese(), !words.is_ascii(), "{words}");
+            for rank in 0..=5 {
+                let facts = facts(&mut world, index, rank);
+                assert!((1..=4).contains(&facts.len()), "{index}: {facts:?}");
+                for fact in facts {
+                    let value = format!("{:?} {}", fact.now, fact.then);
+                    assert!(!value.contains("NaN") && !value.contains("inf"), "{value}");
+                }
             }
+            let all = world
+                .run_system_once(move |book: Book| book.telling(skill, 5))
+                .unwrap();
+            assert!(all.contains(words));
         }
     }
 }
 
 #[test]
-fn blood_wheel_previews_physical_outbound_and_flame_return_separately() {
-    use crate::game::{GameSession, market::MarketItem};
-    let mut modifiers = PreviewModifiers::default();
-    let mut build = PlayerBuild::default();
-    build.skills.fill(0);
-    build.skills[23] = 4;
-    build.attack_damage = 100.0;
-    let mut vitals = HeroVitals::default();
-    MarketItem::AscendantCrown.apply(
-        &mut GameSession::default(),
-        &mut build,
-        &mut vitals,
-        &mut modifiers.market,
-    );
-    let runtime = SkillRuntime::default();
-    let raw = 100.0 * 0.9 * SkillId(23).definition().rarity.skill_power_multiplier();
-    for rank in 1..=6 {
-        assert_eq!(
-            skills::skill_preview_damage(23, rank, &build, &vitals, &runtime),
-            Some(raw)
-        );
-    }
-    let context = modifiers.context();
-    assert_eq!(
-        context.adjusted(SkillId(23), 5, raw, &build, &vitals),
-        Some(raw)
-    );
-    let return_damage = context.adjusted_profile(
-        SkillId(23),
-        5,
-        raw,
-        DamageProfile::for_skill(23).with_burn(),
-        &build,
-        &vitals,
-    );
-    assert!((return_damage - raw * 1.3).abs() < 0.001);
-    for language in [GameLanguage::English, GameLanguage::SimplifiedChinese] {
-        let text = detailed(language, SkillId(23), 5, &build, &vitals, &runtime, context);
-        assert!(text.contains(language.pick("physical outbound hit", "物理出程每击")));
-        assert!(text.contains(&format!("{return_damage:.1} → {return_damage:.1}")));
-        assert!(text.contains(language.pick("Flame return hit", "火焰返程每击")));
-    }
-}
-
-#[test]
-fn rebirth_preview_uses_restored_health_before_its_actual_burst() {
-    use crate::game::{GameSession, market::MarketItem};
-    let mut modifiers = PreviewModifiers::default();
-    let mut build = PlayerBuild::default();
-    let mut vitals = HeroVitals::default();
-    MarketItem::BloodContract.apply(
-        &mut GameSession::default(),
-        &mut build,
-        &mut vitals,
-        &mut modifiers.market,
-    );
-    vitals.health = vitals.max_health * 0.1;
-    let original_health = vitals.health;
-    let context = modifiers.context();
-    assert!(
-        (context
-            .adjusted(SkillId(26), 1, 100.0, &build, &vitals)
-            .unwrap()
-            - 140.0)
-            .abs()
-            < 0.001
-    );
-    assert_eq!(
-        context.adjusted(SkillId(25), 1, 100.0, &build, &vitals),
-        Some(100.0)
-    );
-    assert!(skills::ember_rebirth_health(vitals.max_health) > vitals.max_health * 0.5);
-    for language in [GameLanguage::English, GameLanguage::SimplifiedChinese] {
-        let text = detailed(
-            language,
-            SkillId(25),
-            1,
-            &build,
-            &vitals,
-            &SkillRuntime::default(),
-            context,
-        );
-        assert!(text.contains(language.pick("After rebirth bonuses", "返生后增伤")));
-        assert!(text.contains("50.8%"));
-    }
-    assert_eq!(vitals.health, original_health);
+fn numbers_are_rounded_for_the_eye() {
+    assert_eq!(round(4.0, 10.0), "4");
+    assert_eq!(round(4.25, 10.0), "4.2");
+    assert_eq!(round(12.4, 10.0), "12");
+    assert_eq!(round(99.96, 100.0), "100");
 }

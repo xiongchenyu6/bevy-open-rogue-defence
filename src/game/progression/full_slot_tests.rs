@@ -215,10 +215,7 @@ fn full_slot_swap_later_preserves_the_same_paid_hand() {
         .find(|(_, a)| a.0 == DraftAction::Later)
         .unwrap()
         .0;
-    app.world_mut()
-        .entity_mut(entity)
-        .insert(Interaction::Pressed);
-    app.update();
+    tests::tap(&mut app, entity);
     assert!(app.world().resource::<DraftState>().root.is_none());
     tests::tap_g(&mut app);
     assert_eq!(app.world().resource::<DraftState>().choices, choices);

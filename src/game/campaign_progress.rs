@@ -170,6 +170,10 @@ pub struct RunReward {
     /// Extra shards for shattering the archive imprint before its timer ran out.
     pub imprint_bonus: u32,
 }
+/// Shards for the first victory at a gate; `chapter` is zero-based.
+pub(crate) const fn first_clear_shards(chapter: usize) -> u32 {
+    40 + chapter as u32 * 10
+}
 /// Shards for shattering the archive imprint; `chapter` is zero-based.
 const fn imprint_shards(chapter: usize) -> u32 {
     15 + 5 * chapter as u32
@@ -193,7 +197,7 @@ impl CampaignReward {
         }
         self.settled = true;
         let first_clear_bonus = if victory && !progress.cleared[chapter] {
-            40 + chapter as u32 * 10
+            first_clear_shards(chapter)
         } else {
             0
         };

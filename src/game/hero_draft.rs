@@ -1,826 +1,503 @@
-//! Recruitment presentation. Offers and commitment remain in the hero gameplay module.
-use bevy::{prelude::*, window::PrimaryWindow};
+//! The commanders who offer themselves: what each of them brings and how the cards lie in every
+//! shape of window. Who comes and what the choice does is decided in `hero.rs`.
+use super::{HeroChoiceButton, HeroOffer, HeroState};
+use crate::game::{
+    ControlScheme, GameLanguage, RecruitmentProgress, RecruitmentSource, SelectedHero, SkillId,
+    asset_readiness::Needed,
+    basic_attack_details::weapon_name,
+    content::{Attribute, HEROES, SKILLS},
+    hero_abilities::{passive_effect, passive_name, ultimate_effect, ultimate_name},
+    kit::{self, Arrive, Frame, Press, Raise, Shape, words},
+    localization::{hero_name, skill_name},
+    settings, skill_details,
+};
+use bevy::prelude::*;
 
-use super::{HeroChoiceButton, HeroOffer, HeroSelectorRoot, HeroState};
-use crate::game::content::{Attribute, HEROES, SKILLS};
-use crate::game::localization::{hero_name, skill_name};
-use crate::game::rarity::rarity_color;
-use crate::game::{CaptureTarget, GameLanguage, HeroKind, SkillId};
+/// Opens a card that lies folded; on small windows only one lies open.
+#[derive(Component)]
+pub(super) struct Unfold(pub(super) HeroOffer);
 
-const GOLD: Color = Color::srgb(0.89, 0.71, 0.40);
-const IVORY: Color = Color::srgb(0.96, 0.92, 0.82);
-const MUTED: Color = Color::srgb(0.59, 0.66, 0.66);
-const EDGE: Color = Color::srgb(0.25, 0.30, 0.31);
-const PANEL: Color = Color::srgb(0.055, 0.078, 0.086);
-
-#[derive(Resource, Default)]
-pub(in crate::game) struct DraftArt {
-    pub(in crate::game) portraits: [Handle<Image>; HeroKind::COUNT],
-    pub(in crate::game) backdrop: Handle<Image>,
+/// The table is laid again when any of this changes.
+#[derive(PartialEq, Clone, Copy)]
+pub(super) struct Face {
+    root: Entity,
+    shape: Shape,
+    language: GameLanguage,
+    keys: bool,
+    /// the card that lies open where there is no room for all of them
+    open: Option<HeroOffer>,
 }
 
-pub(super) fn load_art(mut commands: Commands, server: Res<AssetServer>) {
-    let names = [
-        "storm_savant",
-        "ember_ranger",
-        "stone_warden",
-        "spirit_keeper",
-        "tide_walker",
-        "star_wagerer",
-        "frost_oracle",
-        "iron_berserker",
-        "rift_dancer",
-        "grove_artificer",
-        "solar_vanguard",
-        "void_reaper",
-    ];
-    commands.insert_resource(DraftArt {
-        portraits: names.map(|name| server.load(format!("ui/portraits/hero_{name}.png"))),
-        backdrop: server.load("ui/draft_backdrop.png"),
-    });
+/// Nobody chooses among blank cards: the portraits are there before the battle begins.
+pub(super) fn invite(assets: Res<AssetServer>, mut needed: ResMut<Needed>) {
+    let portraits = HEROES
+        .iter()
+        .map(|hero| assets.load::<Image>(file(hero.id)).untyped());
+    needed.0.insert("portraits", portraits.collect());
 }
 
-#[derive(Component)]
-pub(super) struct DraftContent;
-#[derive(Component)]
-pub(in crate::game) struct DraftHeader;
-#[derive(Component)]
-pub(super) struct DraftGallery;
-#[derive(Component)]
-pub(super) struct DraftFooter;
-#[derive(Component)]
-pub(super) struct DraftHeading;
-#[derive(Component)]
-pub(super) struct DraftEyebrow;
-#[derive(Component)]
-pub(super) struct DraftCardName;
-#[derive(Component)]
-pub(super) struct DraftPortrait;
-#[derive(Component)]
-pub(super) struct DraftCardCaption;
-#[derive(Component)]
-pub(super) struct DraftDetailTitle;
-#[derive(Component)]
-pub(super) struct FusionPortrait(bool);
-#[derive(Component)]
-pub(super) struct FusionArrow;
-#[derive(Component)]
-pub(super) struct DraftDetailSkill;
-#[derive(Component)]
-pub(super) struct DraftDetailRole;
-#[derive(Component)]
-pub(super) struct DraftSelectedMark(HeroKind);
-
-#[derive(Clone, Copy)]
-struct Metrics {
-    width: f32,
-    height: f32,
-    card_width: f32,
-    card_height: f32,
-    header: f32,
-    footer: f32,
-    gap: f32,
-    compact: bool,
-    portrait: bool,
+fn file(id: &str) -> String {
+    format!("ui/portraits/{id}.webp")
 }
 
-fn metrics(width: f32, height: f32, count: usize) -> Metrics {
-    let compact = height < 540.0;
-    let portrait = width < 620.0 && height > width;
-    let margin = if compact {
-        24.0
-    } else if portrait {
-        16.0
+/// The upper part of a painted portrait, as much of it as `size` has room for.
+pub(in crate::game) fn portrait(assets: &AssetServer, id: &str, size: Vec2) -> impl Bundle {
+    /// what every portrait measures
+    const WHOLE: Vec2 = Vec2::new(640.0, 800.0);
+    let shape = size.x / size.y;
+    let rect = if shape > WHOLE.x / WHOLE.y {
+        let high = WHOLE.x / shape;
+        let top = (WHOLE.y - high).min(24.0);
+        Rect::new(0.0, top, WHOLE.x, top + high)
     } else {
-        40.0
+        let wide = WHOLE.y * shape;
+        let left = (WHOLE.x - wide) * 0.5;
+        Rect::new(left, 0.0, left + wide, WHOLE.y)
     };
-    let width = (width - margin * 2.0).min(1480.0);
-    let height = (height - if compact { 24.0 } else { 64.0 }).min(850.0);
-    let header = if compact {
-        52.0
-    } else if portrait {
-        90.0
-    } else {
-        100.0
-    };
-    let footer = if compact {
-        118.0
-    } else if portrait {
-        156.0
-    } else {
-        132.0
-    };
-    let gap = if compact || portrait { 10.0 } else { 18.0 };
-    let columns = if portrait {
-        count.clamp(1, 3) as f32
-    } else {
-        count.max(1) as f32
-    };
-    let rows = (count.max(1) as f32 / columns).ceil();
-    Metrics {
-        width,
-        height,
-        // Reserve a pixel so fractional layout rounding cannot wrap the last card.
-        card_width: (width - gap * (columns - 1.0) - 1.0) / columns,
-        card_height: (height - header - footer - gap * (rows + 1.0)) / rows,
-        header,
-        footer,
-        gap,
-        compact,
-        portrait,
-    }
-}
-
-// Portraits are authored at 384×480. Keep the complete image inside the
-// card's bordered art area, with four pixels of breathing room on every edge.
-fn portrait_size(m: &Metrics) -> Vec2 {
-    let caption = if m.compact || m.portrait { 60.0 } else { 74.0 };
-    let height = (m.card_height - caption - 12.0)
-        .max(0.0)
-        .min((m.card_width - 12.0).max(0.0) / 0.8);
-    Vec2::new(height * 0.8, height)
-}
-
-fn label(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (
-        Text::new(text),
-        TextFont {
-            font_size: FontSize::Px(size),
+        ImageNode {
+            image: assets.load(file(id)),
+            rect: Some(rect),
+            image_mode: NodeImageMode::Stretch,
             ..default()
         },
-        TextColor(color),
+        Node {
+            width: px(size.x),
+            height: px(size.y),
+            flex_shrink: 0.0,
+            border_radius: BorderRadius::all(px(4)),
+            ..default()
+        },
+        Pickable::IGNORE,
     )
 }
 
-pub(super) fn spawn_hero_selector(
-    commands: &mut Commands,
-    offers: &[HeroOffer],
-    art: &DraftArt,
-    language: GameLanguage,
-) -> Entity {
+#[expect(clippy::too_many_arguments, reason = "everything the cards speak of")]
+pub(super) fn lay(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    shape: Res<Shape>,
+    scheme: Res<ControlScheme>,
+    language: Res<GameLanguage>,
+    state: Res<HeroState>,
+    progress: Res<RecruitmentProgress>,
+    leader: Res<SelectedHero>,
+    mut laid: Local<Option<Face>>,
+) {
+    let face = state.root.map(|root| Face {
+        root,
+        shape: *shape,
+        language: *language,
+        keys: !scheme.touch() && !scheme.controller(),
+        open: state.preview.filter(|_| *shape != Shape::Wide),
+    });
+    if *laid == face {
+        return;
+    }
+    let again = laid.is_some_and(|laid| face.is_some_and(|face| face.root == laid.root));
+    *laid = face;
+    let Some(face) = face else {
+        return;
+    };
+    let (shape, language) = (face.shape, face.language);
     commands
-        .spawn((
-            HeroSelectorRoot,
-            Name::new("Commander recruitment"),
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.018, 0.029, 0.038)),
-            GlobalZIndex(100),
-            crate::game::controller_input::ControllerScope(100),
-        ))
-        .with_children(|root| {
-            root.spawn((
-                ImageNode::new(art.backdrop.clone()).with_color(Color::srgb(0.56, 0.63, 0.66)),
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    ..default()
-                },
-            ));
-            root.spawn((
-                DraftContent,
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-            ))
-            .with_children(|content| {
-                content
-                    .spawn((
-                        DraftHeader,
-                        Node {
-                            width: percent(100),
-                            flex_direction: FlexDirection::Column,
-                            justify_content: JustifyContent::Center,
-                            row_gap: px(6),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                    ))
-                    .with_children(|titles| {
-                        titles.spawn((
-                            DraftEyebrow,
-                            DraftCopy::Eyebrow,
-                            label(
-                                language.pick("THE LAST BASTION", "最后的堡垒 · 指挥官征募"),
-                                12.0,
-                                GOLD,
-                            ),
-                        ));
-                        titles.spawn((
-                            DraftHeading,
-                            Name::new("Commander selection heading"),
-                            DraftCopy::Heading,
-                            label(
-                                language.pick("Choose your commander", "选择你的指挥官"),
-                                36.0,
-                                IVORY,
-                            ),
-                        ));
-                    });
-                content
-                    .spawn((
-                        DraftGallery,
-                        Node {
-                            width: percent(100),
-                            flex_wrap: FlexWrap::Wrap,
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                    ))
-                    .with_children(|gallery| {
-                        for (index, offer) in offers.iter().copied().enumerate() {
-                            let hero = HEROES[offer.kind.index()];
-                            gallery
-                                .spawn((
-                                    Button,
-                                    HeroChoiceButton(offer),
-                                    super::HeroChoiceOrdinal(index),
-                                    Name::new(format!("Commander card {index}")),
-                                    Node {
-                                        flex_direction: FlexDirection::Column,
-                                        flex_shrink: 0.0,
-                                        border: UiRect::all(px(2)),
-                                        overflow: Overflow::clip(),
-                                        ..default()
-                                    },
-                                    BackgroundColor(PANEL),
-                                    BorderColor::all(EDGE),
-                                ))
-                                .with_children(|card| {
-                                    card.spawn((
-                                        Node {
-                                            flex_grow: 1.0,
-                                            width: percent(100),
-                                            min_height: px(0),
-                                            align_items: AlignItems::Center,
-                                            justify_content: JustifyContent::Center,
-                                            overflow: Overflow::clip(),
-                                            ..default()
-                                        },
-                                        BackgroundColor(Color::srgb(0.075, 0.11, 0.12)),
-                                    ))
-                                    .with_children(
-                                        |art_area| {
-                                            art_area.spawn((
-                                                DraftPortrait,
-                                                ImageNode::new(
-                                                    art.portraits[offer.kind.index()].clone(),
-                                                ),
-                                                Node { ..default() },
-                                            ));
-                                        },
-                                    );
-                                    card.spawn((
-                                        DraftCardCaption,
-                                        Node {
-                                            width: percent(100),
-                                            flex_shrink: 0.0,
-                                            flex_direction: FlexDirection::Column,
-                                            align_items: AlignItems::Center,
-                                            justify_content: JustifyContent::Center,
-                                            row_gap: px(5),
-                                            padding: UiRect::axes(px(3), px(7)),
-                                            ..default()
-                                        },
-                                    ))
-                                    .with_children(
-                                        |caption| {
-                                            caption.spawn((
-                                                DraftCardName,
-                                                DraftCopy::Name(offer.kind),
-                                                label(hero_name(language, offer.kind), 17.0, IVORY),
-                                                TextLayout::justify(Justify::Center)
-                                                    .with_linebreak(LineBreak::WordOrCharacter),
-                                            ));
-                                            caption.spawn((
-                                                DraftCopy::Role(hero.primary),
-                                                label(
-                                                    role_name(language, hero.primary),
-                                                    11.0,
-                                                    MUTED,
-                                                ),
-                                            ));
-                                        },
-                                    );
-                                    card.spawn((
-                                        Node {
-                                            position_type: PositionType::Absolute,
-                                            top: px(9),
-                                            left: px(9),
-                                            padding: UiRect::axes(px(7), px(4)),
-                                            ..default()
-                                        },
-                                        BackgroundColor(Color::srgba(0.02, 0.04, 0.045, 0.9)),
-                                    ))
-                                    .with_children(|badge| {
-                                        badge.spawn(label(
-                                            hero.rarity.label(),
-                                            10.0,
-                                            rarity_color(hero.rarity),
-                                        ));
-                                    });
-                                    card.spawn((
-                                        DraftSelectedMark(offer.kind),
-                                        Node {
-                                            position_type: PositionType::Absolute,
-                                            top: px(9),
-                                            right: px(9),
-                                            width: px(22),
-                                            height: px(22),
-                                            align_items: AlignItems::Center,
-                                            justify_content: JustifyContent::Center,
-                                            ..default()
-                                        },
-                                        BackgroundColor(GOLD),
-                                        Visibility::Hidden,
-                                    ))
-                                    .with_children(|mark| {
-                                        mark.spawn(label("+", 17.0, Color::srgb(0.06, 0.08, 0.08)));
-                                    });
-                                });
+        .entity(face.root)
+        .despawn_children()
+        .with_children(|table| {
+            table
+                .spawn(kit::at(auto(), px(14), px(14), auto()))
+                .with_children(|corner| {
+                    settings::medal(corner, language, shape.pick(46.0, 38.0, 44.0))
+                });
+            head(table, &face, progress.pending, &leader);
+            let offers = &state.offers;
+            if shape == Shape::Wide {
+                table
+                    .spawn(Node {
+                        column_gap: px(24),
+                        margin: UiRect::top(px(16)),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        for (index, offer) in offers.iter().enumerate() {
+                            let mut card = row.spawn((
+                                Raise::default(),
+                                Frame::card(HEROES[offer.kind.index()].rarity),
+                                HeroChoiceButton(*offer),
+                                Name::new(format!("Commander card {index}")),
+                                Node {
+                                    width: px(344),
+                                    padding: UiRect::all(px(17)),
+                                    ..kit::column(11.0)
+                                },
+                            ));
+                            if !again {
+                                card.insert(Arrive::after(index as f32 * 0.08));
+                            }
+                            card.with_children(|card| {
+                                whole(card, &assets, offer, &face);
+                                if face.keys {
+                                    kit::number_key(card, index + 1);
+                                }
+                            });
                         }
                     });
-                content
-                    .spawn((
-                        DraftFooter,
-                        Name::new("Commander details footer"),
-                        Node {
-                            width: percent(100),
+                return;
+            }
+            // one card lies open, the others beside or under it are folded
+            let open = face.open.unwrap_or(offers[0]);
+            table
+                .spawn(Node {
+                    width: percent(97),
+                    flex_direction: if shape == Shape::Low {
+                        FlexDirection::Row
+                    } else {
+                        FlexDirection::Column
+                    },
+                    column_gap: px(12),
+                    row_gap: px(9),
+                    margin: UiRect::top(px(shape.pick(0, 6, 12))),
+                    ..default()
+                })
+                .with_children(|place| {
+                    place
+                        .spawn(Node {
+                            flex_direction: if shape == Shape::Low {
+                                FlexDirection::Column
+                            } else {
+                                FlexDirection::Row
+                            },
+                            width: shape.pick(auto(), px(250), percent(100)),
                             flex_shrink: 0.0,
-                            padding: UiRect::axes(px(22), px(16)),
-                            border: UiRect::top(px(1)),
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            column_gap: px(20),
+                            column_gap: px(8),
+                            row_gap: px(8),
                             ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.025, 0.045, 0.05, 0.96)),
-                        BorderColor::all(GOLD),
-                    ))
-                    .with_children(|footer| {
-                        footer
-                            .spawn(Node {
-                                flex_direction: FlexDirection::Column,
+                        })
+                        .with_children(|list| {
+                            for offer in offers {
+                                folded(list, offer, *offer == open, &face);
+                            }
+                        });
+                    place
+                        .spawn((
+                            Frame::card(HEROES[open.kind.index()].rarity),
+                            Node {
                                 flex_grow: 1.0,
-                                flex_shrink: 1.0,
                                 min_width: px(0),
-                                row_gap: px(6),
-                                ..default()
-                            })
-                            .with_children(|details| {
-                                details
-                                    .spawn(Node {
-                                        align_items: AlignItems::Center,
-                                        column_gap: px(6),
-                                        ..default()
-                                    })
-                                    .with_children(|line| {
-                                        line.spawn((
-                                            FusionPortrait(false),
-                                            ImageNode::default(),
-                                            Node {
-                                                width: px(28),
-                                                height: px(28),
-                                                display: Display::None,
-                                                flex_shrink: 0.0,
-                                                ..default()
-                                            },
-                                            Pickable::IGNORE,
-                                        ));
-                                        line.spawn((
-                                            FusionArrow,
-                                            label("+", 18.0, GOLD),
-                                            Node {
-                                                display: Display::None,
-                                                ..default()
-                                            },
-                                        ));
-                                        line.spawn((
-                                            FusionPortrait(true),
-                                            ImageNode::default(),
-                                            Node {
-                                                width: px(28),
-                                                height: px(28),
-                                                display: Display::None,
-                                                flex_shrink: 0.0,
-                                                ..default()
-                                            },
-                                            Pickable::IGNORE,
-                                        ));
-                                        line.spawn((DraftDetailTitle, label("", 24.0, IVORY)));
-                                    });
-                                details.spawn((DraftDetailSkill, label("", 13.0, GOLD)));
-                                details.spawn((DraftDetailRole, label("", 12.0, MUTED)));
-                            });
-                    });
-            });
+                                padding: UiRect::all(px(14)),
+                                ..kit::column(9.0)
+                            },
+                        ))
+                        .with_children(|card| {
+                            whole(card, &assets, &open, &face);
+                            kit::button(
+                                card,
+                                Press::Gold,
+                                language.pick("Take command", "由其出战"),
+                                None,
+                                Node {
+                                    width: percent(100),
+                                    min_height: px(shape.pick(0, 38, 50)),
+                                    ..default()
+                                },
+                                (HeroChoiceButton(open), Name::new("Commander card 0")),
+                            );
+                        });
+                });
+        });
+}
+
+fn head(
+    table: &mut ChildSpawnerCommands,
+    face: &Face,
+    pending: Option<RecruitmentSource>,
+    leader: &SelectedHero,
+) {
+    let (shape, language) = (face.shape, face.language);
+    let heading = match pending {
+        None => language
+            .pick("Who holds the gate?", "谁来守城？")
+            .to_owned(),
+        Some(RecruitmentSource::Milestone(level)) if language.is_chinese() => {
+            format!("{level} 级：新的指挥官")
+        }
+        Some(RecruitmentSource::Milestone(level)) => format!("Level {level}: a new commander"),
+        Some(RecruitmentSource::Fruit) => language
+            .pick(
+                "A golden fruit calls a new commander",
+                "职业果实：新的指挥官",
+            )
+            .to_owned(),
+    };
+    table.spawn((
+        kit::title(heading, shape.pick(34.0, 22.0, 25.0), kit::GOLD),
+        kit::lifted(),
+        TextLayout::justify(Justify::Center),
+        Name::new("Commander heading"),
+    ));
+    if pending.is_some() {
+        let old = hero_name(language, leader.kind);
+        table.spawn((
+            words(
+                if language.is_chinese() {
+                    format!("新指挥官接替{old}，继承全部技能与属性；{old}的武器与天赋继续为你所用。")
+                } else {
+                    format!("Whoever you choose leads from now on, with all your skills and attributes. {old}'s weapon and gifts stay with you.")
+                },
+                shape.pick(16.0, 13.0, 14.0),
+                kit::PAPER,
+            ),
+            TextLayout::justify(Justify::Center),
+            kit::lifted(),
+            Node {
+                max_width: percent(94),
+                margin: UiRect::top(px(shape.pick(6, 2, 4))),
+                ..default()
+            },
+        ));
+    }
+}
+
+/// What he fights with, in a word.
+fn calling(language: GameLanguage, offer: &HeroOffer) -> String {
+    let main = match HEROES[offer.kind.index()].primary {
+        Attribute::Strength => language.pick("Strength", "力量"),
+        Attribute::Agility => language.pick("Agility", "敏捷"),
+        Attribute::Intelligence => language.pick("Intelligence", "智力"),
+    };
+    format!("{main} · {}", weapon_name(language, offer.kind))
+}
+
+/// The three gifts of a commander: picture, name, words.
+fn gifts(language: GameLanguage, offer: &HeroOffer) -> [(String, String, String); 3] {
+    let hero = &HEROES[offer.kind.index()];
+    let skill = SkillId(
+        SKILLS
+            .iter()
+            .position(|skill| skill.id == offer.starting_skill)
+            .expect("a starting skill is a skill") as u8,
+    );
+    let rank = hero.rarity.starting_skill_rank();
+    let mut first = skill_name(language, skill);
+    if rank > 1 {
+        first = if language.is_chinese() {
+            format!("{first} · {rank} 级")
+        } else {
+            format!("{first}, rank {rank}")
+        };
+    }
+    [
+        (
+            offer.starting_skill.to_owned(),
+            first,
+            skill_details::sentence(language, skill).to_owned(),
+        ),
+        (
+            format!("passive_{}", hero.id),
+            passive_name(language, offer.kind).to_owned(),
+            passive_effect(language, offer.kind),
+        ),
+        (
+            format!("ultimate_{}", hero.id),
+            ultimate_name(language, offer.kind).to_owned(),
+            ultimate_effect(language, offer.kind).to_owned(),
+        ),
+    ]
+}
+
+/// Everything about a commander.
+fn whole(card: &mut ChildSpawnerCommands, assets: &AssetServer, offer: &HeroOffer, face: &Face) {
+    let (shape, language) = (face.shape, face.language);
+    let id = HEROES[offer.kind.index()].id;
+    let name = |parent: &mut ChildSpawnerCommands| {
+        parent.spawn(kit::column(0.0)).with_children(|text| {
+            text.spawn(kit::title(
+                hero_name(language, offer.kind),
+                shape.pick(25.0, 19.0, 23.0),
+                kit::PAPER,
+            ));
+            text.spawn(words(
+                calling(language, offer),
+                shape.pick(14.5, 12.5, 14.0),
+                kit::SOFT,
+            ));
+        });
+    };
+    if shape == Shape::Low {
+        card.spawn(Node {
+            column_gap: px(12),
+            flex_grow: 1.0,
+            ..default()
         })
-        .id()
-}
-
-fn role_name(language: GameLanguage, primary: Attribute) -> &'static str {
-    match primary {
-        Attribute::Strength => language.pick("VANGUARD", "先锋"),
-        Attribute::Agility => language.pick("SKIRMISHER", "游击"),
-        Attribute::Intelligence => language.pick("SPELLCASTER", "施法者"),
-    }
-}
-
-pub(super) fn update_layout(
-    choices: Query<&HeroChoiceButton>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    target: Option<Res<CaptureTarget>>,
-    images: Res<Assets<Image>>,
-    mut nodes: Query<(
-        &mut Node,
-        Has<DraftContent>,
-        Has<DraftHeader>,
-        Has<DraftGallery>,
-        Has<HeroChoiceButton>,
-        Has<DraftFooter>,
-        Has<DraftPortrait>,
-        Has<DraftCardCaption>,
-        Has<DraftEyebrow>,
-        Has<DraftDetailRole>,
-    )>,
-    mut fonts: Query<(
-        &mut TextFont,
-        Has<DraftHeading>,
-        Has<DraftCardName>,
-        Has<DraftDetailTitle>,
-        Has<DraftDetailSkill>,
-    )>,
-) {
-    let (width, height) = windows
-        .single()
-        .map(|window| (window.width(), window.height()))
-        .unwrap_or_else(|_| {
-            target
-                .as_ref()
-                .and_then(|target| images.get(&target.0))
-                .map(|image| (image.width() as f32, image.height() as f32))
-                .unwrap_or((1280.0, 720.0))
+        .with_children(|row| {
+            row.spawn(portrait(assets, id, Vec2::new(150.0, 214.0)));
+            row.spawn(Node {
+                flex_basis: px(0),
+                flex_grow: 1.0,
+                ..kit::column(6.0)
+            })
+            .with_children(|side| {
+                name(side);
+                for gift in gifts(language, offer) {
+                    line(side, gift, 36.0, 12.5);
+                }
+            });
         });
-    let m = metrics(width, height, choices.iter().count());
-    for (
-        mut node,
-        content,
-        header,
-        gallery,
-        card,
-        footer,
-        portrait,
-        caption,
-        eyebrow,
-        detail_role,
-    ) in &mut nodes
-    {
-        if content {
-            node.reborrow()
-                .map_unchanged(|value| &mut value.width)
-                .set_if_neq(px(m.width));
-            node.reborrow()
-                .map_unchanged(|value| &mut value.height)
-                .set_if_neq(px(m.height));
-            node.reborrow()
-                .map_unchanged(|value| &mut value.row_gap)
-                .set_if_neq(px(m.gap));
-        }
-        if header {
-            node.reborrow()
-                .map_unchanged(|value| &mut value.height)
-                .set_if_neq(px(m.header));
-        }
-        if gallery {
-            node.reborrow()
-                .map_unchanged(|value| &mut value.flex_wrap)
-                .set_if_neq(if m.portrait {
-                    FlexWrap::Wrap
-                } else {
-                    FlexWrap::NoWrap
-                });
-            node.reborrow()
-                .map_unchanged(|value| &mut value.height)
-                .set_if_neq(px(m.height - m.header - m.footer - m.gap * 2.0));
-            node.reborrow()
-                .map_unchanged(|value| &mut value.column_gap)
-                .set_if_neq(px(m.gap));
-            node.reborrow()
-                .map_unchanged(|value| &mut value.row_gap)
-                .set_if_neq(px(m.gap));
-        }
-        if card {
-            node.reborrow()
-                .map_unchanged(|value| &mut value.width)
-                .set_if_neq(px(m.card_width));
-            node.reborrow()
-                .map_unchanged(|value| &mut value.height)
-                .set_if_neq(px(m.card_height));
-        }
-        if portrait {
-            let size = portrait_size(&m);
-            node.reborrow()
-                .map_unchanged(|value| &mut value.width)
-                .set_if_neq(px(size.x));
-            node.reborrow()
-                .map_unchanged(|value| &mut value.height)
-                .set_if_neq(px(size.y));
-            node.reborrow()
-                .map_unchanged(|value| &mut value.flex_shrink)
-                .set_if_neq(0.0);
-        }
-        if caption {
-            node.reborrow()
-                .map_unchanged(|value| &mut value.height)
-                .set_if_neq(px(if m.compact || m.portrait { 60.0 } else { 74.0 }));
-        }
-        if footer {
-            node.reborrow()
-                .map_unchanged(|value| &mut value.height)
-                .set_if_neq(px(m.footer));
-            node.reborrow()
-                .map_unchanged(|value| &mut value.padding)
-                .set_if_neq(UiRect::axes(
-                    px(if m.compact { 12 } else { 22 }),
-                    px(if m.compact { 8 } else { 14 }),
-                ));
-            node.reborrow()
-                .map_unchanged(|value| &mut value.flex_direction)
-                .set_if_neq(if m.portrait {
-                    FlexDirection::Column
-                } else {
-                    FlexDirection::Row
-                });
-            node.reborrow()
-                .map_unchanged(|value| &mut value.align_items)
-                .set_if_neq(if m.portrait {
-                    AlignItems::Stretch
-                } else {
-                    AlignItems::Center
-                });
-            node.reborrow()
-                .map_unchanged(|value| &mut value.row_gap)
-                .set_if_neq(px(10));
-        }
-        if eyebrow {
-            node.reborrow()
-                .map_unchanged(|value| &mut value.display)
-                .set_if_neq(if m.compact {
-                    Display::None
-                } else {
-                    Display::Flex
-                });
-        }
-        if detail_role {
-            node.reborrow()
-                .map_unchanged(|value| &mut value.display)
-                .set_if_neq(Display::Flex);
-        }
+        return;
     }
-    for (mut font, heading, card, title, skill) in &mut fonts {
-        if heading {
-            font.reborrow()
-                .map_unchanged(|value| &mut value.font_size)
-                .set_if_neq(FontSize::Px(if m.compact || m.portrait {
-                    22.0
-                } else {
-                    36.0
-                }));
-        }
-        if card {
-            font.reborrow()
-                .map_unchanged(|value| &mut value.font_size)
-                .set_if_neq(FontSize::Px(if m.compact || m.portrait {
-                    12.0
-                } else {
-                    17.0
-                }));
-        }
-        if title {
-            font.reborrow()
-                .map_unchanged(|value| &mut value.font_size)
-                .set_if_neq(FontSize::Px(if m.compact || m.portrait {
-                    18.0
-                } else {
-                    24.0
-                }));
-        }
-        if skill {
-            font.reborrow()
-                .map_unchanged(|value| &mut value.font_size)
-                .set_if_neq(FontSize::Px(if m.compact { 11.0 } else { 13.0 }));
-        }
+    // as wide as the card, not a width of its own: a card that measures the same in the narrow trial
+    // pass of the layout as in the real one would keep the height of the narrow one
+    let size = shape.pick(Vec2::new(310.0, 236.0), Vec2::ZERO, Vec2::new(340.0, 236.0));
+    card.spawn(portrait(assets, id, size))
+        .entry::<Node>()
+        .and_modify(|mut node| node.width = percent(100));
+    name(card);
+    for gift in gifts(language, offer) {
+        line(card, gift, shape.pick(48.0, 0.0, 46.0), 14.0);
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn update_feedback(
-    state: Res<HeroState>,
-    selected: Res<crate::game::SelectedHero>,
-    art: Res<DraftArt>,
-    mut fusion_portraits: Query<(&FusionPortrait, &mut ImageNode, &mut Node)>,
-    mut fusion_arrows: Query<&mut Node, (With<FusionArrow>, Without<FusionPortrait>)>,
-    recruitment: Option<Res<crate::game::RecruitmentProgress>>,
-    language: Res<GameLanguage>,
-    build: Res<crate::game::PlayerBuild>,
-    vitals: Res<crate::game::HeroVitals>,
-    bonds: Option<Res<crate::game::bonds::BondRuntime>>,
-    mut cards: Query<(
-        &HeroChoiceButton,
-        &Interaction,
-        Has<crate::game::controller_input::ControllerFocused>,
-        &mut BorderColor,
-        &mut BackgroundColor,
-    )>,
-    mut marks: Query<(&DraftSelectedMark, &mut Visibility)>,
-    mut labels: Query<(
-        &mut Text,
-        Has<DraftDetailTitle>,
-        Has<DraftDetailSkill>,
-        Has<DraftDetailRole>,
-    )>,
+fn line(
+    parent: &mut ChildSpawnerCommands,
+    (icon, name, text): (String, String, String),
+    side: f32,
+    size: f32,
 ) {
-    let preview = state.preview;
-    let fusing = recruitment.as_ref().is_some_and(|r| r.pending.is_some());
-    for (portrait, mut image, mut node) in &mut fusion_portraits {
-        node.reborrow()
-            .map_unchanged(|value| &mut value.display)
-            .set_if_neq(if fusing { Display::Flex } else { Display::None });
-        let kind = if portrait.0 {
-            preview.map_or(selected.kind, |offer| offer.kind)
-        } else {
-            selected.kind
-        };
-        image.image = art.portraits[kind.index()].clone();
-    }
-    for mut node in &mut fusion_arrows {
-        node.reborrow()
-            .map_unchanged(|value| &mut value.display)
-            .set_if_neq(if fusing { Display::Flex } else { Display::None });
-    }
-    for (choice, interaction, focused, mut border, mut background) in &mut cards {
-        let selected = preview == Some(choice.0);
-        let hovered = focused || *interaction != Interaction::None;
-        border.set_all(if selected {
-            GOLD
-        } else if hovered {
-            IVORY
-        } else {
-            EDGE
+    parent
+        .spawn(Node {
+            width: percent(100),
+            align_items: AlignItems::Start,
+            column_gap: px(10),
+            ..default()
+        })
+        .with_children(|gift| {
+            kit::tile(gift, side, icon, Pickable::IGNORE);
+            gift.spawn(Node {
+                flex_basis: px(0),
+                flex_grow: 1.0,
+                ..kit::column(1.0)
+            })
+            .with_children(|words| {
+                words.spawn(kit::title(name, size * 1.14, kit::GOLD));
+                kit::prose(words, &text, size, kit::PAPER);
+            });
         });
-        background.0 = if selected {
-            Color::srgb(0.13, 0.15, 0.13)
-        } else if hovered {
-            Color::srgb(0.10, 0.14, 0.15)
-        } else {
-            PANEL
-        };
+}
+
+/// A card of which only the name is seen.
+fn folded(list: &mut ChildSpawnerCommands, offer: &HeroOffer, open: bool, face: &Face) {
+    let language = face.language;
+    let tall = face.shape == Shape::Tall;
+    let hero = &HEROES[offer.kind.index()];
+    let mut card = list.spawn((
+        Press::Plain,
+        Frame::Button,
+        Unfold(*offer),
+        Name::new(format!("Look at {}", hero.id)),
+        Node {
+            flex_direction: if tall {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            },
+            flex_basis: if tall { px(0) } else { auto() },
+            flex_grow: if tall { 1.0 } else { 0.0 },
+            align_items: AlignItems::Center,
+            column_gap: px(11),
+            row_gap: px(4),
+            padding: UiRect::all(px(9)),
+            ..default()
+        },
+    ));
+    if open {
+        card.insert(kit::Lit);
     }
-    for (mark, mut visible) in &mut marks {
-        *visible = if preview.is_some_and(|offer| offer.kind == mark.0) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-    }
-    if let Some(offer) = preview {
-        let hero = HEROES[offer.kind.index()];
-        let skill = SkillId(
-            SKILLS
-                .iter()
-                .position(|skill| skill.id == offer.starting_skill)
-                .expect("validated starting skill") as u8,
-        );
-        for (mut text, title, starting, role) in &mut labels {
-            if title {
-                text.reborrow()
-                    .map_unchanged(|value| &mut value.0)
-                    .set_if_neq(hero_name(*language, offer.kind));
+    card.with_children(|card| {
+        kit::medal(card, 58.0, format!("hero_{}", hero.id), Pickable::IGNORE);
+        card.spawn(kit::column(1.0)).with_children(|text| {
+            text.spawn((
+                kit::title(
+                    hero_name(language, offer.kind),
+                    if tall { 14.0 } else { 16.0 },
+                    if open { kit::GOLD } else { kit::PAPER },
+                ),
+                TextLayout::justify(if tall { Justify::Center } else { Justify::Left }),
+            ));
+            if !tall {
+                text.spawn(words(calling(language, offer), 12.5, kit::SOFT));
             }
-            if starting {
-                text.reborrow()
-                    .map_unchanged(|value| &mut value.0)
-                    .set_if_neq(
-                        if recruitment.as_ref().is_some_and(|r| r.pending.is_some()) {
-                            format!(
-                                "{}  {} · {} {}",
-                                language.pick("Inherited skill", "继承技能"),
-                                skill_name(*language, skill),
-                                language.pick("Rank", "等级"),
-                                hero.rarity.starting_skill_rank()
-                            )
-                        } else if language.is_chinese() {
-                            format!(
-                                "初始技能  {} · 等级 {}",
-                                skill_name(*language, skill),
-                                hero.rarity.starting_skill_rank()
-                            )
-                        } else {
-                            format!(
-                                "Starting skill  {} · Rank {}",
-                                skill_name(*language, skill),
-                                hero.rarity.starting_skill_rank()
-                            )
-                        },
-                    );
-            }
-            if role {
-                text.reborrow()
-                    .map_unchanged(|value| &mut value.0)
-                    .set_if_neq(crate::game::basic_attack_details::summary(
-                        *language,
-                        offer.kind,
-                        if fusing { vitals.level } else { 1 },
-                        &build,
-                        bonds.as_ref().map_or(0, |bonds| bonds.melee_cleave()),
-                    ));
-            }
-        }
-    }
+        });
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::HeroKind;
+
+    fn app(window: Vec2, language: GameLanguage) -> App {
+        let mut app = kit::bench::app(window, language);
+        app.init_resource::<HeroState>()
+            .init_resource::<RecruitmentProgress>()
+            .init_resource::<SelectedHero>()
+            .add_systems(PostUpdate, lay.before(kit::Look));
+        app
+    }
+
+    fn deal(app: &mut App, offers: &[HeroOffer], pending: Option<RecruitmentSource>) {
+        let world = app.world_mut();
+        world.resource_mut::<RecruitmentProgress>().pending = pending;
+        world.resource_scope(|world, mut state: Mut<HeroState>| {
+            if let Some(old) = state.root.take() {
+                world.despawn(old);
+            }
+            state.open(&mut world.commands(), offers.to_vec());
+        });
+        world.flush();
+    }
+
     #[test]
-    fn opening_and_later_portraits_fit_supported_viewports() {
-        for (width, height) in [
-            (1280.0, 720.0),
-            (1760.0, 1350.0),
-            (844.0, 390.0),
-            (390.0, 844.0),
-            (667.0, 375.0),
-        ] {
-            for count in [3, 6] {
-                let m = metrics(width, height, count);
-                let cols = if m.portrait { 3.0 } else { count as f32 };
-                assert!(m.card_width >= 90.0);
-                assert!(m.card_height >= 160.0);
-                assert!(m.card_width * cols + m.gap * (cols - 1.0) <= m.width + 0.01);
-                assert!(m.height <= height);
-                let image = portrait_size(&m);
-                let caption = if m.compact || m.portrait { 60.0 } else { 74.0 };
-                assert!(image.min_element() > 0.0);
-                assert!(image.x <= m.card_width - 4.0);
-                assert!(image.y <= m.card_height - caption - 4.0);
+    fn every_commander_can_be_read_and_taken_in_every_window_and_language() {
+        for window in kit::bench::WINDOWS {
+            for language in GameLanguage::ALL {
+                let mut app = app(window, language);
+                let kinds = |kinds: [HeroKind; 3]| {
+                    kinds.map(|kind| HeroOffer {
+                        kind,
+                        starting_skill: HEROES[kind.index()].starting_skill_pool[0],
+                    })
+                };
+                use HeroKind::*;
+                for (offers, pending) in [
+                    (kinds([StormSavant, EmberRanger, StoneWarden]), None),
+                    (
+                        kinds([TideWalker, StarWagerer, FrostOracle]),
+                        Some(RecruitmentSource::Milestone(10)),
+                    ),
+                    (
+                        kinds([SpiritKeeper, IronBerserker, RiftDancer]),
+                        Some(RecruitmentSource::Fruit),
+                    ),
+                    (
+                        kinds([GroveArtificer, SolarVanguard, VoidReaper]),
+                        Some(RecruitmentSource::Milestone(40)),
+                    ),
+                ] {
+                    deal(&mut app, &offers, pending);
+                    for looked_at in &offers {
+                        app.world_mut().resource_mut::<HeroState>().preview = Some(*looked_at);
+                        kit::bench::check(&mut app, "Commander card 0");
+                        let world = app.world_mut();
+                        let taken: Vec<_> = world
+                            .query::<&HeroChoiceButton>()
+                            .iter(world)
+                            .map(|card| card.0)
+                            .collect();
+                        assert!(taken.contains(looked_at));
+                        assert_eq!(taken.len(), Shape::of(window).pick(3, 1, 1));
+                    }
+                }
             }
         }
-    }
-}
-
-#[derive(Component)]
-pub(super) enum DraftCopy {
-    Eyebrow,
-    Heading,
-    Name(HeroKind),
-    Role(Attribute),
-}
-
-pub(super) fn refresh_language(
-    language: Res<GameLanguage>,
-    recruitment: Option<Res<crate::game::RecruitmentProgress>>,
-    mut labels: Query<(&DraftCopy, &mut Text)>,
-    scheme: Option<Res<crate::game::ControlScheme>>,
-) {
-    let context = recruitment.as_ref().and_then(|r| r.pending);
-    for (copy, mut text) in &mut labels {
-        text.reborrow()
-            .map_unchanged(|value| &mut value.0)
-            .set_if_neq(match copy {
-                DraftCopy::Eyebrow => language
-                    .pick("THE LAST BASTION", "最后的堡垒 · 指挥官征募")
-                    .into(),
-                DraftCopy::Heading => match context {
-                    Some(crate::game::RecruitmentSource::Milestone(level)) => format!(
-                        "{} {level} · {}",
-                        language.pick("Level", "等级"),
-                        language.pick("Recruit a hero", "英雄征募")
-                    ),
-                    Some(crate::game::RecruitmentSource::Fruit) => language
-                        .pick("Bond fruit · Recruit", "羁绊果实 · 英雄征募")
-                        .into(),
-                    None => {
-                        if scheme.as_ref().is_some_and(|mode| mode.controller()) {
-                            language
-                                .pick("Choose a commander · A (South)", "选择指挥官 · A（下键）")
-                                .into()
-                        } else {
-                            language
-                                .pick("Click a basic commander to begin", "点击基础指挥官开始远征")
-                                .into()
-                        }
-                    }
-                },
-                DraftCopy::Name(kind) => hero_name(*language, *kind),
-                DraftCopy::Role(primary) => role_name(*language, *primary).into(),
-            });
     }
 }

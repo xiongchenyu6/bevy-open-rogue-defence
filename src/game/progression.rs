@@ -5,15 +5,13 @@ use super::encounters::EncounterState;
 use super::market::MarketEffects;
 use super::skill_evolution::SkillEvolution;
 use super::{
-    Autoplay, BondCardId, BondDrawButton, BondId, DraftAction, DraftActionButton, DraftButton,
-    DraftChoice, DraftKind, DraftState, EncounterButton, GameLanguage, GameSession, HeroVitals,
-    MAX_HERO_LEVEL, PlayerBuild, RecruitmentProgress, RunRng, SelectedHero, SkillDrawButton,
-    SkillId,
+    BondCardId, BondDrawButton, BondId, DraftAction, DraftActionButton, DraftButton, DraftChoice,
+    DraftKind, DraftState, EncounterButton, GameLanguage, GameSession, HeroVitals, MAX_HERO_LEVEL,
+    PlayerBuild, RecruitmentProgress, RunRng, SelectedHero, SkillDrawButton, SkillId, kit::Tap,
 };
 
-#[path = "progression_ui.rs"]
-mod presentation;
-use presentation::{BuildPreview, spawn_draft_ui};
+mod draft;
+use draft::{Picked, TakeButton};
 
 pub struct ProgressionPlugin;
 
@@ -22,31 +20,21 @@ pub(crate) struct ProgressionSet;
 
 impl Plugin for ProgressionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<super::selection_detail::SelectionDetail>()
-            .init_resource::<Messages<bevy::input::mouse::MouseWheel>>()
-            .init_resource::<Touches>()
-            .add_systems(
-                Update,
-                (
-                    super::selection_detail::toggle,
-                    super::selection_detail::update_labels,
-                )
-                    .chain()
-                    .before(presentation::update_feedback),
-            )
-            .init_resource::<SkillEvolution>()
-            .add_systems(
-                Update,
-                super::skill_evolution::refresh_access
-                    .after(super::hero::synchronize_hero_growth)
-                    .before(ProgressionSet),
-            );
+        app.init_resource::<SkillEvolution>().add_systems(
+            Update,
+            super::skill_evolution::refresh_access
+                .after(super::hero::synchronize_hero_growth)
+                .before(ProgressionSet),
+        );
         app.init_resource::<GameLanguage>()
             .init_resource::<SkillEconomy>()
             .init_resource::<RecruitmentProgress>()
             .init_resource::<BondEconomy>()
             .init_resource::<DraftAntiDrought>()
-            .init_resource::<BuildPreview>()
+            .init_resource::<Picked>()
+            .init_resource::<super::kit::Shape>()
+            .init_resource::<super::ControlScheme>()
+            .init_resource::<super::skills::SkillRuntime>()
             .init_resource::<DraftContinuation>()
             .add_systems(
                 Update,
@@ -65,16 +53,11 @@ impl Plugin for ProgressionPlugin {
                     request_skill_draft,
                     request_bond_draft,
                     request_encounter_draft,
-                    presentation::sync_preview,
                     handle_draft_buttons,
                     handle_draft_actions,
                     handle_draft_keys,
-                    autoplay_draft,
-                    presentation::load_images,
-                    presentation::update_layout,
-                    presentation::scroll_details,
-                    presentation::update_feedback,
-                    presentation::refresh_language,
+                    draft::deal,
+                    draft::hold,
                 )
                     .chain()
                     .in_set(ProgressionSet)
@@ -88,14 +71,8 @@ impl Plugin for ProgressionPlugin {
 const FIRST_FREE_SKILL_AT: f32 = 4.0;
 // The current full-run footage opens its first guided F draft at ~00:12.
 const FIRST_FREE_BOND_AT: f32 = 12.0;
-// Autoplay opens its first F draft at 0:18, then draws whenever it can pay.
-const FIRST_AUTO_BOND_AT: f32 = 18.0;
 const EPIC_SKILL_UNLOCK_AT: f32 = 12.0 * 60.0;
 const FREE_SKILL_LEVELS: [u32; 5] = [5, 10, 15, 20, 25];
-
-#[cfg(test)]
-#[path = "progression/draft_touch_tests.rs"]
-mod draft_touch_tests;
 
 #[cfg(test)]
 const SKILL_SLOT_LIMIT: usize = 6;
@@ -130,10 +107,17 @@ enum BondDrawPayment {
 /// Owns the banked 0:12 grant and the in-flight F payment. `GameSession::bond_draws`
 /// remains the paid-draw counter because the existing HUD reads it for the next price.
 #[derive(Resource, Debug, Default)]
-struct BondEconomy {
+pub(crate) struct BondEconomy {
     first_free_granted: bool,
     free_draw_available: bool,
     pending_payment: Option<BondDrawPayment>,
+}
+
+impl BondEconomy {
+    /// Whether the next card costs nothing.
+    pub(crate) fn free(&self) -> bool {
+        self.free_draw_available || self.pending_payment == Some(BondDrawPayment::Free)
+    }
 }
 
 #[derive(Resource, Debug, Default)]
@@ -188,8 +172,7 @@ fn grant_first_free_bond_draw(session: Res<GameSession>, mut economy: ResMut<Bon
 fn request_skill_draft(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
-    autoplay: Option<Res<Autoplay>>,
-    interactions: Query<&Interaction, (With<SkillDrawButton>, Changed<Interaction>)>,
+    taps: Query<&Tap, With<SkillDrawButton>>,
     mut session: ResMut<GameSession>,
     build: Res<PlayerBuild>,
     mut draft: ResMut<DraftState>,
@@ -197,30 +180,21 @@ fn request_skill_draft(
     mut rng: ResMut<RunRng>,
     selected: Res<SelectedHero>,
     mut drought: ResMut<DraftAntiDrought>,
-    language: Res<GameLanguage>,
     evolution: Res<SkillEvolution>,
     mut continuation: ResMut<DraftContinuation>,
 ) {
     if session.finished || session.paused || session.save_active || draft.root.is_some() {
         return;
     }
-    let manual = keyboard.just_pressed(KeyCode::KeyG)
-        || interactions
-            .iter()
-            .any(|interaction| *interaction == Interaction::Pressed);
+    let manual = keyboard.just_pressed(KeyCode::KeyG) || taps.iter().any(|tap| tap.0);
     let pressed = continuation.queued == Some(DraftKind::Skill)
         && (session.skill_points > 0 || session.gold >= skill_cost(&economy))
-        || keyboard.just_pressed(KeyCode::KeyG)
-        || interactions
-            .iter()
-            .any(|interaction| *interaction == Interaction::Pressed)
-        || (autoplay.is_some()
-            && session.elapsed >= FIRST_FREE_SKILL_AT
-            && (session.skill_points > 0 || session.gold >= skill_cost(&economy)));
+        || manual;
     if !pressed {
         return;
     }
-    if draft.kind == Some(DraftKind::Skill) && !draft.choices.is_empty() {
+    draft.turn_to(DraftKind::Skill);
+    if draft.kind.is_some() {
         if economy.pending_payment.is_none() {
             return;
         }
@@ -229,47 +203,16 @@ fn request_skill_draft(
             continuation.enabled = true;
         }
         session.paused = true;
-        spawn_draft_ui(
-            &mut commands,
-            &mut draft,
-            DraftKind::Skill,
-            session.skill_rerolls,
-            *language,
-        );
-        return;
-    }
-    if draft.kind.is_some() {
+        draft::open(&mut commands, &mut draft);
         return;
     }
     continuation.queued = None;
-    if manual || autoplay.is_some() {
+    if manual {
         continuation.enabled = true;
     }
     let paid_cost = skill_cost(&economy);
     if session.skill_points == 0 && session.gold < paid_cost {
         return;
-    }
-    let picker_trace = std::env::var("ROGUE_SIM_PICKER_TRACE").is_ok_and(|value| value == "1");
-    if picker_trace {
-        // All debug strings below contain only ASCII enum names and numeric fields.
-        let paths_debug = format!("{:?}", evolution.paths);
-        println!(
-            "{{\"type\":\"picker_entry\",\"elapsed\":{},\"elapsed_bits\":{},\"rng\":{},\"level\":{},\"capacity\":{},\"selected_hero\":{},\"selected_locked\":{},\"skill_missed_preference\":{},\"bond_missed_preference\":{},\"raw_ranks\":{:?},\"owned_bond_cards\":{:?},\"late_tiers\":{:?},\"late_paths_debug\":{:?},\"unlocked_stage\":{}}}",
-            session.elapsed,
-            session.elapsed.to_bits(),
-            rng.state(),
-            session.level,
-            evolution.skill_capacity(),
-            selected.kind as u8,
-            selected.locked,
-            drought.skill_missed_preference,
-            drought.bond_missed_preference,
-            build.skills,
-            build.owned_bond_cards,
-            evolution.tiers,
-            paths_debug,
-            evolution.unlocked_stage
-        );
     }
     let choices = pick_skill_choices(
         &mut rng,
@@ -280,20 +223,7 @@ fn request_skill_draft(
         &mut drought,
         evolution.skill_capacity(),
     );
-    let rng_after_pick = rng.state();
     let choices = late_skill_choices(choices, &build, &evolution, &mut rng);
-    if picker_trace {
-        let choices_debug = format!("{choices:?}");
-        println!(
-            "{{\"type\":\"picker_exit\",\"elapsed\":{},\"elapsed_bits\":{},\"rng_after_pick\":{rng_after_pick},\"rng\":{},\"skill_missed_preference\":{},\"offered\":{},\"choices_debug\":{:?}}}",
-            session.elapsed,
-            session.elapsed.to_bits(),
-            rng.state(),
-            drought.skill_missed_preference,
-            !choices.is_empty(),
-            choices_debug
-        );
-    }
     if choices.is_empty() {
         return;
     }
@@ -312,7 +242,6 @@ fn request_skill_draft(
         &mut draft,
         DraftKind::Skill,
         choices,
-        *language,
     );
 }
 
@@ -325,8 +254,7 @@ pub(super) fn test_request_skill_draft(world: &mut World) {
 fn request_bond_draft(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
-    autoplay: Option<Res<Autoplay>>,
-    interactions: Query<&Interaction, (With<BondDrawButton>, Changed<Interaction>)>,
+    taps: Query<&Tap, With<BondDrawButton>>,
     mut session: ResMut<GameSession>,
     build: Res<PlayerBuild>,
     mut draft: ResMut<DraftState>,
@@ -336,7 +264,6 @@ fn request_bond_draft(
     mut drought: ResMut<DraftAntiDrought>,
     mut market_effects: ResMut<MarketEffects>,
     mut encounters: ResMut<EncounterState>,
-    language: Res<GameLanguage>,
     mut continuation: ResMut<DraftContinuation>,
 ) {
     if session.finished || session.paused || session.save_active || draft.root.is_some() {
@@ -345,25 +272,13 @@ fn request_bond_draft(
     let can_pay = economy.pending_payment.is_some()
         || economy.free_draw_available
         || session.wood >= bond_cost(&session, &encounters);
-    let automatic = autoplay.is_some()
-        && session.auto_bond_draws
-        && session.elapsed >= FIRST_AUTO_BOND_AT
-        && can_pay;
-    let manual = keyboard.just_pressed(KeyCode::KeyF)
-        || interactions
-            .iter()
-            .any(|interaction| *interaction == Interaction::Pressed);
-    let pressed = continuation.queued == Some(DraftKind::Bond)
-        || keyboard.just_pressed(KeyCode::KeyF)
-        || interactions
-            .iter()
-            .any(|interaction| *interaction == Interaction::Pressed)
-        || automatic;
+    let manual = keyboard.just_pressed(KeyCode::KeyF) || taps.iter().any(|tap| tap.0);
+    let pressed = continuation.queued == Some(DraftKind::Bond) || manual;
     if !pressed {
         return;
     }
     continuation.queued = None;
-    if manual || automatic {
+    if manual {
         continuation.enabled = true;
     }
     if !can_pay {
@@ -373,26 +288,13 @@ fn request_bond_draft(
     if session.elapsed < FIRST_FREE_BOND_AT {
         return;
     }
-    if matches!(
-        draft.kind,
-        Some(DraftKind::Bond | DraftKind::BondReplacement)
-    ) && !draft.choices.is_empty()
-    {
+    draft.turn_to(DraftKind::Bond);
+    if draft.kind.is_some() {
         if economy.pending_payment.is_none() {
             return;
         }
         session.paused = true;
-        let kind = draft.kind.expect("matched an open bond draft");
-        spawn_draft_ui(
-            &mut commands,
-            &mut draft,
-            kind,
-            session.skill_rerolls,
-            *language,
-        );
-        return;
-    }
-    if draft.kind.is_some() {
+        draft::open(&mut commands, &mut draft);
         return;
     }
     let cost = bond_cost(&session, &encounters);
@@ -437,7 +339,6 @@ fn request_bond_draft(
         &mut draft,
         DraftKind::Bond,
         choices,
-        *language,
     );
 }
 
@@ -451,55 +352,37 @@ pub fn bond_cost(session: &GameSession, encounters: &EncounterState) -> u32 {
 
 /// Encounters are free; the bank is spent when a hand is opened and the hand
 /// stays open across "later" until an event is accepted. E or the HUD button
-/// opens it; autoplay opens it as soon as one is banked.
+/// opens it.
 fn request_encounter_draft(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
-    autoplay: Option<Res<Autoplay>>,
-    interactions: Query<&Interaction, (With<EncounterButton>, Changed<Interaction>)>,
+    taps: Query<&Tap, With<EncounterButton>>,
     mut session: ResMut<GameSession>,
     build: Res<PlayerBuild>,
     mut draft: ResMut<DraftState>,
     mut encounters: ResMut<EncounterState>,
     mut rng: ResMut<RunRng>,
-    language: Res<GameLanguage>,
     mut continuation: ResMut<DraftContinuation>,
 ) {
     if session.finished || session.paused || session.save_active || draft.root.is_some() {
         return;
     }
-    let manual = keyboard.just_pressed(KeyCode::KeyE)
-        || interactions
-            .iter()
-            .any(|interaction| *interaction == Interaction::Pressed);
-    let pressed = continuation.queued == Some(DraftKind::Encounter)
-        || keyboard.just_pressed(KeyCode::KeyE)
-        || interactions
-            .iter()
-            .any(|interaction| *interaction == Interaction::Pressed)
-        || (autoplay.is_some() && (encounters.banked > 0 || encounters.pending()));
+    let manual = keyboard.just_pressed(KeyCode::KeyE) || taps.iter().any(|tap| tap.0);
+    let pressed = continuation.queued == Some(DraftKind::Encounter) || manual;
     if !pressed {
         return;
     }
     continuation.queued = None;
-    if manual || autoplay.is_some() {
+    if manual {
         continuation.enabled = true;
     }
-    if draft.kind == Some(DraftKind::Encounter) && !draft.choices.is_empty() {
+    draft.turn_to(DraftKind::Encounter);
+    if draft.kind.is_some() {
         if !encounters.pending() {
             return;
         }
         session.paused = true;
-        spawn_draft_ui(
-            &mut commands,
-            &mut draft,
-            DraftKind::Encounter,
-            session.skill_rerolls,
-            *language,
-        );
-        return;
-    }
-    if draft.kind.is_some() {
+        draft::open(&mut commands, &mut draft);
         return;
     }
     let Some(hand) = encounters.open_hand(&mut rng, &build) else {
@@ -512,7 +395,6 @@ fn request_encounter_draft(
         &mut draft,
         DraftKind::Encounter,
         hand.into_iter().map(DraftChoice::Encounter).collect(),
-        *language,
     );
 }
 
@@ -522,14 +404,12 @@ fn open_draft(
     draft: &mut DraftState,
     kind: DraftKind,
     choices: Vec<DraftChoice>,
-    language: GameLanguage,
 ) {
     session.paused = true;
     draft.choices = choices;
     draft.kind = Some(kind);
     draft.pending_bond_replacement = None;
-    draft.opened_for = 0.0;
-    spawn_draft_ui(commands, draft, kind, session.skill_rerolls, language);
+    draft::open(commands, draft);
 }
 
 fn pick_skill_choices(
@@ -1003,112 +883,47 @@ fn tags_match_preference(tags: &[Tag], selected: &SelectedHero, build: &PlayerBu
     })
 }
 
-#[derive(Default)]
-struct DraftTouchChoice {
-    pending: Option<(u64, Entity, usize, Vec2)>,
-    dragged: bool,
-}
-
-impl DraftTouchChoice {
-    fn release_choice(
-        &mut self,
-        root: Entity,
-        pressed: Option<usize>,
-        touches: &Touches,
-    ) -> Option<usize> {
-        if let Some(touch) = touches.iter_just_pressed().next() {
-            self.pending = pressed.map(|index| (touch.id(), root, index, touch.position()));
-            self.dragged = false;
-        }
-        let (id, pending_root, index, start) = self.pending?;
-        if pending_root != root || touches.just_canceled(id) {
-            self.pending = None;
-            self.dragged = false;
-            return None;
-        }
-        if let Some(touch) = touches.get_pressed(id) {
-            self.dragged |= touch.position().distance(start) > 10.0;
-        }
-        if let Some(touch) = touches.iter_just_released().find(|touch| touch.id() == id) {
-            let accepted = !self.dragged && touch.position().distance(start) <= 10.0;
-            self.pending = None;
-            if !accepted {
-                return None;
-            }
-            Some(index)
-        } else {
-            if touches.get_pressed(id).is_none() {
-                self.pending = None;
-                self.dragged = false;
-            }
-            None
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn handle_draft_buttons(
     mut commands: Commands,
-    interactions: Query<(&Interaction, &DraftButton), Changed<Interaction>>,
-    galleries: Query<&Node, With<presentation::BuildGallery>>,
-    pointer: (
-        Local<DraftTouchChoice>,
-        Option<Res<ButtonInput<MouseButton>>>,
-        Res<Touches>,
-    ),
-    mut preview: ResMut<BuildPreview>,
+    cards: Query<(&Tap, &DraftButton)>,
+    takes: Query<&Tap, With<TakeButton>>,
+    scheme: Res<super::ControlScheme>,
+    mut picked: ResMut<Picked>,
     mut session: ResMut<GameSession>,
     mut build: ResMut<PlayerBuild>,
     mut draft: ResMut<DraftState>,
     mut skill_economy: ResMut<SkillEconomy>,
     mut bond_economy: ResMut<BondEconomy>,
-    language: Res<GameLanguage>,
     mut recruitment: ResMut<RecruitmentProgress>,
     mut evolution: ResMut<SkillEvolution>,
     mut encounters: ResMut<EncounterState>,
     mut vitals: ResMut<HeroVitals>,
     mut rng: ResMut<RunRng>,
 ) {
-    let (mut gesture, mouse, touches) = pointer;
     if draft.root.is_none() {
         return;
     }
-    let scrolling = galleries
+    let tapped = cards
         .iter()
-        .any(|node| node.overflow.y == OverflowAxis::Scroll);
-    let pressed = interactions.iter().find_map(|(interaction, button)| {
-        (*interaction == Interaction::Pressed && button.0 < draft.choices.len()).then_some(button.0)
-    });
-    let index = if scrolling
-        && (gesture.pending.is_some()
-            || touches.iter().next().is_some()
-            || touches.iter_just_released().next().is_some())
-    {
-        let Some(index) = gesture.release_choice(draft.root.unwrap(), pressed, &touches) else {
-            return;
-        };
-        index
-    } else {
-        gesture.pending = None;
-        gesture.dragged = false;
-        let held_pointer = mouse
-            .as_deref()
-            .is_some_and(|mouse| mouse.pressed(MouseButton::Left))
-            || touches.iter().next().is_some();
-        let fresh_pointer = mouse
-            .as_deref()
-            .is_some_and(|mouse| mouse.just_pressed(MouseButton::Left))
-            || touches.iter_just_pressed().next().is_some();
-        if held_pointer && !fresh_pointer {
-            return;
+        .find(|(tap, card)| tap.0 && card.0 < draft.choices.len())
+        .map(|(_, card)| card.0);
+    // a finger covers what it touches: its first tap picks a card up, the second one takes it
+    let index = if scheme.touch() {
+        match tapped {
+            Some(index) if picked.0 != Some(index) => {
+                picked.0 = Some(index);
+                None
+            }
+            Some(index) => Some(index),
+            None => picked.0.filter(|_| takes.iter().any(|tap| tap.0)),
         }
-        let Some(index) = pressed else {
-            return;
-        };
-        index
+    } else {
+        tapped
     };
-    preview.index = Some(index);
-    preview.root = draft.root;
+    let Some(index) = index else {
+        return;
+    };
     choose(
         index,
         &mut commands,
@@ -1117,7 +932,6 @@ fn handle_draft_buttons(
         &mut draft,
         &mut skill_economy,
         &mut bond_economy,
-        *language,
         &mut recruitment,
         &mut evolution,
         &mut encounters,
@@ -1128,7 +942,7 @@ fn handle_draft_buttons(
 
 fn handle_draft_actions(
     mut commands: Commands,
-    interactions: Query<(&Interaction, &DraftActionButton), Changed<Interaction>>,
+    taps: Query<(&Tap, &DraftActionButton)>,
     mut session: ResMut<GameSession>,
     build: Res<PlayerBuild>,
     mut draft: ResMut<DraftState>,
@@ -1137,88 +951,69 @@ fn handle_draft_actions(
     mut rng: ResMut<RunRng>,
     selected: Res<SelectedHero>,
     mut drought: ResMut<DraftAntiDrought>,
-    language: Res<GameLanguage>,
     evolution: Res<SkillEvolution>,
 ) {
-    for (interaction, button) in &interactions {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
-        let Some(kind) = draft.kind else {
-            return;
-        };
-        match button.0 {
-            DraftAction::Refresh => {
-                if session.skill_rerolls == 0
-                    || matches!(kind, DraftKind::BondReplacement | DraftKind::Encounter)
-                {
-                    return;
-                }
-                let choices = match kind {
-                    DraftKind::Skill => pick_skill_choices(
-                        &mut rng,
-                        session.level,
-                        session.elapsed,
-                        &build,
-                        &selected,
-                        &mut drought,
-                        evolution.skill_capacity(),
-                    ),
-                    DraftKind::Bond => pick_bond_choices_at(
-                        &mut rng,
-                        &build,
-                        &selected,
-                        &mut drought,
-                        None,
-                        &session,
-                    ),
-                    DraftKind::BondReplacement | DraftKind::Encounter => return,
-                };
-                let choices = if kind == DraftKind::Skill {
-                    late_skill_choices(choices, &build, &evolution, &mut rng)
-                } else {
-                    choices
-                };
-                if choices.is_empty() {
-                    return;
-                }
-                session.skill_rerolls -= 1;
-                draft.choices = choices;
-                if let Some(root) = draft.root.take() {
-                    commands.entity(root).despawn();
-                }
-                spawn_draft_ui(
-                    &mut commands,
-                    &mut draft,
-                    kind,
-                    session.skill_rerolls,
-                    *language,
-                );
+    let (Some((_, button)), Some(kind)) = (taps.iter().find(|(tap, _)| tap.0), draft.kind) else {
+        return;
+    };
+    match button.0 {
+        DraftAction::Refresh => {
+            if session.skill_rerolls == 0
+                || matches!(kind, DraftKind::BondReplacement | DraftKind::Encounter)
+            {
+                return;
             }
-            DraftAction::Abandon => {
-                if kind == DraftKind::Encounter {
-                    return;
+            let choices = match kind {
+                DraftKind::Skill => pick_skill_choices(
+                    &mut rng,
+                    session.level,
+                    session.elapsed,
+                    &build,
+                    &selected,
+                    &mut drought,
+                    evolution.skill_capacity(),
+                ),
+                DraftKind::Bond => {
+                    pick_bond_choices_at(&mut rng, &build, &selected, &mut drought, None, &session)
                 }
+                DraftKind::BondReplacement | DraftKind::Encounter => return,
+            };
+            let choices = if kind == DraftKind::Skill {
+                late_skill_choices(choices, &build, &evolution, &mut rng)
+            } else {
+                choices
+            };
+            if choices.is_empty() {
+                return;
+            }
+            session.skill_rerolls -= 1;
+            draft.choices = choices;
+            if let Some(root) = draft.root.take() {
+                commands.entity(root).despawn();
+            }
+            draft::open(&mut commands, &mut draft);
+        }
+        DraftAction::Abandon => {
+            if kind == DraftKind::Encounter {
+                return;
+            }
+            stop_draft_continuation(&mut commands);
+            session.skill_rerolls = session.skill_rerolls.saturating_add(1);
+            clear_draft(
+                &mut commands,
+                &mut session,
+                &mut draft,
+                &mut skill_economy,
+                &mut bond_economy,
+            );
+        }
+        DraftAction::Later => {
+            if let Some(root) = draft.root.take() {
                 stop_draft_continuation(&mut commands);
-                session.skill_rerolls = session.skill_rerolls.saturating_add(1);
-                clear_draft(
-                    &mut commands,
-                    &mut session,
-                    &mut draft,
-                    &mut skill_economy,
-                    &mut bond_economy,
-                );
+                commands.entity(root).despawn();
             }
-            DraftAction::Later => {
-                if let Some(root) = draft.root.take() {
-                    stop_draft_continuation(&mut commands);
-                    commands.entity(root).despawn();
-                }
-                draft.opened_for = 0.0;
-                session.paused = false;
-            }
+            session.paused = false;
         }
-        break;
     }
 }
 
@@ -1233,13 +1028,11 @@ fn stop_draft_continuation(commands: &mut Commands) {
 fn handle_draft_keys(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
-    mut preview: ResMut<BuildPreview>,
     mut session: ResMut<GameSession>,
     mut build: ResMut<PlayerBuild>,
     mut draft: ResMut<DraftState>,
     mut skill_economy: ResMut<SkillEconomy>,
     mut bond_economy: ResMut<BondEconomy>,
-    language: Res<GameLanguage>,
     mut recruitment: ResMut<RecruitmentProgress>,
     mut evolution: ResMut<SkillEvolution>,
     mut encounters: ResMut<EncounterState>,
@@ -1249,27 +1042,8 @@ fn handle_draft_keys(
     if draft.root.is_none() {
         return;
     }
-    let choice = if keyboard.just_pressed(KeyCode::Digit1) {
-        Some(0)
-    } else if keyboard.just_pressed(KeyCode::Digit2) {
-        Some(1)
-    } else if keyboard.just_pressed(KeyCode::Digit3) {
-        Some(2)
-    } else if keyboard.just_pressed(KeyCode::Digit4) {
-        Some(3)
-    } else if keyboard.just_pressed(KeyCode::Digit5) {
-        Some(4)
-    } else if keyboard.just_pressed(KeyCode::Digit6) {
-        Some(5)
-    } else if keyboard.just_pressed(KeyCode::Digit7) {
-        Some(6)
-    } else {
-        None
-    };
-    if let Some(index) = choice.filter(|index| *index < draft.choices.len())
-        && preview.root == draft.root
-    {
-        preview.index = Some(index);
+    let choice = super::kit::number_pressed(&keyboard);
+    if let Some(index) = choice.filter(|index| *index < draft.choices.len()) {
         choose(
             index,
             &mut commands,
@@ -1278,70 +1052,6 @@ fn handle_draft_keys(
             &mut draft,
             &mut skill_economy,
             &mut bond_economy,
-            *language,
-            &mut recruitment,
-            &mut evolution,
-            &mut encounters,
-            &mut vitals,
-            &mut rng,
-        );
-    }
-}
-
-fn autoplay_draft(
-    mut commands: Commands,
-    time: Res<Time>,
-    autoplay: Option<Res<Autoplay>>,
-    mut session: ResMut<GameSession>,
-    mut build: ResMut<PlayerBuild>,
-    mut draft: ResMut<DraftState>,
-    mut skill_economy: ResMut<SkillEconomy>,
-    mut bond_economy: ResMut<BondEconomy>,
-    language: Res<GameLanguage>,
-    mut recruitment: ResMut<RecruitmentProgress>,
-    mut evolution: ResMut<SkillEvolution>,
-    mut encounters: ResMut<EncounterState>,
-    mut vitals: ResMut<HeroVitals>,
-    mut rng: ResMut<RunRng>,
-) {
-    if autoplay.is_none() || draft.root.is_none() {
-        return;
-    }
-    draft.opened_for += time.delta_secs();
-    if draft.opened_for >= 1.15 {
-        let index = if draft.kind == Some(DraftKind::Encounter) {
-            // The balance bot takes the first event it can afford.
-            draft
-                .choices
-                .iter()
-                .position(|choice| {
-                    matches!(choice, DraftChoice::Encounter(event) if event.affordable(&session))
-                })
-                .unwrap_or(0)
-        } else if draft.kind == Some(DraftKind::BondReplacement) {
-            draft
-                .choices
-                .iter()
-                .enumerate()
-                .filter_map(|(index, choice)| match choice {
-                    DraftChoice::ReplaceBond(bond) => Some((index, *bond)),
-                    _ => None,
-                })
-                .min_by_key(|(_, bond)| (build.bond(*bond), bond.index()))
-                .map(|(index, _)| index)
-                .unwrap_or(0)
-        } else {
-            session.level as usize % draft.choices.len().max(1)
-        };
-        choose(
-            index,
-            &mut commands,
-            &mut session,
-            &mut build,
-            &mut draft,
-            &mut skill_economy,
-            &mut bond_economy,
-            *language,
             &mut recruitment,
             &mut evolution,
             &mut encounters,
@@ -1359,7 +1069,6 @@ fn choose(
     draft: &mut DraftState,
     skill_economy: &mut SkillEconomy,
     bond_economy: &mut BondEconomy,
-    language: GameLanguage,
     recruitment: &mut RecruitmentProgress,
     evolution: &mut SkillEvolution,
     encounters: &mut EncounterState,
@@ -1427,15 +1136,7 @@ fn choose(
                 return;
             }
             if build.bond(card.family()) == 0 && build.active_bond_count() >= BOND_SLOT_LIMIT {
-                begin_bond_replacement(
-                    card,
-                    commands,
-                    session,
-                    build,
-                    draft,
-                    session.skill_rerolls,
-                    language,
-                );
+                begin_bond_replacement(card, commands, session, build, draft);
                 return;
             }
             recruitment.fruit_count = recruitment
@@ -1500,12 +1201,14 @@ fn clear_draft(
     if let Some(root) = draft.root.take() {
         commands.entity(root).despawn();
     }
+    match draft.kind {
+        Some(DraftKind::Skill) => skill_economy.pending_payment = None,
+        Some(DraftKind::Bond | DraftKind::BondReplacement) => bond_economy.pending_payment = None,
+        Some(DraftKind::Encounter) | None => {}
+    }
     draft.choices.clear();
     draft.kind = None;
     draft.pending_bond_replacement = None;
-    draft.opened_for = 0.0;
-    skill_economy.pending_payment = None;
-    bond_economy.pending_payment = None;
     session.paused = false;
 }
 
@@ -1515,8 +1218,6 @@ fn begin_bond_replacement(
     session: &mut GameSession,
     build: &PlayerBuild,
     draft: &mut DraftState,
-    rerolls: u32,
-    language: GameLanguage,
 ) {
     let choices: Vec<DraftChoice> = BondId::ALL
         .into_iter()
@@ -1534,14 +1235,7 @@ fn begin_bond_replacement(
     draft.choices = choices;
     draft.kind = Some(DraftKind::BondReplacement);
     draft.pending_bond_replacement = Some(new_bond);
-    draft.opened_for = 0.0;
-    spawn_draft_ui(
-        commands,
-        draft,
-        DraftKind::BondReplacement,
-        rerolls,
-        language,
-    );
+    draft::open(commands, draft);
 }
 
 fn replace_bond(
@@ -1663,7 +1357,7 @@ pub(crate) fn reset_run(world: &mut World) {
     world.insert_resource(SkillEconomy::default());
     world.insert_resource(BondEconomy::default());
     world.insert_resource(DraftAntiDrought::default());
-    world.insert_resource(BuildPreview::default());
+    world.insert_resource(Picked::default());
     world.insert_resource(DraftContinuation::default());
 }
 
@@ -1926,45 +1620,20 @@ mod tests {
         assert!(app.world().resource::<DraftState>().root.is_none());
     }
     #[test]
-    fn held_pointer_cannot_consume_a_new_draft_until_another_press() {
+    fn a_finger_picks_a_card_up_before_it_takes_it() {
         let mut app = test_app();
-        app.init_resource::<ButtonInput<MouseButton>>();
-        app.world_mut().resource_mut::<GameSession>().skill_points = 2;
-        tap_g(&mut app);
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
-        press_choice(&mut app, 0);
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .clear();
+        app.insert_resource(crate::game::ControlScheme::Touch);
+        app.world_mut().resource_mut::<GameSession>().skill_points = 1;
         tap_g(&mut app);
         let before = app.world().resource::<PlayerBuild>().skills;
+        for card in [0, 1] {
+            press_choice(&mut app, card);
+            assert_eq!(app.world().resource::<Picked>().0, Some(card));
+            assert_eq!(app.world().resource::<PlayerBuild>().skills, before);
+        }
         press_choice(&mut app, 1);
-        assert_eq!(app.world().resource::<PlayerBuild>().skills, before);
-        assert!(app.world().resource::<DraftState>().root.is_some());
-        app.update();
-        assert_eq!(app.world().resource::<PlayerBuild>().skills, before);
-        let button = {
-            let world = app.world_mut();
-            let mut cards = world.query::<(Entity, &DraftButton)>();
-            cards
-                .iter(world)
-                .find(|(_, button)| button.0 == 1)
-                .unwrap()
-                .0
-        };
-        app.world_mut().entity_mut(button).insert(Interaction::None);
-        app.update();
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Left);
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
-        press_choice(&mut app, 1);
-        assert!(app.world().resource::<DraftState>().root.is_none());
         assert_ne!(app.world().resource::<PlayerBuild>().skills, before);
+        assert!(app.world().resource::<DraftState>().root.is_none());
     }
 
     #[test]
@@ -2091,10 +1760,16 @@ mod tests {
                 .find_map(|(entity, action)| (action.0 == wanted).then_some(entity))
                 .expect("requested draft action")
         };
-        app.world_mut()
-            .entity_mut(entity)
-            .insert(Interaction::Pressed);
+        tap(app, entity);
+    }
+
+    /// One press of a button, from finger down to finger up.
+    pub(super) fn tap(app: &mut App, button: Entity) {
+        app.world_mut().entity_mut(button).insert(Tap(true));
         app.update();
+        if let Ok(mut button) = app.world_mut().get_entity_mut(button) {
+            button.insert(Tap(false));
+        }
     }
 
     fn press_first_choice(app: &mut App) {
@@ -2110,10 +1785,7 @@ mod tests {
                 .find_map(|(entity, choice)| (choice.0 == wanted).then_some(entity))
                 .expect("requested draft choice")
         };
-        app.world_mut()
-            .entity_mut(entity)
-            .insert(Interaction::Pressed);
-        app.update();
+        tap(app, entity);
     }
 
     fn install_test_bond_draft(
@@ -2124,10 +1796,7 @@ mod tests {
     ) {
         let root = app.world_mut().spawn(DraftRoot).id();
         for (index, _) in choices.iter().enumerate() {
-            let button = app
-                .world_mut()
-                .spawn((DraftButton(index), Interaction::None))
-                .id();
+            let button = app.world_mut().spawn((DraftButton(index), Tap(false))).id();
             app.world_mut().entity_mut(root).add_child(button);
         }
         for action in [
@@ -2137,7 +1806,7 @@ mod tests {
         ] {
             let button = app
                 .world_mut()
-                .spawn((DraftActionButton(action), Interaction::None))
+                .spawn((DraftActionButton(action), Tap(false)))
                 .id();
             app.world_mut().entity_mut(root).add_child(button);
         }
@@ -2145,7 +1814,6 @@ mod tests {
             let mut draft = app.world_mut().resource_mut::<DraftState>();
             draft.choices = choices;
             draft.root = Some(root);
-            draft.opened_for = 0.0;
             draft.kind = Some(if replacement.is_some() {
                 DraftKind::BondReplacement
             } else {
@@ -2159,11 +1827,16 @@ mod tests {
         app.world_mut().resource_mut::<GameSession>().paused = true;
     }
 
-    fn finish_autoplay_draft_after_1_15_seconds(app: &mut App) {
-        let mut draft = app.world_mut().resource_mut::<DraftState>();
-        assert!(draft.root.is_some(), "autoplay needs an open draft");
-        draft.opened_for = 1.15;
+    /// Takes the first card on the table.
+    fn take_first(app: &mut App) {
+        assert!(app.world().resource::<DraftState>().root.is_some());
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Digit1);
         app.update();
+        let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        input.release(KeyCode::Digit1);
+        input.clear();
     }
 
     #[test]
@@ -2201,9 +1874,8 @@ mod tests {
     }
 
     #[test]
-    fn autoplay_at_four_seconds_spends_the_free_draw_before_gold() {
+    fn the_free_draw_is_spent_before_gold() {
         let mut app = test_app();
-        app.insert_resource(Autoplay);
         {
             let mut session = app.world_mut().resource_mut::<GameSession>();
             session.elapsed = 4.0;
@@ -2211,6 +1883,7 @@ mod tests {
         }
 
         app.update();
+        tap_g(&mut app);
 
         let session = app.world().resource::<GameSession>();
         assert_eq!(session.gold, 500);
@@ -2226,9 +1899,8 @@ mod tests {
     }
 
     #[test]
-    fn autoplay_finishes_free_then_pays_eighty_and_settles_each_draft_once() {
+    fn one_draw_follows_the_other_and_each_is_paid_once() {
         let mut app = test_app();
-        app.insert_resource(Autoplay);
         {
             let mut session = app.world_mut().resource_mut::<GameSession>();
             session.elapsed = 4.0;
@@ -2236,11 +1908,12 @@ mod tests {
         }
 
         app.update();
+        tap_g(&mut app);
         assert_eq!(
             app.world().resource::<SkillEconomy>().pending_payment,
             Some(SkillDrawPayment::Free)
         );
-        finish_autoplay_draft_after_1_15_seconds(&mut app);
+        take_first(&mut app);
         assert!(
             app.world()
                 .resource::<SkillEconomy>()
@@ -2256,7 +1929,7 @@ mod tests {
         assert_eq!(economy.paid_draws, 1);
         assert_eq!(economy.pending_payment, Some(SkillDrawPayment::Gold(80)));
 
-        finish_autoplay_draft_after_1_15_seconds(&mut app);
+        take_first(&mut app);
         app.update();
         app.update();
         let economy = app.world().resource::<SkillEconomy>();
@@ -2267,9 +1940,8 @@ mod tests {
     }
 
     #[test]
-    fn autoplay_obeys_eighty_then_ninety_five_costs_and_later_never_recharges() {
+    fn draws_cost_eighty_then_ninety_five_and_later_never_charges_again() {
         let mut app = test_app();
-        app.insert_resource(Autoplay);
         {
             let mut session = app.world_mut().resource_mut::<GameSession>();
             session.elapsed = 4.0;
@@ -2277,24 +1949,25 @@ mod tests {
         }
 
         app.update();
-        finish_autoplay_draft_after_1_15_seconds(&mut app);
+        tap_g(&mut app);
+        take_first(&mut app);
         app.update();
         assert_eq!(app.world().resource::<GameSession>().gold, 79);
         assert_eq!(app.world().resource::<SkillEconomy>().paid_draws, 0);
         assert!(app.world().resource::<DraftState>().kind.is_none());
 
         app.world_mut().resource_mut::<GameSession>().gold = 80;
-        app.update();
+        tap_g(&mut app);
         assert_eq!(app.world().resource::<GameSession>().gold, 0);
         assert_eq!(app.world().resource::<SkillEconomy>().paid_draws, 1);
         assert_eq!(
             app.world().resource::<SkillEconomy>().pending_payment,
             Some(SkillDrawPayment::Gold(80))
         );
-        finish_autoplay_draft_after_1_15_seconds(&mut app);
+        take_first(&mut app);
 
         app.world_mut().resource_mut::<GameSession>().gold = 95;
-        app.update();
+        tap_g(&mut app);
         assert_eq!(app.world().resource::<GameSession>().gold, 0);
         assert_eq!(app.world().resource::<SkillEconomy>().paid_draws, 2);
         assert_eq!(
@@ -2322,7 +1995,7 @@ mod tests {
             Some(SkillDrawPayment::Gold(95))
         );
 
-        finish_autoplay_draft_after_1_15_seconds(&mut app);
+        take_first(&mut app);
         app.update();
         assert_eq!(app.world().resource::<SkillEconomy>().paid_draws, 2);
         assert!(
@@ -2332,6 +2005,36 @@ mod tests {
                 .is_none()
         );
         assert_eq!(app.world().resource::<GameSession>().gold, 0);
+    }
+
+    #[test]
+    fn hands_put_off_wait_side_by_side() {
+        let mut app = test_app();
+        let mut session = app.world_mut().resource_mut::<GameSession>();
+        (session.gold, session.wood, session.elapsed) = (400, 400, 30.0);
+        let hand = |app: &App| app.world().resource::<DraftState>().choices.clone();
+        tap_g(&mut app);
+        let skills = hand(&app);
+        press_action(&mut app, DraftAction::Later);
+        tap_f(&mut app);
+        let bonds = hand(&app);
+        assert!(matches!(bonds[0], DraftChoice::Bond(_)), "{bonds:?}");
+        press_action(&mut app, DraftAction::Later);
+        let draft = app.world().resource::<DraftState>();
+        assert!(draft.waits(DraftKind::Skill) && draft.waits(DraftKind::Bond));
+        let paid = app.world().resource::<GameSession>().gold;
+
+        tap_g(&mut app);
+        assert_eq!(hand(&app), skills);
+        assert_eq!(app.world().resource::<GameSession>().gold, paid);
+        press_action(&mut app, DraftAction::Abandon);
+        let draft = app.world().resource::<DraftState>();
+        assert!(!draft.waits(DraftKind::Skill) && draft.waits(DraftKind::Bond));
+
+        tap_f(&mut app);
+        assert_eq!(hand(&app), bonds);
+        take_first(&mut app);
+        assert!(!app.world().resource::<DraftState>().waits(DraftKind::Bond));
     }
 
     #[test]
@@ -2801,10 +2504,8 @@ mod tests {
         assert!(choices.iter().any(|c|matches!(c,DraftChoice::Bond(card) if card.family()==BondId::Ascension && !build.owns_bond_card(*card))));
     }
 
-    fn autoplay_bond_app(elapsed: f32, wood: u32) -> App {
+    fn bond_app(elapsed: f32, wood: u32) -> App {
         let mut app = test_app();
-        app.insert_resource(Autoplay);
-        // Keep the automatic G draft out of the way: no free point and no gold.
         app.world_mut()
             .resource_mut::<SkillEconomy>()
             .first_free_granted = true;
@@ -2816,10 +2517,11 @@ mod tests {
     }
 
     #[test]
-    fn autoplay_draws_bonds_back_to_back_whenever_it_can_pay() {
-        let mut app = autoplay_bond_app(FIRST_AUTO_BOND_AT, 25);
+    fn bonds_follow_one_another_while_they_can_be_paid() {
+        let mut app = bond_app(FIRST_FREE_BOND_AT, 25);
 
         app.update();
+        tap_f(&mut app);
         assert_eq!(
             app.world().resource::<BondEconomy>().pending_payment,
             Some(BondDrawPayment::Free)
@@ -2834,12 +2536,12 @@ mod tests {
 
         // Chosen cards may grant wood, so each step funds exactly one draw.
         for (paid_draws, price) in [(1, 10), (2, 15)] {
-            finish_autoplay_draft_after_1_15_seconds(&mut app);
+            take_first(&mut app);
             app.world_mut().resource_mut::<GameSession>().wood = price;
             app.update();
             let session = app.world().resource::<GameSession>();
             assert_eq!(
-                session.elapsed, FIRST_AUTO_BOND_AT,
+                session.elapsed, FIRST_FREE_BOND_AT,
                 "no waiting between draws"
             );
             assert_eq!((session.wood, session.bond_draws), (0, paid_draws));
@@ -2849,7 +2551,7 @@ mod tests {
             );
         }
 
-        finish_autoplay_draft_after_1_15_seconds(&mut app);
+        take_first(&mut app);
         app.world_mut().resource_mut::<GameSession>().wood = 19;
         app.update();
         app.update();
@@ -2861,42 +2563,6 @@ mod tests {
                 .pending_payment
                 .is_none(),
             "a draw that cannot be paid for must not open"
-        );
-    }
-
-    #[test]
-    fn autoplay_waits_for_eighteen_seconds_before_its_first_bond_draw() {
-        assert_eq!(FIRST_FREE_BOND_AT, 12.0);
-        assert_eq!(FIRST_AUTO_BOND_AT, 18.0);
-        let mut app = autoplay_bond_app(FIRST_AUTO_BOND_AT - 0.1, 100);
-        app.update();
-        assert!(app.world().resource::<BondEconomy>().free_draw_available);
-        assert!(app.world().resource::<DraftState>().kind.is_none());
-
-        app.world_mut().resource_mut::<GameSession>().elapsed = FIRST_AUTO_BOND_AT;
-        app.update();
-        assert_eq!(
-            app.world().resource::<DraftState>().kind,
-            Some(DraftKind::Bond)
-        );
-    }
-
-    #[test]
-    fn autoplay_leaves_bonds_alone_when_auto_bond_draws_is_off() {
-        let mut app = autoplay_bond_app(300.0, 100);
-        app.world_mut()
-            .resource_mut::<GameSession>()
-            .auto_bond_draws = false;
-        app.update();
-        app.update();
-        assert!(app.world().resource::<DraftState>().kind.is_none());
-        assert_eq!(app.world().resource::<GameSession>().wood, 100);
-
-        tap_f(&mut app);
-        assert_eq!(
-            app.world().resource::<DraftState>().kind,
-            Some(DraftKind::Bond),
-            "manual F still works"
         );
     }
 
@@ -3123,10 +2789,7 @@ mod tests {
                 .find_map(|(entity, action)| (action.0 == DraftAction::Later).then_some(entity))
                 .expect("choose later button")
         };
-        app.world_mut()
-            .entity_mut(later)
-            .insert(Interaction::Pressed);
-        app.update();
+        tap(&mut app, later);
         assert!(!app.world().resource::<GameSession>().paused);
         assert!(app.world().resource::<DraftState>().root.is_none());
         assert_eq!(
@@ -3147,10 +2810,7 @@ mod tests {
                 .find_map(|(entity, choice)| (choice.0 == 0).then_some(entity))
                 .expect("first skill choice")
         };
-        app.world_mut()
-            .entity_mut(first_choice)
-            .insert(Interaction::Pressed);
-        app.update();
+        tap(&mut app, first_choice);
         assert!(
             app.world()
                 .resource::<SkillEconomy>()
@@ -3374,10 +3034,7 @@ mod tests {
             .reset_all();
         let action = app
             .world_mut()
-            .spawn((
-                DraftActionButton(DraftAction::Abandon),
-                Interaction::Pressed,
-            ))
+            .spawn((DraftActionButton(DraftAction::Abandon), Tap(true)))
             .id();
         app.update();
         assert!(app.world().resource::<DraftContinuation>().enabled);

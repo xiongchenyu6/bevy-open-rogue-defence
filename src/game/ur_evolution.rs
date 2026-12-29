@@ -43,7 +43,7 @@ pub fn name(language: GameLanguage, skill: SkillId, path: UrEvolutionPath) -> &'
     let (en, zh) = labels[path.index()];
     language.pick(en, zh)
 }
-pub fn description(language: GameLanguage, skill: SkillId, path: UrEvolutionPath) -> String {
+pub fn sentence(language: GameLanguage, skill: SkillId, path: UrEvolutionPath) -> &'static str {
     let effects = match skill.0 {
         26 => [
             (
@@ -104,13 +104,5 @@ pub fn description(language: GameLanguage, skill: SkillId, path: UrEvolutionPath
         _ => [("", ""), ("", ""), ("", "")],
     };
     let (en, zh) = effects[path.index()];
-    format!(
-        "{}\n{}\n{}",
-        name(language, skill, path),
-        language.pick(en, zh),
-        language.pick(
-            "Choose one route for this run. Hero absorption preserves it.",
-            "本局选择一条路线，英雄吞噬保留此进化。"
-        )
-    )
+    language.pick(en, zh)
 }
