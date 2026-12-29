@@ -1,7 +1,7 @@
 """Figure files of the game: one binary with mesh, skeleton and clips, one webp skin (see src/game/figures/file.rs for the reader).
 
 fig.py clips <library.glb>[,<another.glb>] <out.fig> name[*2][+name..][=as][:loop][@contact]...   shared clips; a + joins two, *2 makes the movement twice as large; contact is the moment of the blow in seconds, @auto finds the fastest moment of a hand
-fig.py figure <name> <body.glb> <outdir> [--skin body.webp] [--size 768] [--glow ff7a20[:hue reach[:x,y,z,radius]]]... [--lift 1.3] [--arms <dir of weapons.py>] [--weapon storm_rod hand_r]... [--clips name[:loop][@contact] ...]
+fig.py figure <name> <body.glb> <outdir> [--skin body.webp] [--size 768] [--glow ff7a20[:hue reach[:x,y,z,radius]]]... [--lift 1.3] [--grade 1c1018,7d3a22,f2a65a[:.6]] [--eyes ffb040[:x,y,z,radius]] [--arms <dir of weapons.py>] [--weapon storm_rod hand_r]... [--clips name[:loop][@contact] ...]
 Strong colours of that hue shine by themselves (only within the radius of a point, if one is given); the skin's alpha is 0 there.
 A figure without own clips plays the shared human ones. Model axes: y up, facing +z, metres."""
 import argparse, json, os, struct, sys
@@ -95,11 +95,30 @@ def shining(page, places, glow):
     on = cv2.GaussianBlur(on.astype(np.float32), (0, 0), .8); print("GLOW", round(float((on > .5).mean() * 100), 2), "% of the skin"); return on
 
 
+def grade(image, spec):
+    """another palette for a drab skin: dark,middle,bright[:share]; what is left of its own colours gets stronger"""
+    stops, share = (spec.split(":") + [".6"])[:2]; stops = np.array([[int(c[i:i + 2], 16) / 255 for i in (4, 2, 0)] for c in stops.split(",")]); x = image[..., :3] / 255; light = x @ [.11, .59, .30]; low, high = np.percentile(light, (4, 97)); t = np.clip((light - low) / (high - low), 0, 1) ** 1.25
+    ramp = np.dstack([np.interp(t, (0, .45, 1), stops[:, k]) for k in range(3)]); own = (ramp @ [.11, .59, .30])[..., None] + (x - light[..., None]) * 2.2
+    return np.uint8(np.round(255 * np.clip(ramp * float(share) + own * (1 - float(share)), 0, 1)))
+
+
+def eyes(spec, body, head, at, front, page, places, solid):
+    """two lights in the face: colour[:x,y,z,radius of the left one], else where people have them"""
+    import cv2
+    colour, given = (spec.split(":") + [""])[:2]
+    if given: x, y, z, r = map(float, given.split(","))
+    else:
+        mine = body["P"][(body["W"] * (body["J"] == head)).sum(1) > .6]; wide = np.quantile(mine[:, 0], .95) - np.quantile(mine[:, 0], .05); x, y, r = .21 * wide, at[1] + .5 * wide, .17 * wide; face = mine[(np.abs(mine[:, 0]) < .4 * wide) & (np.abs(mine[:, 1] - y) < .2 * wide)]; z = front * np.quantile(front * face[:, 2], .97)
+    far = np.minimum(*(np.linalg.norm((np.nan_to_num(places, nan=99) - [side * x, y, z]) * [1, 1.35, .5], axis=2) for side in (1, -1))); on = cv2.GaussianBlur(np.clip((1.25 * r - far) / (.5 * r), 0, 1).astype(np.float32), (0, 0), .8)
+    page[:] = np.round(page * (1 - on[..., None]) + np.array([int(colour[i:i + 2], 16) for i in (4, 2, 0)]) * on[..., None]); solid[:] = np.minimum(solid, (1 - on) * 255); print("EYES", [round(float(v), 3) for v in (x, y, z, r)], round(float((on > .5).sum())), "texels")
+
+
 def figure(a):
     import cv2
     import chart
-    s = Glb(a.body).skin(); o = order(s); names = [s["names"][i] for i in o]; parent = [o.index(s["parent"][i]) if s["parent"][i] >= 0 else -1 for i in o]; rest = [s["rest"][i] for i in o]; inv = s["inv"][o]; back = np.argsort(o); tips = []
+    s = Glb(a.body).skin(); o = order(s); names = [s["names"][i] for i in o]; parent = [o.index(s["parent"][i]) if s["parent"][i] >= 0 else -1 for i in o]; rest = [s["rest"][i] for i in o]; inv = s["inv"][o]; back = np.argsort(o); tips = []; world = np.linalg.inv(inv)[:, :3, 3]
     parts = [dict(P=s["P"], N=s["N"], U=s["U"], F=s["F"], J=back[s["J"]], W=s["W"] / s["W"].sum(1, keepdims=True), image=cv2.imread(a.skin or os.path.splitext(a.body)[0] + ".webp"))]
+    if a.grade: parts[0]["image"] = grade(parts[0]["image"], a.grade)
     for k, (weapon, hand) in enumerate(a.weapon):
         g = Glb(f"{a.arms}/{weapon}.glb"); w = g.mesh(); far = w["P"] @ g.world(next(i for i, x in enumerate(g.nodes) if "mesh" in x))[:3, 2]; h = names.index(hand); bone = len(names); names.append(f"weapon{k}"); parent.append(h); rest.append((np.array([0, 0, 0, 1.]), np.zeros(3), np.ones(3))); at = np.linalg.inv(inv[h]); inv = np.concatenate([inv, inv[h][None]]); n = len(w["P"])
         parts.append(dict(P=w["P"] @ at[:3, :3].T + at[:3, 3], N=w["N"] @ at[:3, :3].T, U=w["U"], F=w["F"], J=np.tile([bone, 0, 0, 0], (n, 1)), W=np.tile([1., 0, 0, 0], (n, 1)), image=cv2.imread(f"{a.arms}/{weapon}.png"), sharp=True)); tips.append([bone, [round(float(v), 4) for v in w["P"][far >= np.quantile(far, .985)].mean(0)]])
@@ -107,6 +126,7 @@ def figure(a):
     m, page, places = chart.page(parts, a.size); P, N, U, J, W, F = (m[k] for k in "PNUJWF"); solid = np.full(page.shape[:2], 255, np.uint8); top = float(s["P"][:, 1].max())
     for glow in a.glow or []: solid = np.minimum(solid, ((1 - shining(page, places, glow)) * 255).astype(np.uint8))
     lit = solid[..., None] / 255; page = np.uint8(np.round(255 * (page / 255) ** (1 / a.lift) * lit + page * (1 - lit)))
+    if a.eyes: head = names.index("head"); toe, heel = (names.index(k) if k in names else head for k in ("ball_l", "foot_l")); eyes(a.eyes, parts[0], head, world[head], -1 if world[toe][2] < world[heel][2] else 1, page, places, solid)
     cv2.imwrite(f"{a.outdir}/{a.name}.mips.webp", np.dstack([page, solid]), [cv2.IMWRITE_WEBP_QUALITY, 90])
     # places as shares of the farthest coordinate; the game adds the ink line around the figure by itself
     span = float(np.abs(P).max()); w8 = np.round(W * 255).astype(int); w8[:, 0] += 255 - w8.sum(1); assert len(P) < 65536
@@ -118,5 +138,5 @@ def figure(a):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); sub = ap.add_subparsers(dest="do"); c = sub.add_parser("clips"); c.add_argument("library"); c.add_argument("out"); c.add_argument("names", nargs="+")
-    f = sub.add_parser("figure"); f.add_argument("name"); f.add_argument("body"); f.add_argument("outdir"); f.add_argument("--skin"); f.add_argument("--size", type=int, default=768); f.add_argument("--glow", action="append"); f.add_argument("--lift", type=float, default=1, help="brighter (above 1) or darker (below 1) middle tones of what does not shine"); f.add_argument("--arms", default="weapons"); f.add_argument("--weapon", nargs=2, action="append", default=[]); f.add_argument("--clips", nargs="+"); f.add_argument("--mover", default="root")
+    f = sub.add_parser("figure"); f.add_argument("name"); f.add_argument("body"); f.add_argument("outdir"); f.add_argument("--skin"); f.add_argument("--size", type=int, default=768); f.add_argument("--glow", action="append"); f.add_argument("--lift", type=float, default=1, help="brighter (above 1) or darker (below 1) middle tones of what does not shine"); f.add_argument("--grade", help=grade.__doc__); f.add_argument("--eyes", help=eyes.__doc__); f.add_argument("--arms", default="weapons"); f.add_argument("--weapon", nargs=2, action="append", default=[]); f.add_argument("--clips", nargs="+"); f.add_argument("--mover", default="root")
     a = ap.parse_args(); globals()[a.do](a)
