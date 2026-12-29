@@ -47,7 +47,8 @@ def conquered(img, ids, names):
 
 def write(raw, out, whole, crops, box, light):
     """everything in the game's axes: x along the road, y up, z towards the viewer"""
-    meta = json.load(open(f"{raw}/place.json")); x0, y0, x1, y1 = box; light = dict(light); deep = light.pop("deep", None)
+    meta = json.load(open(f"{raw}/place.json")); x0, y0, x1, y1 = box; light = dict(light); deep, tone = light.pop("deep", None), light.pop("tone", 1)  # tone: a pale painting is darkened so that light and people stand out from it
+    whole, crops = (whole * tone).astype(np.uint8), {k: (v * tone).astype(np.uint8) for k, v in crops.items()}
     if deep: z = lambda state: np.load(f"{raw}/data.{state}.npz")["z"]; whole = sink(whole, z("whole"), deep); crops = {s: sink(c, z(s)[y0:y1, x0:x1], deep) for s, c in crops.items()}
     names = meta["objects"]["whole"]; whole = conquered(whole, np.load(f"{raw}/data.whole.npz")["ids"], names); webp(f"{out}/still.mips.webp", cv2.resize(whole, (1920, 1200), interpolation=cv2.INTER_AREA), 82)
     webp(f"{out}/plate.mips.webp", whole, 90); webp(f"{out}/gate.mips.webp", np.concatenate(list(crops.values())), 90); high, d = heights(raw, "whole", meta["objects"]["whole"]); h, w = high.shape[:2]; bw, bh = x1 - x0, y1 - y0; row = w // bw
