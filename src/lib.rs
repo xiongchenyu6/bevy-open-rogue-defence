@@ -43,7 +43,6 @@ pub fn build_app() -> App {
     game::demand_assets::install(&mut app);
     // one failed command is written down and does not end the battle; tests and tools stop at it
     app.set_error_handler(bevy::ecs::error::error)
-        .insert_resource(ClearColor(Color::srgb(0.015, 0.025, 0.045)))
         .insert_resource(game::RunSeed::new(run_seed))
         .insert_resource(game::RunRng::from_seed(run_seed))
         .insert_resource(language)

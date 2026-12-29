@@ -251,7 +251,7 @@ fn card(
             flex_basis: if shape == Shape::Tall { auto() } else { px(0) },
             flex_grow: 1.0,
             flex_shrink: if shape == Shape::Tall { 0.0 } else { 1.0 },
-            min_height: px(shape.pick(388, 258, 118)),
+            min_height: px(shape.pick(388, 258, 104)),
             flex_direction: if shape == Shape::Tall {
                 FlexDirection::Row
             } else {

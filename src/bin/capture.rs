@@ -464,28 +464,10 @@ impl Show {
     }
 
     fn measure(&mut self, seconds: f32) {
-        let count = (seconds / STEP) as usize;
-        let (mut own, mut whole) = (Vec::new(), Vec::new());
-        for _ in 0..count {
-            let start = Instant::now();
-            self.app.update();
-            own.push(start.elapsed().as_secs_f32() * 1e3);
-            offscreen::finish(&self.app);
-            whole.push(start.elapsed().as_secs_f32() * 1e3);
-        }
+        offscreen::measure(&mut self.app, (seconds / STEP) as usize);
         let world = self.app.world_mut();
         let foes = world.query::<&Enemy>().iter(world).count();
         let flying = world.resource::<Fx>().count();
-        for (what, mut times) in [("processor", own), ("with the card", whole)] {
-            times.sort_by(f32::total_cmp);
-            let at = |part: f32| times[((count - 1) as f32 * part) as usize];
-            println!(
-                "{what}: a frame takes {:.2} ms, 95 of 100 below {:.2}, the longest {:.2}",
-                at(0.5),
-                at(0.95),
-                at(1.0)
-            );
-        }
         println!("{foes} foes, {flying} motes and chips");
     }
 

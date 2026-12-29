@@ -12,7 +12,7 @@ use bevy::{
     window::{ExitCondition, PrimaryWindow},
     winit::WinitPlugin,
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Instant};
 
 /// Everything but the window system. The interface measures `window`, if there is one.
 pub fn plugins(window: Option<UVec2>) -> PluginGroupBuilder {
@@ -66,6 +66,28 @@ pub fn finish(app: &App) {
             timeout: None,
         })
         .expect("the graphics card answers");
+}
+
+/// Prints how long a frame takes, without and with the wait for the graphics card.
+pub fn measure(app: &mut App, count: usize) {
+    let (mut own, mut whole) = (Vec::new(), Vec::new());
+    for _ in 0..count {
+        let start = Instant::now();
+        app.update();
+        own.push(start.elapsed().as_secs_f32() * 1e3);
+        finish(app);
+        whole.push(start.elapsed().as_secs_f32() * 1e3);
+    }
+    for (what, mut times) in [("processor", own), ("with the card", whole)] {
+        times.sort_by(f32::total_cmp);
+        let at = |part: f32| times[((count - 1) as f32 * part) as usize];
+        println!(
+            "{what}: a frame takes {:.2} ms, 95 of 100 below {:.2}, the longest {:.2}",
+            at(0.5),
+            at(0.95),
+            at(1.0)
+        );
+    }
 }
 
 /// The next frame goes into a file.

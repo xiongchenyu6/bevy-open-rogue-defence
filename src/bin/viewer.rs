@@ -16,7 +16,7 @@ use std::{path::PathBuf, time::Duration};
 mod offscreen;
 
 const HELP: &str = "viewer OUTPUT_DIR SCENE FRAMES EVERY [WIDTHxHEIGHT] [X,Y,METRES] [CHAPTER]
-Saves every EVERY-th of FRAMES thirtieths of a second.
+Saves every EVERY-th of FRAMES thirtieths of a second and prints how long a frame takes.
 X,Y,METRES: middle of the view on the painting and how much of it is seen from top to bottom.
 Scenes: cast:NAME,NAME..  each goes through all of its moves
         fx                every element: scratch, blow, crushing blow, blast
@@ -309,4 +309,5 @@ fn main() {
     for _ in 0..8 {
         offscreen::draw(&mut app);
     }
+    offscreen::measure(&mut app, 120);
 }

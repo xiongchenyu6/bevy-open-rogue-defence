@@ -126,7 +126,8 @@ pub struct GamePlugin;
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
         hero_stats::install(app);
-        app.init_resource::<CraftingState>()
+        app.insert_resource(ClearColor(Color::srgb(0.015, 0.025, 0.045)))
+            .init_resource::<CraftingState>()
             .init_resource::<GameSession>()
             .init_resource::<PlayerBuild>()
             .init_resource::<SpawnDirector>()
