@@ -128,20 +128,20 @@ mod tests {
                 figure("bone_sentry", 1.0),
             ))
             .id();
-        // Published formula: base 18 + 11 per rank + 25% inherited summon power.
+        // (18 + 25% of the summon power), and half of it again for every further rank.
         // With zero attributes: spell power 20, attack 20, summon power 24.
         advance(&mut app);
         assert_eq!(app.world().get::<BoneSentry>(guard).unwrap().damage, 24.0);
         app.world_mut().resource_mut::<PlayerBuild>().skills[4] = 2;
         advance(&mut app);
-        assert_eq!(app.world().get::<BoneSentry>(guard).unwrap().damage, 35.0);
+        assert_eq!(app.world().get::<BoneSentry>(guard).unwrap().damage, 36.0);
         app.world_mut().resource_mut::<HeroVitals>().intelligence = 10.0;
         // Summon power is now 0.7 * 40 + 0.5 * 30 = 43.
         for _ in 0..10 {
             advance(&mut app);
         }
         let bone = app.world().get::<BoneSentry>(guard).unwrap();
-        assert_eq!(bone.damage, 39.75);
+        assert_eq!(bone.damage, 43.125);
         assert_eq!(bone.attack_remaining, 0.73);
         assert_eq!(
             app.world_mut()
@@ -153,7 +153,7 @@ mod tests {
         app.world_mut().resource_mut::<GameSession>().paused = true;
         app.world_mut().resource_mut::<PlayerBuild>().skills[4] = 3;
         advance(&mut app);
-        assert_eq!(app.world().get::<BoneSentry>(guard).unwrap().damage, 39.75);
+        assert_eq!(app.world().get::<BoneSentry>(guard).unwrap().damage, 43.125);
     }
 
     #[test]

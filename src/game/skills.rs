@@ -2807,17 +2807,21 @@ pub(crate) fn scaled_skill_damage(
     vitals: &HeroVitals,
     runtime: &SkillRuntime,
 ) -> f32 {
-    let power = SKILLS[index].effect.power;
-    let rank_value = rank.saturating_sub(1) as f32;
+    let power = SKILLS[index].power;
     let base_attack_damage = (build.attack_damage - runtime.triune.attack_bonus).max(1.0);
     ((power.base
-        + power.per_rank * rank_value
         + power.attack_ratio * base_attack_damage
         + power.spell_ratio * effective_spell_power(vitals, runtime)
         + power.summon_ratio * effective_summon_power(vitals, runtime))
     .max(1.0)
+        * rank_power(rank)
         * SKILLS[index].rarity.skill_power_multiplier())
         * triune_skill_multiplier(index, &runtime.triune)
+}
+
+/// Every rank adds half of what the skill does at its first.
+pub(crate) fn rank_power(rank: u8) -> f32 {
+    1.0 + 0.5 * f32::from(rank.saturating_sub(1))
 }
 
 pub(crate) fn ember_rebirth_health(max_health: f32) -> f32 {

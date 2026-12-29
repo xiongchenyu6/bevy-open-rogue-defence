@@ -299,7 +299,7 @@ impl Book<'_> {
     pub fn footnote(&self, skill: SkillId, rank: u8) -> String {
         let index = usize::from(skill.0);
         let pick = |en: &'static str, zh: &'static str| self.language.pick(en, zh);
-        let power = skill.definition().effect.power;
+        let power = skill.definition().power;
         let mut notes: Vec<String> = Vec::new();
         let grows: Vec<&str> = [
             (

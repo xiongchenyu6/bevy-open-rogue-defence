@@ -54,7 +54,10 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     let tint = textureLoad(rows, vec2(1, in.row), 0);
     let state = textureLoad(rows, vec2(2, in.row), 0);
     let edge = textureLoad(rows, vec2(3, in.row), 0);
-    let skin = textureSample(skin_map, skin_sampler, in.uv);
+    var skin = textureSample(skin_map, skin_sampler, in.uv);
+    // kin of somebody else: the same painting in other colours
+    let dye = textureLoad(rows, vec2(5, in.row), 0);
+    skin = vec4(mix(skin.rgb, dye.rgb * sqrt(dot(skin.rgb, vec3(0.30, 0.59, 0.11))) * 0.9, dye.w), skin.a);
     let burn = noise(in.world.xy * 7.0 + state.w * 31.0) * 0.65 + noise(in.world.zy * 19.0) * 0.35;
     if (burn < state.x * 1.05) { discard; }
     if (state.y > 0.0) {

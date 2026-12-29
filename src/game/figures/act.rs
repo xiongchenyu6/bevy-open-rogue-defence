@@ -535,9 +535,16 @@ impl Figure {
         world(model, binding, &pose, stand, &bends, skin);
         self.tip = here + Vec3::Y * self.tall * 0.55 + self.direction().extend(0.0).xzy() * 0.4;
         self.grip = self.tip;
-        if let Some((bone, at)) = model.tips.first() {
-            self.grip = skin[*bone].translation.into();
-            self.tip = skin[*bone].transform_point3(*at);
+        let ahead = self.direction();
+        let hands = model.tips.iter().map(|(bone, at)| {
+            let grip = Vec3::from(skin[*bone].translation);
+            (grip, skin[*bone].transform_point3(*at))
+        });
+        if let Some((grip, tip)) = hands.max_by(|(_, a), (_, b)| {
+            let far = |at: &Vec3| at.xz().dot(ahead);
+            far(a).total_cmp(&far(b))
+        }) {
+            (self.grip, self.tip) = (grip, tip);
         }
         for (matrix, bone) in skin.iter_mut().zip(&model.bones) {
             *matrix *= bone.inverse;

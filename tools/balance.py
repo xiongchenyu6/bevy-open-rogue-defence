@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plays many expeditions with `balance_sim` and tells how hard the gates are.
 
-balance.py run OUT.jsonl [--heroes all] [--chapters 0-5] [--seeds 1-3] [--shards ..] [--idle] [-j 10]
+balance.py run OUT.jsonl [--heroes all] [--chapters 0-5] [--seeds 1-3] [--shards ..] [--idle] [--coarse] [-j 10]
 balance.py show FILE.jsonl ..
 
 `run` adds one line for every expedition to OUT.jsonl. `show` prints the shares of victories, how the
@@ -43,6 +43,7 @@ def run(options):
     battles = [
         [hero, str(chapter), str(seed), f"shards={earned[chapter % len(earned)]}"]
         + (["idle"] if options.idle else [])
+        + (["coarse"] if options.coarse else [])
         for seed in numbers(options.seeds)
         for chapter in numbers(options.chapters)
         for hero in who
@@ -118,7 +119,7 @@ def show(options):
     print("\nmiddle values at minute", *(f"{m:>6}" for m in range(3, 26, 3)))
     for c in chapters:
         curves = [run["curve"] for run in runs if run["chapter"] == c]
-        for what in ("level", "strength", "agility", "intelligence", "attack", "attacks_a_second", "spell_power", "armor", "max_life", "dps", "life", "gate", "foes"):
+        for what in ("level", "strength", "agility", "intelligence", "attack", "attacks_a_second", "spell_power", "armor", "max_life", "dps", "thrown", "life", "gate", "foes"):
             cells = [
                 middle(curve[m - 1][what] for curve in curves if len(curve) >= m)
                 for m in range(3, 26, 3)
@@ -152,6 +153,7 @@ def main():
     one.add_argument("--seeds", default="1-3")
     one.add_argument("--shards", help="spent on training, one number or one for every chapter")
     one.add_argument("--idle", action="store_true")
+    one.add_argument("--coarse", action="store_true", help="thirty steps a second")
     one.add_argument("-j", "--jobs", type=int, default=10)
     one.add_argument("--binary", default=str(ROOT / "target/debug/balance_sim"))
     one.set_defaults(do=run)

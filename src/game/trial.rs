@@ -66,8 +66,8 @@ pub(crate) const TOWER_DURATION: f32 = 25.0;
 pub(crate) const GOLD_DURATION: f32 = 20.0;
 pub(crate) const TOWER_COOLDOWN: f32 = 8.0;
 pub(crate) const GOLD_COOLDOWN: f32 = 60.0;
-const COMMAND_ATTACK_MULTIPLIER: f32 = 1.08;
-const COMMAND_HEALTH_MULTIPLIER: f32 = 1.10;
+const COMMAND_ATTACK_MULTIPLIER: f32 = 1.05;
+const COMMAND_HEALTH_MULTIPLIER: f32 = 1.06;
 const COMMAND_XP_BONUS: f32 = 0.10;
 
 #[allow(clippy::too_many_arguments)]

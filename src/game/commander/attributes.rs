@@ -103,8 +103,8 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                 kit::prose(
                     page,
                     pick(
-                        "Every 4th basic attack comes with a blow of one of their weapons, in turns. Their gifts stay awake, and their ultimates take turns with yours.",
-                        "每 4 次普通攻击轮流追加一种继承武器。他们的天赋持续生效，终极技能与你的轮流释放。",
+                        "Every 4th basic attack comes with a blow of one of their weapons, and their ultimates take turns with yours, each with 45% of its force. Their gifts stay awake.",
+                        "每 4 次普通攻击轮流追加一种继承武器，终极技能与你的轮流释放，威力均为 45%。他们的天赋持续生效。",
                     ),
                     shape.pick(14.5, 12.5, 14.0),
                     kit::SOFT,

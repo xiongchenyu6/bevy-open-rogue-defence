@@ -266,21 +266,17 @@ fn apply_new_run(
 fn apply_permanent(progress: &CampaignProgress, build: &mut PlayerBuild, vitals: &mut HeroVitals) {
     let gains: [f32; 6] =
         std::array::from_fn(|i| f32::from(progress.upgrades[i]) * UPGRADE_PER_LEVEL[i]);
-    let primary = vitals.primary_attribute();
-    vitals.strength += gains[0];
-    vitals.agility += gains[1];
-    vitals.intelligence += gains[2];
-    let health = gains[0] * 14. * vitals.command_health_multiplier + gains[3];
-    vitals.max_health += health;
-    vitals.health += health;
-    vitals.max_energy += gains[2] * 8.;
-    vitals.energy += gains[2] * 8.;
-    vitals.permanent_spell_power += gains[5];
-    build.attack_damage += vitals.primary_attribute() - primary + gains[4];
-    build.attacks_per_second += gains[1] * 0.028;
-    build.move_speed += gains[1] * 0.035;
-    build.projectile_speed += gains[2] * 0.08;
-    build.attack_range += gains[2] * 0.025;
+    let [strength, agility, intelligence, life, attack, spell_power] = gains;
+    let points = super::content::Stats {
+        strength,
+        agility,
+        intelligence,
+    };
+    vitals.gain(points, build);
+    vitals.max_health += life;
+    vitals.health += life;
+    vitals.permanent_spell_power += spell_power;
+    build.attack_damage += attack;
 }
 fn settle_finished_run(
     session: Res<GameSession>,
@@ -576,7 +572,7 @@ mod tests {
         let intrinsic = HeroVitals::for_hero(vitals.kind, 2);
         assert!((vitals.strength - intrinsic.strength - 2.).abs() < 0.001);
         assert!((vitals.spell_power() - intrinsic.spell_power() - 8.).abs() < 0.001);
-        assert!((vitals.max_health - intrinsic.max_health - 58.).abs() < 0.001);
+        assert!((vitals.max_health - intrinsic.max_health - 50.).abs() < 0.001);
     }
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

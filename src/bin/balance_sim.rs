@@ -1,8 +1,9 @@
 //! Plays one whole expedition without drawing it: the game itself, sixty steps a second, with the
 //! pilot at the keys. Tells how it went in one line of JSON; `tools/balance.py` runs many of them.
 //!
-//! balance_sim HERO CHAPTER SEED [shards=N] [idle]
+//! balance_sim HERO CHAPTER SEED [shards=N] [idle] [coarse]
 //!
+//! `coarse` takes thirty steps a second: half the time for a first look.
 //! `shards` are spent on training before the battle, always on the cheapest lesson. With `idle`
 //! nobody moves, learns or buys: the commander is sent out and stays where he stands.
 use bevy::{
@@ -25,14 +26,13 @@ use rogue_commander::game::{
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 
-const STEP: f64 = 1.0 / 60.0;
 /// Pages stop the clock of the battle, not this one.
-const MOST_STEPS: u32 = 60 * 60 * 60;
+const MOST_MINUTES: f64 = 60.0;
 
 fn main() {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let [hero, chapter, seed, rest @ ..] = &words[..] else {
-        panic!("balance_sim HERO CHAPTER SEED [shards=N] [idle]");
+        panic!("balance_sim HERO CHAPTER SEED [shards=N] [idle] [coarse]");
     };
     let kind = HeroKind::ALL[HEROES
         .iter()
@@ -40,13 +40,19 @@ fn main() {
         .unwrap_or_else(|| panic!("nobody is called {hero}"))];
     let chapter: usize = chapter.parse().expect("a chapter from 0 on");
     let seed: u64 = seed.parse().expect("a seed");
-    let idle = rest.iter().any(|word| word == "idle");
+    let asked = |wish: &str| rest.iter().any(|word| word == wish);
+    let idle = asked("idle");
+    let step = if asked("coarse") {
+        1.0 / 30.0
+    } else {
+        1.0 / 60.0
+    };
     let shards: u32 = rest
         .iter()
         .find_map(|word| word.strip_prefix("shards="))
         .map_or(0, |count| count.parse().expect("shards"));
 
-    let mut app = stage(seed, !idle);
+    let mut app = stage(seed, !idle, step);
     let upgrades = {
         let mut progress = app.world_mut().resource_mut::<CampaignProgress>();
         progress.unlocked = progress.unlocked.max(chapter as u8 + 1);
@@ -61,7 +67,9 @@ fn main() {
     lead_with(app.world_mut(), kind);
 
     let (mut watch, started, mut steps) = (Watch::default(), Instant::now(), 0);
-    while steps < MOST_STEPS && !app.world().resource::<GameSession>().finished {
+    while f64::from(steps) * step < MOST_MINUTES * 60.0
+        && !app.world().resource::<GameSession>().finished
+    {
         app.update();
         watch.look(app.world());
         steps += 1;
@@ -74,7 +82,7 @@ fn main() {
     let run = json!({
         "hero": hero, "chapter": chapter, "seed": seed, "idle": idle,
         "shards": shards, "training": upgrades,
-        "minutes": f64::from(steps) * STEP / 60.0,
+        "minutes": f64::from(steps) * step / 60.0,
         "step_ms": took * 1000.0 / f64::from(steps.max(1)),
     });
     told.extend(run.as_object().unwrap().clone());
@@ -82,7 +90,7 @@ fn main() {
 }
 
 /// The game without a window, a graphics card or ears, and with everybody who can appear in it.
-fn stage(seed: u64, plays: bool) -> App {
+fn stage(seed: u64, plays: bool, step: f64) -> App {
     let root = std::env::var("ROGUE_SIM_ASSET_ROOT")
         .unwrap_or_else(|_| format!("{}/assets", env!("CARGO_MANIFEST_DIR")));
     let mut app = App::new();
@@ -153,7 +161,7 @@ fn stage(seed: u64, plays: bool) -> App {
         std::thread::sleep(Duration::from_millis(5));
     }
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-        STEP,
+        step,
     )));
     app
 }
@@ -189,6 +197,7 @@ struct Minute {
     most_foes: usize,
     /// what the ledger said when it began
     damage: f32,
+    thrown: f32,
     kills: u32,
 }
 
@@ -199,6 +208,7 @@ impl Default for Minute {
             gate: 1.0,
             most_foes: 0,
             damage: 0.0,
+            thrown: 0.0,
             kills: 0,
         }
     }
@@ -223,13 +233,15 @@ impl Watch {
         minute.life = minute.life.min(vitals.health / vitals.max_health.max(1.0));
         minute.most_foes = minute.most_foes.max(foes);
         if session.elapsed >= 60.0 * (self.minutes.len() + 1) as f32 {
-            let damage = world.resource::<DamageLedger>().whole();
+            let ledger = world.resource::<DamageLedger>();
+            let (damage, thrown) = (ledger.whole(), ledger.thrown);
             self.minutes.push(json!({
                 "level": session.level,
                 "life": two(minute.life),
                 "gate": two(minute.gate),
                 "foes": minute.most_foes,
                 "dps": ((damage - minute.damage) / 60.0).round(),
+                "thrown": ((thrown - minute.thrown) / 60.0).round(),
                 "kills": session.total_kills - minute.kills,
                 "max_life": vitals.max_health.round(),
                 "strength": vitals.strength.round(),
@@ -242,6 +254,7 @@ impl Watch {
             }));
             self.minute = Minute {
                 damage,
+                thrown,
                 kills: session.total_kills,
                 ..default()
             };

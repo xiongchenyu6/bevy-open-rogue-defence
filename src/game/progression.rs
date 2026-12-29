@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use super::content::{HEROES, Rarity, SKILLS, SkillEffectKind, Tag};
+use super::content::{HEROES, Rarity, SKILLS, Tag};
 use super::encounters::EncounterState;
 use super::market::MarketEffects;
 use super::skill_evolution::SkillEvolution;
@@ -1089,7 +1089,7 @@ fn choose(
             {
                 return;
             }
-            grant_skill_rank(skill, session, build, evolution);
+            raise_skill(skill, build);
         }
         DraftChoice::Evolution { skill, tier } => {
             let index = usize::from(skill.0);
@@ -1118,14 +1118,10 @@ fn choose(
             {
                 return;
             }
-            evolution.rewarded_ranks[usize::from(old.0)] =
-                evolution.rewarded_ranks[usize::from(old.0)].max(build.skill_rank(old));
             build.skills[usize::from(old.0)] = 0;
             evolution.tiers[usize::from(old.0)] = 0;
             evolution.paths[usize::from(old.0)] = None;
             build.skills[usize::from(new.0)] = 1;
-            evolution.rewarded_ranks[usize::from(new.0)] =
-                evolution.rewarded_ranks[usize::from(new.0)].max(1);
         }
         DraftChoice::Bond(card) => {
             if bond_economy.pending_payment.is_none()
@@ -1254,62 +1250,10 @@ pub(crate) fn remove_bond(bond: BondId, build: &mut PlayerBuild) {
     }
 }
 
-fn grant_skill_rank(
-    skill: SkillId,
-    session: &mut GameSession,
-    build: &mut PlayerBuild,
-    evolution: &mut SkillEvolution,
-) {
-    let index = usize::from(skill.0);
-    let next = (build.skills[index] + 1).min(skill.definition().max_rank);
-    if next == build.skills[index] {
-        return;
-    }
-    if next > evolution.rewarded_ranks[index] {
-        apply_skill(skill, session, build);
-        evolution.rewarded_ranks[index] = next;
-    } else {
-        build.skills[index] = next;
-    }
-}
-
-fn apply_skill(skill: SkillId, session: &mut GameSession, build: &mut PlayerBuild) {
-    let def = skill.definition();
-    let rarity_power = def.rarity.skill_power_multiplier();
-    let rank = (build.skills[skill.0 as usize] + 1).min(def.max_rank);
-    build.skills[skill.0 as usize] = rank;
-
-    match def.effect.kind {
-        SkillEffectKind::Projectile | SkillEffectKind::AttackProc => {
-            build.attack_damage += 2.5 * rarity_power;
-            build.projectile_speed *= 1.0 + 0.025 * rarity_power;
-        }
-        SkillEffectKind::Nova | SkillEffectKind::GroundZone => {
-            build.attack_damage += 3.5 * rarity_power;
-        }
-        SkillEffectKind::Orbit | SkillEffectKind::Echo => {
-            build.attacks_per_second *= 1.0 + 0.025 * rarity_power;
-        }
-        SkillEffectKind::Summon => {
-            if rank == 1 || rank == 4 {
-                build.multishot = build.multishot.saturating_add(1).min(7);
-            }
-        }
-        SkillEffectKind::Mark => build.pierce = build.pierce.saturating_add(1).min(12),
-        SkillEffectKind::Revive => {
-            session.core_max_hp += 80.0 * rarity_power;
-            session.heal_gate(180.0 * rarity_power);
-        }
-    }
-    if def.tags.contains(&Tag::Storm) {
-        build.attacks_per_second *= 1.0 + 0.018 * rarity_power;
-    }
-    if def.tags.contains(&Tag::Flame) {
-        build.attack_damage += 2.0 * rarity_power;
-    }
-    if def.tags.contains(&Tag::Guard) {
-        session.heal_gate(35.0 * rarity_power);
-    }
+/// One rank more, and nothing beside what the card tells.
+fn raise_skill(skill: SkillId, build: &mut PlayerBuild) {
+    let rank = &mut build.skills[usize::from(skill.0)];
+    *rank = (*rank + 1).min(skill.definition().max_rank);
 }
 
 /// Settle acquisition rewards once. The caller deposits returned Job Fruits into recruitment.
@@ -1393,7 +1337,7 @@ mod tests {
     }
 
     #[test]
-    fn all_six_mastered_skills_have_three_late_stages_and_relearning_cannot_farm_stats() {
+    fn all_six_mastered_skills_have_three_late_stages() {
         let mut build = PlayerBuild::default();
         build.skills.fill(0);
         build.skills[..6].fill(5);
@@ -1423,30 +1367,21 @@ mod tests {
         }
         assert_eq!(&evolution.tiers[..6], &[3; 6]);
         assert!(late_skill_choices(Vec::new(), &build, &evolution, &mut rng).is_empty());
-        let skill = SkillId(1);
-        let mut session = GameSession::default();
-        build.skills[1] = 0;
-        evolution.rewarded_ranks[1] = 0;
-        for _ in 0..5 {
-            grant_skill_rank(skill, &mut session, &mut build, &mut evolution);
+    }
+
+    #[test]
+    fn a_rank_changes_the_skill_and_nothing_else() {
+        for index in 0..SkillId::COUNT {
+            let skill = SkillId(index as u8);
+            let mut build = PlayerBuild::default();
+            for _ in 0..8 {
+                raise_skill(skill, &mut build);
+            }
+            let max_rank = skill.definition().max_rank;
+            assert_eq!(build.skills[index], max_rank);
+            build.skills[index] = 0;
+            assert_eq!(build, PlayerBuild::default());
         }
-        let stats = (
-            build.attack_damage,
-            build.projectile_speed,
-            build.attacks_per_second,
-        );
-        build.skills[1] = 0;
-        for _ in 0..5 {
-            grant_skill_rank(skill, &mut session, &mut build, &mut evolution);
-        }
-        assert_eq!(
-            (
-                build.attack_damage,
-                build.projectile_speed,
-                build.attacks_per_second
-            ),
-            stats
-        );
     }
 
     #[test]

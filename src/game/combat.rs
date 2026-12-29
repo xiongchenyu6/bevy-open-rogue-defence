@@ -329,7 +329,6 @@ fn tick_hero_survival(
     }
     vitals.alive = true;
     vitals.health = vitals.max_health;
-    vitals.energy = vitals.max_energy;
     vitals.invulnerable_remaining = HERO_RESPAWN_INVULNERABILITY;
     vitals.stunned_remaining = 0.0;
     transform.translation = HERO_RESPAWN_POSITION;
@@ -2138,7 +2137,7 @@ fn projectile_hits(
                 };
                 let hp_before = enemy.hp;
                 let resolution = apply_enemy_damage(&mut enemy, affix.as_deref_mut(), damage);
-                ledger.record(profile, resolution.hp_damage + resolution.absorbed);
+                ledger.record(profile, resolution.hp_damage + resolution.absorbed, damage);
                 // Opt-in resolver observation only. The one critical RNG draw
                 // above stays in its original position; trace arguments allocate
                 // nothing and are evaluated only when this target is enabled.

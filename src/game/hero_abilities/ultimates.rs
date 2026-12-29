@@ -1,4 +1,5 @@
 //! Automatic hero ultimates and their gameplay sequences.
+use super::super::hero::INHERITED;
 use super::*;
 
 pub(super) fn observe_ultimate_cast(
@@ -197,7 +198,8 @@ pub(super) fn observe_ultimate_cast(
                         &mut field.fx,
                         HeroKind::StarWagerer,
                         target,
-                        build.attack_damage * 6.0 + session.level as f32 * 20.0,
+                        (build.attack_damage * 6.0 + session.level as f32 * 20.0)
+                            * force(kind, &vitals),
                         7.0,
                     );
                 }
@@ -314,6 +316,11 @@ pub(super) fn observe_ultimate_cast(
     }
 }
 
+/// A commander who was absorbed fights on with the share of his force that his successor took over.
+fn force(kind: HeroKind, vitals: &HeroVitals) -> f32 {
+    if kind == vitals.kind { 1.0 } else { INHERITED }
+}
+
 pub(super) fn tick_ultimate_sequence(
     mut commands: Commands,
     time: Res<Time>,
@@ -386,6 +393,9 @@ pub(super) fn tick_ultimate_sequence(
         effect_target,
         radius,
     );
+    let force = force(sequence.kind, &vitals);
+    let attack = build.attack_damage * force;
+    let level = session.level as f32 * force;
     match sequence.kind {
         HeroKind::StormSavant => {
             if let Some(target) = preferred_target(Some(hero), &enemies) {
@@ -393,7 +403,7 @@ pub(super) fn tick_ultimate_sequence(
                     &mut commands,
                     sequence.kind,
                     target,
-                    45.0 + session.level as f32 * 5.0 + build.attack_damage * 0.45,
+                    45.0 * force + level * 5.0 + attack * 0.45,
                     radius,
                 );
             }
@@ -406,7 +416,7 @@ pub(super) fn tick_ultimate_sequence(
                     hero.translation,
                     target,
                     5,
-                    build.attack_damage * 0.72,
+                    attack * 0.72,
                     &build,
                 );
             }
@@ -417,7 +427,7 @@ pub(super) fn tick_ultimate_sequence(
                 &mut commands,
                 sequence.kind,
                 effect_target,
-                build.attack_damage * 0.9,
+                attack * 0.9,
                 radius,
             );
             for (entity, transform, boss, speed) in &targets {
@@ -435,7 +445,7 @@ pub(super) fn tick_ultimate_sequence(
                     &mut commands,
                     sequence.kind,
                     target,
-                    build.attack_damage * 0.6 + session.level as f32 * 5.0,
+                    attack * 0.6 + level * 5.0,
                     radius,
                 );
             }
@@ -445,7 +455,7 @@ pub(super) fn tick_ultimate_sequence(
                 &mut commands,
                 sequence.kind,
                 hero.translation,
-                build.attack_damage * 0.75,
+                attack * 0.75,
                 radius,
             );
         }
@@ -454,29 +464,17 @@ pub(super) fn tick_ultimate_sequence(
                 &mut commands,
                 sequence.kind,
                 effect_target,
-                build.attack_damage * 1.15,
+                attack * 1.15,
                 radius,
             );
         }
         HeroKind::GroveArtificer => {
             let center = effect_target;
-            spawn_ultimate_zone(
-                &mut commands,
-                sequence.kind,
-                center,
-                build.attack_damage * 0.65,
-                radius,
-            );
+            spawn_ultimate_zone(&mut commands, sequence.kind, center, attack * 0.65, radius);
         }
         HeroKind::SolarVanguard => {
             if let Some(target) = preferred_target(Some(hero), &enemies) {
-                spawn_ultimate_zone(
-                    &mut commands,
-                    sequence.kind,
-                    target,
-                    build.attack_damage * 0.8,
-                    radius,
-                );
+                spawn_ultimate_zone(&mut commands, sequence.kind, target, attack * 0.8, radius);
             }
         }
         HeroKind::VoidReaper => {
@@ -493,7 +491,7 @@ pub(super) fn tick_ultimate_sequence(
                 &mut commands,
                 sequence.kind,
                 sequence.target,
-                build.attack_damage * 1.15,
+                attack * 1.15,
                 radius,
             );
         }

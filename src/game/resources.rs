@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 
 use super::HeroKind;
+use super::attributes::LIFE;
 pub use super::bond_catalog::BondCardId;
 use super::bond_catalog::{BOND_FAMILIES, BondFamilyDef};
 use super::content::{Attribute, HEROES, Rarity, SKILLS, SkillDef};
@@ -156,11 +157,19 @@ pub struct DamageLedger {
     /// what bonds and equipment do by themselves
     pub bonds: f32,
     pub equipment: f32,
+    /// everything that was thrown at them, also what was too much
+    pub thrown: f32,
 }
 
 impl DamageLedger {
-    pub(crate) fn record(&mut self, profile: super::bonds::DamageProfile, damage: f32) {
+    pub(crate) fn record(
+        &mut self,
+        profile: super::bonds::DamageProfile,
+        damage: f32,
+        thrown: f32,
+    ) {
         use super::bonds::DamageClass;
+        self.thrown += thrown;
         let account = if let Some(skill) = profile.skill_index {
             &mut self.skills[usize::from(skill)]
         } else if profile.market_proc {
@@ -197,8 +206,6 @@ pub struct HeroVitals {
     pub max_health: f32,
     pub command_health_multiplier: f32,
     pub permanent_spell_power: f32,
-    pub energy: f32,
-    pub max_energy: f32,
     pub armor: f32,
     pub magic_resistance: f32,
     pub alive: bool,
@@ -206,15 +213,6 @@ pub struct HeroVitals {
     pub revive_remaining: f32,
     pub invulnerable_remaining: f32,
     pub stunned_remaining: f32,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct HeroProgressionDelta {
-    pub primary: f32,
-    pub agility: f32,
-    pub intelligence: f32,
-    pub max_health: f32,
-    pub max_energy: f32,
 }
 
 impl HeroVitals {
@@ -229,8 +227,7 @@ impl HeroVitals {
             (hero.base_stats.agility + hero.growth.agility * level_index) * rarity_multiplier;
         let intelligence = (hero.base_stats.intelligence + hero.growth.intelligence * level_index)
             * rarity_multiplier;
-        let max_health = hero.base_health * rarity_multiplier + strength * 14.0;
-        let max_energy = hero.base_energy * rarity_multiplier + intelligence * 8.0;
+        let max_health = hero.base_health * rarity_multiplier + strength * LIFE;
         Self {
             kind,
             level,
@@ -241,8 +238,6 @@ impl HeroVitals {
             max_health,
             command_health_multiplier: 1.0,
             permanent_spell_power: 0.0,
-            energy: max_energy,
-            max_energy,
             // N1 heroes begin without innate armor; equipment may add it.
             armor: 0.0,
             magic_resistance: 0.10,
@@ -259,58 +254,35 @@ impl HeroVitals {
     }
 
     /// Applies catalog growth without discarding damage, death count or timed states.
-    pub fn synchronize_level(&mut self, kind: HeroKind, level: u32) -> HeroProgressionDelta {
-        if self.kind != kind {
-            let previous_primary = self.primary_attribute();
-            let previous_agility = self.agility;
-            let previous_intelligence = self.intelligence;
-            let previous_max_health = self.max_health;
-            let previous_max_energy = self.max_energy;
-            let command_health_multiplier = self.command_health_multiplier;
-            let permanent_spell_power = self.permanent_spell_power;
-            let armor = self.armor;
-            let magic_resistance = self.magic_resistance;
-            self.reset_for_hero(kind, level);
-            self.armor = armor;
-            self.magic_resistance = magic_resistance;
-            self.command_health_multiplier = command_health_multiplier;
-            self.permanent_spell_power = permanent_spell_power;
-            self.max_health *= command_health_multiplier;
-            self.health = self.max_health;
-            return HeroProgressionDelta {
-                primary: self.primary_attribute() - previous_primary,
-                agility: self.agility - previous_agility,
-                intelligence: self.intelligence - previous_intelligence,
-                max_health: self.max_health - previous_max_health,
-                max_energy: self.max_energy - previous_max_energy,
-            };
-        }
+    pub fn synchronize_level(&mut self, kind: HeroKind, level: u32) {
         let next = Self::for_hero(kind, level);
-        if next.level == self.level {
-            return HeroProgressionDelta::default();
+        if self.kind != kind {
+            let multiplier = self.command_health_multiplier;
+            let max_health = next.max_health * multiplier;
+            *self = Self {
+                armor: self.armor,
+                magic_resistance: self.magic_resistance,
+                command_health_multiplier: multiplier,
+                permanent_spell_power: self.permanent_spell_power,
+                health: max_health,
+                max_health,
+                ..next
+            };
+            return;
         }
-
+        if next.level == self.level {
+            return;
+        }
         let old = Self::for_hero(kind, self.level);
-        let next_max_health =
-            self.max_health + (next.max_health - old.max_health) * self.command_health_multiplier;
-        let delta = HeroProgressionDelta {
-            primary: next.primary_attribute() - old.primary_attribute(),
-            agility: next.agility - old.agility,
-            intelligence: next.intelligence - old.intelligence,
-            max_health: next_max_health - self.max_health,
-            max_energy: next.max_energy - old.max_energy,
-        };
+        let life = (next.max_health - old.max_health) * self.command_health_multiplier;
         self.level = next.level;
         self.strength += next.strength - old.strength;
         self.agility += next.agility - old.agility;
         self.intelligence += next.intelligence - old.intelligence;
-        self.max_health = next_max_health;
-        self.max_energy += delta.max_energy;
+        self.max_health += life;
         if self.alive {
-            self.health = (self.health + delta.max_health).clamp(0.0, self.max_health);
-            self.energy = (self.energy + delta.max_energy).clamp(0.0, self.max_energy);
+            self.health = (self.health + life).clamp(0.0, self.max_health);
         }
-        delta
     }
 
     pub fn primary_attribute(&self) -> f32 {
@@ -418,7 +390,7 @@ impl Default for DodgeState {
     }
 }
 
-#[derive(Resource, Clone)]
+#[derive(Resource, Clone, Debug, PartialEq)]
 pub struct PlayerBuild {
     pub attack_damage: f32,
     pub attacks_per_second: f32,
@@ -917,8 +889,7 @@ mod survival_tests {
         close(storm.strength, 20.0);
         close(storm.agility, 18.0);
         close(storm.intelligence, 28.0);
-        close(storm.max_health, 800.0);
-        close(storm.max_energy, 504.0);
+        close(storm.max_health, 720.0);
         close(storm.attack_damage(), 48.0);
         close(storm.spell_power(), 76.0);
         close(storm.summon_power(), 77.2);
@@ -955,11 +926,7 @@ mod survival_tests {
             );
             close(
                 vitals.max_health,
-                def.base_health * multiplier + vitals.strength * 14.0,
-            );
-            close(
-                vitals.max_energy,
-                def.base_energy * multiplier + vitals.intelligence * 8.0,
+                def.base_health * multiplier + vitals.strength * LIFE,
             );
             assert_eq!(SelectedHero { kind, locked: true }.rarity(), def.rarity);
         }
@@ -972,8 +939,8 @@ mod survival_tests {
         vitals.deaths = 2;
         vitals.invulnerable_remaining = 0.5;
         let old_max = vitals.max_health;
-        let delta = vitals.synchronize_level(HeroKind::StoneWarden, 2);
-        close(vitals.max_health, old_max + delta.max_health);
+        vitals.synchronize_level(HeroKind::StoneWarden, 2);
+        assert!(vitals.max_health > old_max);
         close(vitals.health, vitals.max_health - 100.0);
         assert_eq!(vitals.deaths, 2);
         close(vitals.invulnerable_remaining, 0.5);

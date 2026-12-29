@@ -96,35 +96,8 @@ fn full_slot_normal_g_with_capped_owned_skills_still_opens_distinct_swaps() {
 }
 
 fn swap_hand() -> (App, usize, SkillId, SkillId) {
-    swap_hand_with_training(false)
-}
-
-fn swap_hand_with_training(earned: bool) -> (App, usize, SkillId, SkillId) {
     for seed in 0..128 {
         let mut app = full_bar(seed, false);
-        if earned {
-            app.world_mut().resource_mut::<PlayerBuild>().skills.fill(0);
-            app.world_mut()
-                .resource_mut::<SkillEvolution>()
-                .rewarded_ranks
-                .fill(0);
-            app.world_mut()
-                .resource_scope(|world, mut session: Mut<GameSession>| {
-                    world.resource_scope(|world, mut build: Mut<PlayerBuild>| {
-                        let mut evolution = world.resource_mut::<SkillEvolution>();
-                        for id in 0..6 {
-                            for _ in 0..4 {
-                                grant_skill_rank(
-                                    SkillId(id),
-                                    &mut session,
-                                    &mut build,
-                                    &mut evolution,
-                                );
-                            }
-                        }
-                    });
-                });
-        }
         tests::tap_g(&mut app);
         let found = app
             .world()
@@ -157,8 +130,8 @@ fn stats(app: &App) -> (f32, f32, f32, u8, u8, f32) {
     )
 }
 #[test]
-fn full_slot_paid_ui_swap_resets_rank_preserves_training_and_prevents_retraining() {
-    let (mut app, i, old, new) = swap_hand_with_training(true);
+fn full_slot_paid_ui_swap_resets_the_rank_and_leaves_the_rest_alone() {
+    let (mut app, i, old, new) = swap_hand();
     assert_eq!(app.world().resource::<GameSession>().gold, 0);
     assert_eq!(app.world().resource::<GameSession>().skill_points, 0);
     assert_eq!(app.world().resource::<SkillEconomy>().paid_draws, 1);
@@ -167,12 +140,6 @@ fn full_slot_paid_ui_swap_resets_rank_preserves_training_and_prevents_retraining
         Some(SkillDrawPayment::Gold(80))
     );
     let before = stats(&app);
-    assert!(before.0 > PlayerBuild::default().attack_damage);
-    println!(
-        "FULL_SLOT_EARNED_TRAINING before={before:?} old={old:?} rank={}",
-        app.world().resource::<PlayerBuild>().skill_rank(old)
-    );
-    let old_rank = app.world().resource::<PlayerBuild>().skill_rank(old);
     app.world_mut().resource_mut::<SkillEvolution>().tiers[usize::from(old.0)] = 2;
     tests::press_choice(&mut app, i);
     assert_eq!(app.world().resource::<PlayerBuild>().skill_rank(old), 0);
@@ -182,8 +149,6 @@ fn full_slot_paid_ui_swap_resets_rank_preserves_training_and_prevents_retraining
     let evolution = app.world().resource::<SkillEvolution>();
     assert_eq!(evolution.tiers[usize::from(old.0)], 0);
     assert!(evolution.paths[usize::from(old.0)].is_none());
-    assert_eq!(evolution.rewarded_ranks[usize::from(old.0)], old_rank);
-    assert!(evolution.rewarded_ranks[usize::from(new.0)] >= 1);
     assert!(
         app.world()
             .resource::<SkillEconomy>()
@@ -191,18 +156,6 @@ fn full_slot_paid_ui_swap_resets_rank_preserves_training_and_prevents_retraining
             .is_none()
     );
     assert!(app.world().resource::<DraftState>().root.is_none());
-    // Production rank-grant entry cannot pay earned rank training a second time.
-    app.world_mut()
-        .resource_scope(|world, mut session: Mut<GameSession>| {
-            world.resource_scope(|world, mut build: Mut<PlayerBuild>| {
-                let mut evolution = world.resource_mut::<SkillEvolution>();
-                for _ in 0..old_rank {
-                    grant_skill_rank(old, &mut session, &mut build, &mut evolution);
-                }
-            });
-        });
-    assert_eq!(stats(&app), before);
-    println!("FULL_SLOT_EARNED_TRAINING after_relearn={:?}", stats(&app));
 }
 #[test]
 fn full_slot_swap_later_preserves_the_same_paid_hand() {

@@ -1,3 +1,4 @@
+use super::attributes::LIFE;
 use super::bond_catalog::{BOND_FAMILIES, BondCardId, BondEffect};
 use super::content::{BossModifiers, SKILLS, Tag};
 use super::{GameSession, HeroVitals, PlayerBuild};
@@ -378,11 +379,10 @@ struct AppliedStats {
     intelligence: f32,
     health: f32,
     command_health_multiplier: f32,
-    energy: f32,
+    /// beside what follows from the attributes
     attack: f32,
-    speed: f32,
+    haste: f32,
     movement: f32,
-    projectile: f32,
     range: f32,
     arrows: u8,
     pierce: u8,
@@ -479,10 +479,12 @@ impl BondRuntime {
     }
     pub(crate) fn remove_applied(&mut self, build: &mut PlayerBuild, vitals: &mut HeroVitals) {
         let a = std::mem::take(&mut self.applied);
+        let before = vitals.worth();
         vitals.armor -= a.armor;
         vitals.strength -= a.strength;
         vitals.agility -= a.agility;
         vitals.intelligence -= a.intelligence;
+        build.follow(before, vitals.worth());
         // Equipment and encounter effects scale the whole current health pool.
         // Remove our contribution in that same scale before recalculating it.
         let health = if a.command_health_multiplier > 0.0 {
@@ -492,12 +494,9 @@ impl BondRuntime {
         };
         vitals.max_health -= health;
         vitals.health -= health;
-        vitals.max_energy -= a.energy;
-        vitals.energy -= a.energy;
         build.attack_damage -= a.attack;
-        build.attacks_per_second -= a.speed;
+        build.attacks_per_second -= a.haste;
         build.move_speed -= a.movement;
-        build.projectile_speed -= a.projectile;
         build.attack_range -= a.range;
         build.multishot = build.multishot.saturating_sub(a.arrows);
         build.pierce = build.pierce.saturating_sub(a.pierce);
@@ -511,7 +510,7 @@ impl BondRuntime {
         self.permanent.intelligence += vitals.intelligence * snapshot_fraction;
         self.snapshot_attributes_taken = self.snapshot_attributes_taken.max(m.snapshot_attributes);
         let p = self.permanent;
-        let primary_before = vitals.primary_attribute();
+        let before = vitals.worth();
         // remove_applied already removed our previous arrow bonus. Count it once.
         // Arrow count means volley size here, never the separate quiver reserve.
         let arrow_count = build.multishot.max(1).saturating_add(m.arrows) as f32;
@@ -527,14 +526,11 @@ impl BondRuntime {
         vitals.agility += agility;
         vitals.intelligence += intelligence;
         let health = (vitals.max_health
-            + strength * 14.0 * vitals.command_health_multiplier
+            + strength * LIFE * vitals.command_health_multiplier
             + (m.health + p.health) * vitals.command_health_multiplier)
             * (1.0 + m.health_amp + p.health_amp)
             - vitals.max_health;
-        let energy = intelligence * 8.0;
-        let attack = vitals.primary_attribute() - primary_before + m.attack + p.attack;
-        let speed = (build.attacks_per_second + agility * 0.028) * (1.0 + m.attack_speed)
-            - build.attacks_per_second;
+        build.follow(before, vitals.worth());
         self.applied = AppliedStats {
             armor: m.armor,
             strength,
@@ -542,12 +538,10 @@ impl BondRuntime {
             intelligence,
             health,
             command_health_multiplier: vitals.command_health_multiplier,
-            energy,
-            attack,
-            speed,
-            movement: agility * 0.035 + m.movement,
-            projectile: intelligence * 0.08,
-            range: intelligence * 0.025 + m.range,
+            attack: m.attack + p.attack,
+            haste: build.attacks_per_second * m.attack_speed,
+            movement: m.movement,
+            range: m.range,
             arrows: m.arrows,
             pierce: m.pierce,
             ricochet: m.ricochet,
@@ -555,18 +549,14 @@ impl BondRuntime {
         let a = self.applied;
         vitals.armor += m.armor;
         vitals.max_health += health;
-        vitals.max_energy += energy;
-        // Rebuild energy for fallen heroes too: removal and application are a paired transaction.
-        vitals.energy = (vitals.energy + energy).clamp(0.0, vitals.max_energy);
         if vitals.alive {
             vitals.health = (vitals.health + health).clamp(0.0, vitals.max_health);
         } else {
             vitals.health = 0.0;
         }
-        build.attack_damage += attack;
-        build.attacks_per_second += speed;
+        build.attack_damage += a.attack;
+        build.attacks_per_second += a.haste;
         build.move_speed += a.movement;
-        build.projectile_speed += a.projectile;
         build.attack_range += a.range;
         build.multishot = build.multishot.saturating_add(a.arrows);
         build.pierce = build.pierce.saturating_add(a.pierce);
@@ -808,81 +798,6 @@ mod tests {
     }
 
     #[test]
-    fn dead_energy_bond_rebuild_preserves_depleted_energy_without_reviving() {
-        let mut build = PlayerBuild::default();
-        let mut vitals = HeroVitals::default();
-        let mut runtime = BondRuntime::default();
-        runtime.modifiers.intelligence = 50.0;
-        runtime.modifiers.health = 150.0;
-        runtime.apply_stats(&mut build, &mut vitals);
-        assert!(runtime.applied.energy > 37.0);
-        vitals.energy = 37.0;
-        vitals.alive = false;
-        vitals.health = 0.0;
-        vitals.deaths = 1;
-        vitals.revive_remaining = 12.0;
-        let missing = vitals.max_energy - vitals.energy;
-        let max_energy = vitals.max_energy;
-        for _ in 0..120 {
-            runtime.remove_applied(&mut build, &mut vitals);
-            runtime.apply_stats(&mut build, &mut vitals);
-            assert!((0.0..=vitals.max_energy).contains(&vitals.energy));
-            close(vitals.energy, 37.0);
-            close(vitals.max_energy, max_energy);
-            close(vitals.max_energy - vitals.energy, missing);
-            close(vitals.health, 0.0);
-            assert!(!vitals.alive);
-            assert_eq!(vitals.deaths, 1);
-            close(vitals.revive_remaining, 12.0);
-        }
-    }
-
-    #[test]
-    fn dead_energy_contribution_change_applies_once_and_revived_pool_stays_full() {
-        let mut build = PlayerBuild::default();
-        let mut vitals = HeroVitals::default();
-        let mut runtime = BondRuntime::default();
-        runtime.modifiers.intelligence = 50.0;
-        runtime.apply_stats(&mut build, &mut vitals);
-        vitals.energy = 37.0;
-        vitals.alive = false;
-        vitals.health = 0.0;
-        let missing = vitals.max_energy - vitals.energy;
-
-        // A larger then smaller contribution, as modifiers grow/change.
-        // Depletion must persist until a decrease exceeds the remaining energy.
-        for (intelligence, expected_energy) in [(60.0, 117.0), (55.0, 77.0)] {
-            runtime.remove_applied(&mut build, &mut vitals);
-            runtime.modifiers.intelligence = intelligence;
-            runtime.apply_stats(&mut build, &mut vitals);
-            close(vitals.energy, expected_energy);
-            close(vitals.max_energy - vitals.energy, missing);
-            for _ in 0..20 {
-                runtime.remove_applied(&mut build, &mut vitals);
-                runtime.apply_stats(&mut build, &mut vitals);
-                close(vitals.energy, expected_energy);
-                assert!((0.0..=vitals.max_energy).contains(&vitals.energy));
-                close(vitals.health, 0.0);
-                assert!(!vitals.alive);
-            }
-        }
-
-        // Match tick_hero_survival's refill, then verify subsequent stat rebuilds.
-        // This fixture does not claim to execute the survival system itself.
-        vitals.alive = true;
-        vitals.health = vitals.max_health;
-        vitals.energy = vitals.max_energy;
-        vitals.revive_remaining = 0.0;
-        for _ in 0..20 {
-            runtime.remove_applied(&mut build, &mut vitals);
-            runtime.apply_stats(&mut build, &mut vitals);
-            close(vitals.energy, vitals.max_energy);
-            close(vitals.health, vitals.max_health);
-            assert!(vitals.alive);
-        }
-    }
-
-    #[test]
     fn equipment_health_multiplier_remains_stable_through_bond_recalculation() {
         let mut build = PlayerBuild::default();
         let mut runtime = BondRuntime::default();
@@ -920,8 +835,8 @@ mod tests {
         let before = CardModifiers::for_build(&build);
         grant(&mut build, &[BondCardId::ArcheryPreparation]);
         let after = CardModifiers::for_build(&build);
-        close(after.skill_damage - before.skill_damage, 0.3);
-        close(after.intelligence_amp - before.intelligence_amp, 0.15);
+        close(after.skill_damage - before.skill_damage, 0.06);
+        close(after.intelligence_amp - before.intelligence_amp, 0.02);
         grant(&mut build, &[BondCardId::ArcheryPiercing]);
         close(
             CardModifiers::for_build(&build).skill_damage,
@@ -1078,14 +993,14 @@ mod tests {
         let mut runtime = BondRuntime::default();
         runtime.advance(&build, 1, 100, 0.);
         runtime.advance(&build, 1, 110, 5.);
-        close(runtime.permanent.strength, 2.);
-        close(runtime.permanent.intelligence, 2.);
+        close(runtime.permanent.strength, 0.8);
+        close(runtime.permanent.intelligence, 0.8);
         let mut vitals = HeroVitals::default();
         let strength = vitals.strength;
         let intelligence = vitals.intelligence;
         runtime.apply_stats(&mut build, &mut vitals);
-        close(vitals.strength, (strength + 52.) * 1.1);
-        close(vitals.intelligence, (intelligence + 52.) * 1.1);
+        close(vitals.strength, (strength + 50.8) * 1.1);
+        close(vitals.intelligence, (intelligence + 50.8) * 1.1);
     }
     #[test]
     fn archery_ammo_is_opt_in_dynamic_and_recharges_only_with_elapsed_time() {
@@ -1108,7 +1023,7 @@ mod tests {
         let mut vitals = HeroVitals::default();
         let agility = vitals.agility;
         runtime.apply_stats(&mut build, &mut vitals);
-        close(vitals.agility, (agility + 2. * 40.) * (1. + 2. * 0.05));
+        close(vitals.agility, (agility + 2. * 15.) * (1. + 2. * 0.03));
         runtime.remove_applied(&mut build, &mut vitals);
         for _ in 0..40 {
             runtime.consume_arrow();
@@ -1118,11 +1033,11 @@ mod tests {
         runtime.advance(&build, 1, 0, 0.);
         assert_eq!(runtime.arrows_remaining, 0);
         runtime.apply_stats(&mut build, &mut vitals);
-        close(vitals.agility, (agility + 2. * 40.) * (1. + 2. * 0.05));
+        close(vitals.agility, (agility + 2. * 15.) * (1. + 2. * 0.03));
         // Empty reserve must not remove volley-based attributes or double their own bonus.
         runtime.remove_applied(&mut build, &mut vitals);
         runtime.apply_stats(&mut build, &mut vitals);
-        close(vitals.agility, (agility + 2. * 40.) * (1. + 2. * 0.05));
+        close(vitals.agility, (agility + 2. * 15.) * (1. + 2. * 0.03));
         runtime.advance(&build, 1, 0, 6.);
         assert_eq!(runtime.arrows_remaining, 0);
         runtime.advance(&build, 1, 0, 1.);
@@ -1240,13 +1155,13 @@ mod tests {
         runtime.advance(&build, 10, 100, 0.);
         close(runtime.permanent.strength, 0.);
         runtime.advance(&build, 12, 100, 0.);
-        close(runtime.permanent.strength, 10.);
-        close(runtime.permanent.attack, 20.);
-        close(runtime.permanent.health_amp, 0.02);
+        close(runtime.permanent.strength, 4.);
+        close(runtime.permanent.attack, 6.);
+        close(runtime.permanent.health_amp, 0.01);
         build.owned_bond_cards.fill(false);
         runtime.advance(&build, 12, 100, 0.);
         runtime.advance(&build, 13, 100, 0.);
-        close(runtime.permanent.strength, 10.);
+        close(runtime.permanent.strength, 4.);
     }
     #[test]
     fn agility_progression_counts_time_and_monotonic_kills_once() {
@@ -1258,9 +1173,9 @@ mod tests {
         let mut runtime = BondRuntime::default();
         runtime.advance(&build, 1, 100, 0.);
         runtime.advance(&build, 1, 110, 5.);
-        close(runtime.permanent.agility, 2.);
+        close(runtime.permanent.agility, 0.8);
         runtime.advance(&build, 1, 110, 0.);
-        close(runtime.permanent.agility, 2.);
+        close(runtime.permanent.agility, 0.8);
     }
     #[test]
     fn judge_brush_blocks_fatal_hit_then_two_revives_are_consumed_once() {
@@ -1309,18 +1224,18 @@ mod tests {
         let mut runtime = BondRuntime::default();
         runtime.advance(&build, 8, 0, 0.);
         runtime.advance(&build, 9, 0, 0.);
-        close(runtime.permanent.health_amp, 0.01);
-        close(runtime.permanent.skill_damage, 0.01);
+        close(runtime.permanent.health_amp, 0.005);
+        close(runtime.permanent.skill_damage, 0.005);
         close(
             runtime.damage_multiplier(DamageProfile::PHYSICAL_ATTACK),
-            1.01 * 1.01,
+            1.005 * 1.005,
         );
         close(
             runtime.damage_multiplier(DamageProfile::new(
                 DamageElement::Arcane,
                 DamageClass::Spell,
             )),
-            1.01 * 1.01,
+            1.005 * 1.005,
         );
     }
 }

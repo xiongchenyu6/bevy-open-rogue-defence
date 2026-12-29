@@ -6,8 +6,6 @@ use bevy::prelude::*;
 pub struct SkillEvolution {
     pub tiers: [u8; SkillId::COUNT],
     pub paths: [Option<UrEvolutionPath>; SkillId::COUNT],
-    /// Historical rank rewards cannot be farmed by replacing and relearning.
-    pub(crate) rewarded_ranks: [u8; SkillId::COUNT],
     pub unlocked_stage: u8,
     pub(crate) training_capacity: usize,
 }
@@ -31,9 +29,6 @@ pub(crate) fn refresh_access(
         })
         .max()
         .unwrap_or(0);
-    for (index, rank) in build.skills.iter().enumerate() {
-        evolution.rewarded_ranks[index] = evolution.rewarded_ranks[index].max(*rank);
-    }
 }
 impl SkillEvolution {
     pub fn skill_capacity(&self) -> usize {

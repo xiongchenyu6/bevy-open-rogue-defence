@@ -2075,14 +2075,15 @@ fn a_blow_counts_for_what_it_took_from_life_and_shield() {
 fn the_ledger_knows_who_did_it() {
     let mut ledger = DamageLedger::default();
     let blow = DamageProfile::PHYSICAL_ATTACK.as_melee();
-    ledger.record(blow, 5.0);
-    ledger.record(DamageProfile::for_skill(2), 7.0);
-    ledger.record(blow.as_ultimate(), 11.0);
-    ledger.record(blow.as_card_proc(), 13.0);
-    ledger.record(blow.as_market_proc(), 17.0);
+    ledger.record(blow, 5.0, 2.0 * 5.0);
+    ledger.record(DamageProfile::for_skill(2), 7.0, 2.0 * 7.0);
+    ledger.record(blow.as_ultimate(), 11.0, 2.0 * 11.0);
+    ledger.record(blow.as_card_proc(), 13.0, 2.0 * 13.0);
+    ledger.record(blow.as_market_proc(), 17.0, 2.0 * 17.0);
     assert_eq!((ledger.weapon, ledger.ultimate), (5.0, 11.0));
     assert_eq!((ledger.bonds, ledger.equipment), (13.0, 17.0));
     assert_eq!((ledger.skills[2], ledger.whole()), (7.0, 53.0));
+    assert_eq!(ledger.thrown, 106.0);
 }
 
 #[test]

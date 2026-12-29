@@ -3,6 +3,7 @@ use super::basic_attacks::{self, PendingSwing};
 use super::bonds::{DamageClass, DamageElement, DamageProfile};
 use super::combat::CombatSet;
 use super::figures::Figure;
+use super::hero::INHERITED;
 use super::missiles;
 use super::{Enemy, GameSession, Hero, HeroKind, HeroVitals};
 use bevy::prelude::*;
@@ -213,7 +214,7 @@ fn emit(
                     target: request.target,
                     kind: request.kind,
                     direction,
-                    damage: request.damage * 0.45,
+                    damage: request.damage * INHERITED,
                     hit_limit: class_stats.cleave_targets
                         + bonds.as_ref().map_or(0, |bonds| bonds.melee_cleave()),
                     remaining: 0.12,
@@ -260,7 +261,7 @@ fn emit(
                         Transform::from_translation(lane).looking_to(direction, Vec3::Y),
                         super::Projectile {
                             velocity: direction * request.speed,
-                            damage: request.damage * 0.45,
+                            damage: request.damage * INHERITED,
                             radius: 0.48,
                             remaining_hits: match request.kind {
                                 HeroKind::StormSavant | HeroKind::StarWagerer => 2_u8,

@@ -14,6 +14,7 @@ pub use asset_readiness::{AssetReadiness, AssetReadinessInputSet, AssetReadiness
 pub mod air;
 mod archive;
 mod arena;
+mod attributes;
 mod audio;
 mod audio_mix;
 mod basic_attack_details;

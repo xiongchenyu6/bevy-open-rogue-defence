@@ -2,7 +2,7 @@
 //! Every event has a benefit and a cost; a run never offers the same event twice.
 use bevy::prelude::*;
 
-use super::content::SKILLS;
+use super::content::{SKILLS, Stats};
 use super::{BondId, GameLanguage, GameSession, HERO_TOTAL_LIVES, HeroVitals, PlayerBuild, RunRng};
 
 /// Bosses 0..=3 (5/10/15/20 minutes) bank an encounter; the 25:00 boss does not.
@@ -22,7 +22,7 @@ pub const BOUNTY_ENEMY_DAMAGE_MULTIPLIER: f32 = 1.2;
 pub const ELITE_HUNT_COUNT: u8 = 3;
 pub const ELITE_HUNT_WOOD: u32 = 60;
 pub const ELITE_HUNT_HEALTH_MULTIPLIER: f32 = 1.4;
-pub const TEMPERING_ENERGY_MULTIPLIER: f32 = 0.85;
+pub const TEMPERING_HEALTH_MULTIPLIER: f32 = 0.9;
 pub const BAPTISM_WOOD_PER_CARD: u32 = 40;
 pub const FORCED_MARCH_LEAD_SECONDS: f32 = 30.0;
 pub const FORCED_MARCH_REWARD_MULTIPLIER: f32 = 1.5;
@@ -151,7 +151,7 @@ impl EncounterId {
             Self::EliteHunt => {
                 language.pick("Those elites spawn with +40% health", "这些精英生命 +40%")
             }
-            Self::Tempering => language.pick("Max energy −15%", "最大能量 −15%"),
+            Self::Tempering => language.pick("Max health −10%", "最大生命 −10%"),
             Self::Baptism => {
                 language.pick("Its cards and effects are lost", "失去该羁绊的卡片与效果")
             }
@@ -318,20 +318,12 @@ impl EncounterState {
             EncounterId::AllIn => {
                 let gain = (session.gold / ALL_IN_GOLD_PER_POINT).min(ALL_IN_ATTRIBUTE_CAP) as f32;
                 session.gold = 0;
-                let primary = vitals.primary_attribute();
-                vitals.strength += gain;
-                vitals.agility += gain;
-                vitals.intelligence += gain;
-                let health = gain * 14.0 * vitals.command_health_multiplier;
-                vitals.max_health += health;
-                vitals.health += health;
-                vitals.max_energy += gain * 8.0;
-                vitals.energy += gain * 8.0;
-                build.attack_damage += vitals.primary_attribute() - primary;
-                build.attacks_per_second += gain * 0.028;
-                build.move_speed += gain * 0.035;
-                build.projectile_speed += gain * 0.08;
-                build.attack_range += gain * 0.025;
+                let points = Stats {
+                    strength: gain,
+                    agility: gain,
+                    intelligence: gain,
+                };
+                vitals.gain(points, build);
             }
             EncounterId::TimberLevy => {
                 session.wood = session.wood.saturating_add(TIMBER_LEVY_WOOD);
@@ -345,8 +337,9 @@ impl EncounterState {
                     let index = candidates[rng.next_u32() as usize % candidates.len()];
                     build.skills[index] += 1;
                 }
-                vitals.max_energy *= TEMPERING_ENERGY_MULTIPLIER;
-                vitals.energy = vitals.energy.min(vitals.max_energy);
+                vitals.command_health_multiplier *= TEMPERING_HEALTH_MULTIPLIER;
+                vitals.max_health *= TEMPERING_HEALTH_MULTIPLIER;
+                vitals.health = vitals.health.min(vitals.max_health);
             }
             EncounterId::Baptism => {
                 if let Some(family) = least_progressed_unfinished_bond(build) {
@@ -490,6 +483,7 @@ fn tick_encounters(
 
 #[cfg(test)]
 mod tests {
+    use super::super::attributes::LIFE;
     use super::*;
     use crate::game::{BondCardId, HeroKind};
 
@@ -619,7 +613,7 @@ mod tests {
     fn blood_oath_trades_max_health_for_outgoing_damage() {
         let (state, _, _, vitals) = accept(EncounterId::BloodOath);
         close(state.outgoing_damage_multiplier(), 1.12);
-        close(vitals.max_health, 800.0 * 0.85);
+        close(vitals.max_health, 720.0 * 0.85);
         close(vitals.health, vitals.max_health);
         close(vitals.command_health_multiplier, 0.85);
     }
@@ -655,8 +649,7 @@ mod tests {
         close(vitals.strength, base.strength + 20.0);
         close(vitals.agility, base.agility + 20.0);
         close(vitals.intelligence, base.intelligence + 20.0);
-        close(vitals.max_health, base.max_health + 20.0 * 14.0);
-        close(vitals.max_energy, base.max_energy + 20.0 * 8.0);
+        close(vitals.max_health, base.max_health + 20.0 * LIFE);
         close(
             build.attack_damage,
             PlayerBuild::default().attack_damage + 20.0,
@@ -713,7 +706,7 @@ mod tests {
     }
 
     #[test]
-    fn tempering_raises_one_learned_skill_past_the_cap_once_and_cuts_max_energy() {
+    fn tempering_raises_one_learned_skill_past_the_cap_once_and_cuts_max_health() {
         let mut state = EncounterState::default();
         let mut session = GameSession::default();
         let mut build = PlayerBuild::default();
@@ -736,8 +729,8 @@ mod tests {
                 .sum::<u32>(),
             6
         );
-        close(vitals.max_energy, 504.0 * 0.85);
-        close(vitals.energy, vitals.max_energy);
+        close(vitals.max_health, 720.0 * 0.9);
+        close(vitals.health, vitals.max_health);
         assert!(!EncounterId::Tempering.offerable(&build));
         build.skills[0] = 1;
         assert!(EncounterId::Tempering.offerable(&build));

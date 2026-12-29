@@ -1,19 +1,23 @@
-use super::skill_evolution::SkillEvolution;
 use super::{HeroFusion, SkillId};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use super::attributes::LIFE;
 use super::combat::SurvivalSet;
 use super::content::{ContentId, HEROES, Rarity, SKILLS};
 use super::figures::{Figure, cast};
 use super::kit;
 use super::{
-    GameSession, Hero, HeroIdentity, HeroKind, HeroProgressionDelta, HeroVitals, PlayerBuild,
-    RecruitmentProgress, RecruitmentSource, RunRng, RunSeed, SelectedHero,
+    GameSession, Hero, HeroIdentity, HeroKind, HeroVitals, PlayerBuild, RecruitmentProgress,
+    RecruitmentSource, RunRng, RunSeed, SelectedHero,
 };
 
 #[path = "hero_draft.rs"]
 pub(super) mod draft;
+
+/// Share of the attributes, of the weapon's blow and of the ultimate of a commander that his
+/// successor takes over.
+pub(crate) const INHERITED: f32 = 0.45;
 
 /// The figure of a commander.
 pub(crate) fn look(kind: HeroKind) -> &'static cast::Look {
@@ -154,12 +158,6 @@ fn open_hero_selector(
 }
 
 #[derive(SystemParam)]
-struct RecruitmentInheritance<'w> {
-    fusion: ResMut<'w, HeroFusion>,
-    evolution: Option<ResMut<'w, SkillEvolution>>,
-}
-
-#[derive(SystemParam)]
 struct HeroChoiceInput<'w, 's> {
     keyboard: Option<ResMut<'w, ButtonInput<KeyCode>>>,
     choices: Query<'w, 's, (&'static kit::Tap, &'static HeroChoiceButton)>,
@@ -178,7 +176,7 @@ fn handle_hero_choice(
     mut figures: Query<&mut Figure, With<Hero>>,
     mut progress: ResMut<RecruitmentProgress>,
     mut runtime: Option<ResMut<super::bonds::BondRuntime>>,
-    mut inheritance: RecruitmentInheritance,
+    mut fusion: ResMut<HeroFusion>,
 ) {
     if state.root.is_none() || input.readiness.as_ref().is_some_and(|gate| !gate.ready) {
         return;
@@ -208,9 +206,8 @@ fn handle_hero_choice(
         if offer.kind == selected_hero.kind || !progress.claim(source) {
             return;
         }
-        inheritance.fusion.record_absorbed(vitals.kind);
+        fusion.record_absorbed(vitals.kind);
         let missing_health = vitals.max_health - vitals.health;
-        let missing_energy = vitals.max_energy - vitals.energy;
         if let Some(runtime) = runtime.as_deref_mut() {
             runtime.remove_applied(&mut build, &mut vitals);
         }
@@ -225,7 +222,6 @@ fn handle_hero_choice(
             runtime.apply_stats(&mut build, &mut vitals);
         }
         vitals.health = (vitals.max_health - missing_health).clamp(0., vitals.max_health);
-        vitals.energy = (vitals.max_energy - missing_energy).clamp(0., vitals.max_energy);
     } else {
         if selected_hero.locked || HEROES[offer.kind.index()].rarity != Rarity::R {
             return;
@@ -238,20 +234,15 @@ fn handle_hero_choice(
             &mut vitals,
         );
     }
-    let skill = inheritance
-        .fusion
-        .starting_skill(offer.kind)
-        .unwrap_or_else(|| {
-            SkillId(
-                SKILLS
-                    .iter()
-                    .position(|skill| skill.id == offer.starting_skill)
-                    .expect("valid starting skill") as u8,
-            )
-        });
-    inheritance
-        .fusion
-        .register_starting_skill(offer.kind, skill);
+    let skill = fusion.starting_skill(offer.kind).unwrap_or_else(|| {
+        SkillId(
+            SKILLS
+                .iter()
+                .position(|skill| skill.id == offer.starting_skill)
+                .expect("valid starting skill") as u8,
+        )
+    });
+    fusion.register_starting_skill(offer.kind, skill);
     let index = usize::from(skill.0);
     build.skills[index] = build.skills[index].max(
         HEROES[offer.kind.index()]
@@ -259,9 +250,6 @@ fn handle_hero_choice(
             .starting_skill_rank()
             .min(SKILLS[index].max_rank),
     );
-    if let Some(evolution) = inheritance.evolution.as_deref_mut() {
-        evolution.rewarded_ranks[index] = evolution.rewarded_ranks[index].max(build.skills[index]);
-    }
     state.selected = offer.kind;
     state.locked = true;
     selected_hero.kind = offer.kind;
@@ -321,36 +309,23 @@ fn absorb_and_recruit(
     vitals: &mut HeroVitals,
 ) {
     let old = HeroVitals::for_hero(vitals.kind, level);
-    progress.absorbed_strength += old.strength;
-    progress.absorbed_agility += old.agility;
-    progress.absorbed_intelligence += old.intelligence;
     let next = HeroVitals::for_hero(kind, level);
-    let primary_before = vitals.primary_attribute();
-    let old_agility = vitals.agility;
-    let old_intelligence = vitals.intelligence;
+    let left = |points: f32| points * INHERITED;
+    progress.absorbed_strength += left(old.strength);
+    progress.absorbed_agility += left(old.agility);
+    progress.absorbed_intelligence += left(old.intelligence);
+    let before = vitals.worth();
     // Replace intrinsic stats and retain all independently accumulated bonuses.
-    vitals.strength += next.strength;
-    vitals.agility += next.agility;
-    vitals.intelligence += next.intelligence;
-    let health_delta =
-        (next.max_health - old.max_health + old.strength * 14.) * vitals.command_health_multiplier;
-    let energy_delta = next.max_energy - old.max_energy + old.intelligence * 8.;
-    vitals.max_health += health_delta;
-    vitals.health = (vitals.health + health_delta).clamp(0., vitals.max_health);
-    vitals.max_energy += energy_delta;
-    vitals.energy = (vitals.energy + energy_delta).clamp(0., vitals.max_energy);
+    vitals.strength += next.strength - old.strength + left(old.strength);
+    vitals.agility += next.agility - old.agility + left(old.agility);
+    vitals.intelligence += next.intelligence - old.intelligence + left(old.intelligence);
+    let life = (next.max_health - old.max_health + left(old.strength) * LIFE)
+        * vitals.command_health_multiplier;
+    vitals.max_health += life;
+    vitals.health = (vitals.health + life).clamp(0., vitals.max_health);
     vitals.kind = kind;
     vitals.level = level;
-    apply_growth_delta(
-        build,
-        HeroProgressionDelta {
-            primary: vitals.primary_attribute() - primary_before,
-            agility: vitals.agility - old_agility,
-            intelligence: vitals.intelligence - old_intelligence,
-            max_health: health_delta,
-            max_energy: energy_delta,
-        },
-    );
+    build.follow(before, vitals.worth());
 }
 
 pub(crate) fn synchronize_hero_growth(
@@ -362,8 +337,6 @@ pub(crate) fn synchronize_hero_growth(
 ) {
     let before_health = vitals.health;
     let before_max = vitals.max_health;
-    let before_energy = vitals.energy;
-    let before_max_energy = vitals.max_energy;
     let survival = (
         vitals.alive,
         vitals.deaths,
@@ -384,8 +357,9 @@ pub(crate) fn synchronize_hero_growth(
             &mut vitals,
         );
     } else {
-        let delta = vitals.synchronize_level(selected.kind, session.level);
-        apply_growth_delta(&mut build, delta);
+        let before = vitals.worth();
+        vitals.synchronize_level(selected.kind, session.level);
+        build.follow(before, vitals.worth());
     }
     (
         vitals.alive,
@@ -397,9 +371,6 @@ pub(crate) fn synchronize_hero_growth(
     if let Some(runtime) = runtime.as_deref_mut() {
         runtime.apply_stats(&mut build, &mut vitals);
     }
-    // Growth preserves the missing energy pool during the entire respawn countdown.
-    vitals.energy =
-        (before_energy + vitals.max_energy - before_max_energy).clamp(0.0, vitals.max_energy);
     if vitals.alive {
         vitals.health = if before_health <= 0.0 {
             0.0
@@ -412,18 +383,6 @@ pub(crate) fn synchronize_hero_growth(
     }
 }
 
-fn apply_growth_delta(build: &mut PlayerBuild, delta: HeroProgressionDelta) {
-    build.attack_damage += delta.primary;
-    build.attacks_per_second += delta.agility * 0.028;
-    build.move_speed += delta.agility * 0.035;
-    build.projectile_speed += delta.intelligence * 0.08;
-    build.attack_range += delta.intelligence * 0.025;
-}
-
-pub fn starting_basic_attack_rate(agility: f32) -> f32 {
-    2.1 + agility * 0.028
-}
-
 fn apply_hero_stats(
     kind: HeroKind,
     starting_skill: ContentId,
@@ -432,11 +391,12 @@ fn apply_hero_stats(
     vitals: &mut HeroVitals,
 ) {
     vitals.reset_for_hero(kind, level);
-    build.attack_damage = vitals.attack_damage();
-    build.attacks_per_second = starting_basic_attack_rate(vitals.agility);
-    build.move_speed = 5.4 + vitals.agility * 0.035;
-    build.projectile_speed = 17.0 + vitals.intelligence * 0.08;
-    build.attack_range = 8.5 + vitals.intelligence * 0.025;
+    let worth = vitals.worth();
+    build.attack_damage = worth.attack;
+    build.attacks_per_second = worth.strikes;
+    build.move_speed = worth.pace;
+    build.projectile_speed = worth.flight;
+    build.attack_range = worth.reach;
     build.skills.fill(0);
     if let Some(skill_index) = SKILLS.iter().position(|skill| skill.id == starting_skill) {
         build.skills[skill_index] = HEROES[kind.index()]
@@ -556,7 +516,7 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
-    use crate::game::{GameLanguage, content::Attribute};
+    use crate::game::{GameLanguage, content::Attribute, skill_evolution::SkillEvolution};
 
     fn recruitment_app(level: u32) -> App {
         let mut app = App::new();
@@ -698,10 +658,6 @@ mod tests {
                 .starting_skill(offer.kind),
             Some(SkillId(index as u8))
         );
-        assert_eq!(
-            app.world().resource::<SkillEvolution>().rewarded_ranks[index],
-            build.skills[index]
-        );
     }
 
     #[test]
@@ -756,7 +712,11 @@ mod tests {
                 progress.absorbed_agility,
                 progress.absorbed_intelligence
             ),
-            (original.strength, original.agility, original.intelligence)
+            (
+                original.strength * INHERITED,
+                original.agility * INHERITED,
+                original.intelligence * INHERITED
+            )
         );
         let vitals = app.world().resource::<HeroVitals>();
         assert!((vitals.max_health - vitals.health - 123.).abs() < 0.001);
@@ -802,7 +762,8 @@ mod tests {
                     < 0.001
             );
             assert!(
-                (vitals.max_health - intrinsic.max_health - progress.absorbed_strength * 14.).abs()
+                (vitals.max_health - intrinsic.max_health - progress.absorbed_strength * LIFE)
+                    .abs()
                     < 0.01
             );
             assert!((vitals.max_health - vitals.health - 321.).abs() < 0.01);
@@ -826,10 +787,11 @@ mod tests {
             &mut build,
             &mut vitals,
         );
-        assert_eq!(progress.absorbed_strength, intrinsic.strength);
+        assert_eq!(progress.absorbed_strength, intrinsic.strength * INHERITED);
         vitals.synchronize_level(HeroKind::StoneWarden, 11);
         let next = HeroVitals::for_hero(HeroKind::StoneWarden, 11);
-        assert!((vitals.strength - next.strength - intrinsic.strength - 50.).abs() < 0.001);
+        let left = intrinsic.strength * INHERITED;
+        assert!((vitals.strength - next.strength - left - 50.).abs() < 0.001);
         let before = vitals.strength;
         vitals.synchronize_level(HeroKind::StoneWarden, 11);
         assert_eq!(vitals.strength, before);
@@ -901,55 +863,6 @@ mod tests {
         assert_eq!(dead.health, 0.);
         assert_eq!(dead.deaths, 2);
         assert_eq!(dead.revive_remaining, 6.);
-    }
-
-    #[test]
-    fn dead_energy_growth_and_hero_switch_preserve_missing_pool() {
-        use super::super::bond_catalog::BondCardId;
-        use super::super::bonds::BondsPlugin;
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .init_resource::<SelectedHero>()
-            .init_resource::<GameSession>()
-            .init_resource::<HeroVitals>()
-            .init_resource::<PlayerBuild>()
-            .add_plugins(BondsPlugin)
-            .add_systems(Update, synchronize_hero_growth);
-        app.world_mut()
-            .resource_mut::<PlayerBuild>()
-            .owned_bond_cards[BondCardId::JourneyStrength.index()] = true;
-        app.update();
-        {
-            let mut vitals = app.world_mut().resource_mut::<HeroVitals>();
-            vitals.alive = false;
-            vitals.health = 0.;
-            vitals.energy = vitals.max_energy - 37.;
-            vitals.deaths = 1;
-            vitals.revive_remaining = 6.;
-        }
-        for (level, kind) in [
-            (2, HeroKind::StormSavant),
-            (3, HeroKind::FrostOracle),
-            (4, HeroKind::StoneWarden),
-        ] {
-            app.world_mut().resource_mut::<GameSession>().level = level;
-            app.world_mut().resource_mut::<SelectedHero>().kind = kind;
-            for _ in 0..20 {
-                app.update();
-                let vitals = app.world().resource::<HeroVitals>();
-                assert!(
-                    (vitals.max_energy - vitals.energy - 37.).abs() < 0.005,
-                    "missing energy changed: {} / {}",
-                    vitals.energy,
-                    vitals.max_energy
-                );
-                assert!((0.0..=vitals.max_energy).contains(&vitals.energy));
-                assert!(!vitals.alive);
-                assert_eq!(vitals.health, 0.);
-                assert_eq!(vitals.deaths, 1);
-                assert_eq!(vitals.revive_remaining, 6.);
-            }
-        }
     }
 
     #[test]

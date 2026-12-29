@@ -11,6 +11,8 @@ use std::f32::consts::TAU;
 /// The bowl over the door (`tools/world/fort.py`).
 const BEACON: Vec3 = Vec3::new(-6.2, 5.45, 0.0);
 const FIRE: Vec3 = Vec3::new(1.0, 0.55, 0.18);
+/// The flame of the beacon, deep enough to stand out against a bright sky.
+const SIGNAL: Vec3 = Vec3::new(1.0, 0.38, 0.07);
 /// Tongues of flame per second in one fire.
 const TONGUES: f32 = 4.0;
 
@@ -49,12 +51,12 @@ fn burn(time: Res<Time>, session: Res<GameSession>, mut stage: ResMut<Stage>, mu
     if sound <= 0.0 {
         return;
     }
-    let high = 0.7 + 1.1 * sound;
-    if fx.unit() < dt * 7.0 {
+    let high = 1.0 + 1.6 * sound;
+    if fx.unit() < dt * 6.0 {
         let aside = Vec3::new(fx.between(-0.32, 0.32), 0.0, fx.between(-0.32, 0.32));
         let size = high * fx.between(0.8, 1.1);
         let life = fx.between(0.5, 0.8);
-        fx.flame(BEACON + aside, size, FIRE, life);
+        fx.flame(BEACON + aside, size, SIGNAL, life);
     }
     if fx.unit() < dt * (1.0 + 2.0 * sound) {
         fx.sparks(BEACON + Vec3::Y * high * 0.6, Vec3::Y, FIRE, 1, 0.8);
@@ -63,7 +65,7 @@ fn burn(time: Res<Time>, session: Res<GameSession>, mut stage: ResMut<Stage>, mu
     stage.lamp(
         BEACON + Vec3::Y * 0.8,
         3.0 + 3.5 * sound,
-        FIRE * (0.35 + 0.75 * sound) * beat,
+        SIGNAL * (0.35 + 0.75 * sound) * beat,
     );
 }
 

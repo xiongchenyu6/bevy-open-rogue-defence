@@ -149,7 +149,6 @@ pub struct HeroDef {
     pub base_stats: Stats,
     pub growth: Stats,
     pub base_health: f32,
-    pub base_energy: f32,
     /// Canonical starting skill used by non-interactive simulations.
     pub starting_skill: ContentId,
     /// Seeded hero offers choose exactly one of these thematic skills. Each is
@@ -157,19 +156,6 @@ pub struct HeroDef {
     pub starting_skill_pool: [ContentId; 3],
     /// Seconds, before the rarity shortens it.
     pub ultimate_cooldown: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SkillEffectKind {
-    Projectile,
-    Nova,
-    GroundZone,
-    AttackProc,
-    Orbit,
-    Summon,
-    Mark,
-    Echo,
-    Revive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,7 +169,6 @@ pub enum SkillTrigger {
 #[derive(Debug, Clone, Copy)]
 pub struct ScaledValue {
     pub base: f32,
-    pub per_rank: f32,
     pub attack_ratio: f32,
     pub spell_ratio: f32,
     pub summon_ratio: f32,
@@ -192,17 +177,10 @@ pub struct ScaledValue {
 impl ScaledValue {
     pub const ZERO: Self = Self {
         base: 0.0,
-        per_rank: 0.0,
         attack_ratio: 0.0,
         spell_ratio: 0.0,
         summon_ratio: 0.0,
     };
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct SkillEffect {
-    pub kind: SkillEffectKind,
-    pub power: ScaledValue,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -214,7 +192,7 @@ pub struct SkillDef {
     pub trigger: SkillTrigger,
     pub cooldown_secs: f32,
     pub max_rank: u8,
-    pub effect: SkillEffect,
+    pub power: ScaledValue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -309,7 +287,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 3.4,
         },
         base_health: 520.0,
-        base_energy: 280.0,
         starting_skill: "arc_chain",
         starting_skill_pool: ["arc_chain", "static_seal", "storm_matrix"],
         ultimate_cooldown: 50.0,
@@ -331,7 +308,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 1.8,
         },
         base_health: 500.0,
-        base_energy: 210.0,
         starting_skill: "ember_arrow",
         starting_skill_pool: ["ember_arrow", "cinder_aura", "meteor_seed"],
         ultimate_cooldown: 45.0,
@@ -353,7 +329,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 1.6,
         },
         base_health: 680.0,
-        base_energy: 190.0,
         starting_skill: "ground_pulse",
         starting_skill_pool: ["ground_pulse", "execution_brand", "bone_sentry"],
         ultimate_cooldown: 50.0,
@@ -375,7 +350,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 3.2,
         },
         base_health: 550.0,
-        base_energy: 300.0,
         starting_skill: "bone_sentry",
         starting_skill_pool: ["bone_sentry", "spirit_hound", "tide_elemental"],
         ultimate_cooldown: 55.0,
@@ -397,7 +371,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 2.8,
         },
         base_health: 590.0,
-        base_energy: 270.0,
         starting_skill: "tidal_fan",
         starting_skill_pool: ["tidal_fan", "frost_lance", "vortex_column"],
         ultimate_cooldown: 52.0,
@@ -419,7 +392,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 2.4,
         },
         base_health: 520.0,
-        base_energy: 240.0,
         starting_skill: "arcane_star",
         starting_skill_pool: ["arcane_star", "transmute_spark", "prism_echo"],
         ultimate_cooldown: 48.0,
@@ -441,7 +413,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 3.6,
         },
         base_health: 500.0,
-        base_energy: 310.0,
         starting_skill: "frost_lance",
         starting_skill_pool: ["frost_lance", "glacier_core", "frost_wyrm"],
         ultimate_cooldown: 54.0,
@@ -463,7 +434,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 1.5,
         },
         base_health: 640.0,
-        base_energy: 180.0,
         starting_skill: "execution_brand",
         starting_skill_pool: ["execution_brand", "blood_wheel", "ember_rebirth"],
         ultimate_cooldown: 48.0,
@@ -485,7 +455,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 2.0,
         },
         base_health: 530.0,
-        base_energy: 215.0,
         starting_skill: "orbit_blade",
         starting_skill_pool: ["orbit_blade", "flying_swords", "prism_echo"],
         ultimate_cooldown: 46.0,
@@ -507,7 +476,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 2.7,
         },
         base_health: 610.0,
-        base_energy: 250.0,
         starting_skill: "bolt_turret",
         starting_skill_pool: ["bolt_turret", "bone_sentry", "oath_banner"],
         ultimate_cooldown: 58.0,
@@ -529,7 +497,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 2.5,
         },
         base_health: 620.0,
-        base_energy: 245.0,
         starting_skill: "ground_pulse",
         starting_skill_pool: ["ground_pulse", "sky_judgment", "meteor_seed"],
         ultimate_cooldown: 52.0,
@@ -551,7 +518,6 @@ pub const HEROES: [HeroDef; 12] = [
             intelligence: 2.5,
         },
         base_health: 550.0,
-        base_energy: 245.0,
         starting_skill: "piercing_volley",
         starting_skill_pool: ["piercing_volley", "arcane_star", "triune_engine"],
         ultimate_cooldown: 50.0,
@@ -567,15 +533,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 3.6,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Projectile,
-            power: ScaledValue {
-                base: 45.0,
-                per_rank: 28.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.55,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 45.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.55,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -586,15 +548,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::EveryNthAttack(3),
         cooldown_secs: 0.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::AttackProc,
-            power: ScaledValue {
-                base: 25.0,
-                per_rank: 18.0,
-                attack_ratio: 0.55,
-                spell_ratio: 0.0,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 25.0,
+            attack_ratio: 0.55,
+            spell_ratio: 0.0,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -605,15 +563,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 4.4,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Projectile,
-            power: ScaledValue {
-                base: 55.0,
-                per_rank: 34.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.65,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 55.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.65,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -624,15 +578,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 5.2,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Projectile,
-            power: ScaledValue {
-                base: 24.0,
-                per_rank: 14.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.28,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 24.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.28,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -643,15 +593,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 10.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Summon,
-            power: ScaledValue {
-                base: 18.0,
-                per_rank: 11.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.0,
-                summon_ratio: 0.25,
-            },
+        power: ScaledValue {
+            base: 18.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.0,
+            summon_ratio: 0.25,
         },
     },
     SkillDef {
@@ -662,15 +608,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 14.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Summon,
-            power: ScaledValue {
-                base: 32.0,
-                per_rank: 14.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.0,
-                summon_ratio: 0.35,
-            },
+        power: ScaledValue {
+            base: 32.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.0,
+            summon_ratio: 0.35,
         },
     },
     SkillDef {
@@ -681,15 +623,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Passive,
         cooldown_secs: 0.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Orbit,
-            power: ScaledValue {
-                base: 28.0,
-                per_rank: 15.0,
-                attack_ratio: 0.35,
-                spell_ratio: 0.0,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 28.0,
+            attack_ratio: 0.35,
+            spell_ratio: 0.0,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -700,15 +638,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::EveryNthAttack(4),
         cooldown_secs: 0.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::AttackProc,
-            power: ScaledValue {
-                base: 0.0,
-                per_rank: 0.0,
-                attack_ratio: 0.6,
-                spell_ratio: 0.0,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 0.0,
+            attack_ratio: 0.6,
+            spell_ratio: 0.0,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -719,15 +653,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 4.8,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Nova,
-            power: ScaledValue {
-                base: 60.0,
-                per_rank: 35.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.7,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 60.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.7,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -738,15 +668,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 6.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Nova,
-            power: ScaledValue {
-                base: 65.0,
-                per_rank: 40.0,
-                attack_ratio: 0.65,
-                spell_ratio: 0.0,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 65.0,
+            attack_ratio: 0.65,
+            spell_ratio: 0.0,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -757,15 +683,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Passive,
         cooldown_secs: 0.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Mark,
-            power: ScaledValue {
-                base: 70.0,
-                per_rank: 40.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.8,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 70.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.8,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -776,15 +698,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Passive,
         cooldown_secs: 0.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::GroundZone,
-            power: ScaledValue {
-                base: 12.0,
-                per_rank: 8.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.15,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 12.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.15,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -795,15 +713,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 9.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::GroundZone,
-            power: ScaledValue {
-                base: 25.0,
-                per_rank: 14.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.22,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 25.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.22,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -814,15 +728,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 10.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Nova,
-            power: ScaledValue {
-                base: 180.0,
-                per_rank: 100.0,
-                attack_ratio: 0.0,
-                spell_ratio: 1.6,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 180.0,
+            attack_ratio: 0.0,
+            spell_ratio: 1.6,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -833,15 +743,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 8.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::GroundZone,
-            power: ScaledValue {
-                base: 32.0,
-                per_rank: 18.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.3,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 32.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.3,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -852,15 +758,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 11.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::GroundZone,
-            power: ScaledValue {
-                base: 120.0,
-                per_rank: 70.0,
-                attack_ratio: 0.0,
-                spell_ratio: 1.2,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 120.0,
+            attack_ratio: 0.0,
+            spell_ratio: 1.2,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -871,15 +773,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 12.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Summon,
-            power: ScaledValue {
-                base: 30.0,
-                per_rank: 16.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.0,
-                summon_ratio: 0.45,
-            },
+        power: ScaledValue {
+            base: 30.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.0,
+            summon_ratio: 0.45,
         },
     },
     SkillDef {
@@ -890,15 +788,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 12.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Summon,
-            power: ScaledValue {
-                base: 38.0,
-                per_rank: 20.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.0,
-                summon_ratio: 0.4,
-            },
+        power: ScaledValue {
+            base: 38.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.0,
+            summon_ratio: 0.4,
         },
     },
     SkillDef {
@@ -909,10 +803,7 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 8.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Mark,
-            power: ScaledValue::ZERO,
-        },
+        power: ScaledValue::ZERO,
     },
     SkillDef {
         id: "flying_swords",
@@ -922,15 +813,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 2.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Projectile,
-            power: ScaledValue {
-                base: 35.0,
-                per_rank: 20.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.35,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 35.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.35,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -941,15 +828,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::EveryNthSpell(5),
         cooldown_secs: 0.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Echo,
-            power: ScaledValue {
-                base: 0.35,
-                per_rank: 0.1,
-                attack_ratio: 0.0,
-                spell_ratio: 0.0,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 0.35,
+            attack_ratio: 0.0,
+            spell_ratio: 0.0,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -960,10 +843,7 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 16.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Summon,
-            power: ScaledValue::ZERO,
-        },
+        power: ScaledValue::ZERO,
     },
     SkillDef {
         id: "transmute_spark",
@@ -973,15 +853,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 7.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Nova,
-            power: ScaledValue {
-                base: 90.0,
-                per_rank: 50.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.8,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 90.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.8,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -992,15 +868,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 8.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Projectile,
-            power: ScaledValue {
-                base: 0.0,
-                per_rank: 0.0,
-                attack_ratio: 0.9,
-                spell_ratio: 0.0,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 0.0,
+            attack_ratio: 0.9,
+            spell_ratio: 0.0,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -1011,15 +883,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 14.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Nova,
-            power: ScaledValue {
-                base: 130.0,
-                per_rank: 65.0,
-                attack_ratio: 0.0,
-                spell_ratio: 1.1,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 130.0,
+            attack_ratio: 0.0,
+            spell_ratio: 1.1,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -1030,15 +898,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Passive,
         cooldown_secs: 90.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Revive,
-            power: ScaledValue {
-                base: 240.0,
-                per_rank: 120.0,
-                attack_ratio: 0.0,
-                spell_ratio: 1.8,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 240.0,
+            attack_ratio: 0.0,
+            spell_ratio: 1.8,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -1049,15 +913,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 18.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Summon,
-            power: ScaledValue {
-                base: 80.0,
-                per_rank: 42.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.0,
-                summon_ratio: 0.8,
-            },
+        power: ScaledValue {
+            base: 80.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.0,
+            summon_ratio: 0.8,
         },
     },
     SkillDef {
@@ -1068,15 +928,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 22.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Summon,
-            power: ScaledValue {
-                base: 95.0,
-                per_rank: 50.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.0,
-                summon_ratio: 1.0,
-            },
+        power: ScaledValue {
+            base: 95.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.0,
+            summon_ratio: 1.0,
         },
     },
     SkillDef {
@@ -1087,10 +943,7 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Passive,
         cooldown_secs: 0.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Orbit,
-            power: ScaledValue::ZERO,
-        },
+        power: ScaledValue::ZERO,
     },
     SkillDef {
         id: "fate_cube",
@@ -1100,10 +953,7 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 12.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Echo,
-            power: ScaledValue::ZERO,
-        },
+        power: ScaledValue::ZERO,
     },
     SkillDef {
         id: "flame_ray",
@@ -1113,15 +963,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 7.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Projectile,
-            power: ScaledValue {
-                base: 16.0,
-                per_rank: 8.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.18,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 16.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.18,
+            summon_ratio: 0.0,
         },
     },
     SkillDef {
@@ -1132,15 +978,11 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         trigger: SkillTrigger::Cooldown,
         cooldown_secs: 5.0,
         max_rank: 5,
-        effect: SkillEffect {
-            kind: SkillEffectKind::Projectile,
-            power: ScaledValue {
-                base: 90.0,
-                per_rank: 40.0,
-                attack_ratio: 0.0,
-                spell_ratio: 0.8,
-                summon_ratio: 0.0,
-            },
+        power: ScaledValue {
+            base: 90.0,
+            attack_ratio: 0.0,
+            spell_ratio: 0.8,
+            summon_ratio: 0.0,
         },
     },
 ];

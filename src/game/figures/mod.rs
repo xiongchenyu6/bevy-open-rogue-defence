@@ -256,6 +256,7 @@ fn animate(
         state[2] = Vec4::new(figure.dissolve, figure.ghost, figure.glow, figure.seed);
         state[3] = figure.edge;
         state[4] = here.extend(figure.tall);
+        state[5] = Vec4::from(figure.look.dye);
     }
 }
 

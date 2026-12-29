@@ -307,3 +307,42 @@ impl AssetLoader for MovesLoader {
         &["clips"]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::cast::{CAST, body};
+    use super::*;
+
+    fn read(name: &str) -> Vec<u8> {
+        std::fs::read(format!(
+            "{}/assets/figures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn everybody_finds_the_moves_of_the_look() {
+        let people = read("human.clips");
+        let people = Parts::open(&people).unwrap().moves().unwrap().clips;
+        for look in CAST.iter().filter(|look| body(look) == look.body) {
+            let (model, _) = figure(
+                &read(&format!("{}.fig", look.body)),
+                RenderAssetUsages::all(),
+            )
+            .unwrap();
+            let clips = model.moves.map_or(people.clone(), |own| own.clips);
+            for name in [look.idle, look.walk, look.run, look.cast]
+                .iter()
+                .chain(look.strikes)
+                .chain(look.falls)
+            {
+                assert!(
+                    clips.iter().any(|clip| clip.name == *name),
+                    "{} has no {name}",
+                    look.name
+                );
+            }
+        }
+    }
+}

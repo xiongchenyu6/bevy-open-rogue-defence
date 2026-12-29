@@ -240,9 +240,9 @@ fn head(
         table.spawn((
             words(
                 if language.is_chinese() {
-                    format!("新指挥官接替{old}，继承全部技能与属性；{old}的武器与天赋继续为你所用。")
+                    format!("新指挥官接替{old}，保留全部技能与羁绊，并继承{old} 45%的属性、武器与终极技能威力。")
                 } else {
-                    format!("Whoever you choose leads from now on, with all your skills and attributes. {old}'s weapon and gifts stay with you.")
+                    format!("Whoever you choose leads from now on and keeps all skills and bonds. {old} lives on in them: 45% of the attributes, the weapon and the ultimate.")
                 },
                 shape.pick(16.0, 13.0, 14.0),
                 kit::PAPER,
