@@ -1,0 +1,192 @@
+{
+ "style_human": "Hero of a stylised fantasy action game, sculpted in 3D and painted by hand like a high-end collectible figurine: bold simple shapes that still read when the figure is two centimetres tall, chunky heroic proportions five and a half heads tall, big hands and big boots, exaggerated shoulders and one oversized signature shape, broad clean planes of clear saturated middle-value colour with soft brush strokes and dark ink accents in the seams, no large black areas, one vivid glowing accent colour, fully clothed with a closed collar. Full-body front view, standing straight in a symmetrical A-pose, both arms held out from the body at 45 degrees with empty hands in loose fists, legs slightly apart, whole figure from head to boots inside the frame with margin, plain flat neutral grey background, even soft light, no cast shadow, nothing in the hands, no text.",
+ "style_foe": "Monster of a stylised fantasy action game, sculpted in 3D and painted by hand like a high-end collectible figurine: bold simple shapes that still read when the figure is two centimetres tall, exaggerated chunky proportions with big head and big hands, dark weathered body of charcoal chitin, bone and scorched iron, broad clean planes with dark ink accents in the seams, one vivid glowing accent of hot orange-red in the eyes and cracks. Full-body front view, standing upright in a symmetrical A-pose, both arms held out from the body at 45 degrees with empty hands, legs apart, whole figure inside the frame with margin, plain flat neutral grey background, even soft light, no cast shadow, nothing in the hands, no text.",
+ "style_beast": "Creature of a stylised fantasy action game, sculpted in 3D and painted by hand like a high-end collectible figurine: bold simple shapes that still read when the figure is two centimetres tall, exaggerated chunky proportions, broad clean planes with soft brush strokes and dark ink accents in the seams, one vivid glowing accent. Whole creature inside the frame with margin, plain flat neutral grey background, even soft light, no cast shadow, no text.",
+ "cast": {
+  "storm_savant": {
+   "style": "human",
+   "height": 1.85,
+   "text": "A storm mage in his thirties with a sharp short beard and swept-back silver-streaked black hair: long royal violet-blue coat closed to the neck with an enormous stiff upturned collar lined in bright yellow, copper lightning-rod pauldrons on both shoulders with small arcing yellow sparks, leather gauntlets wound with copper coils, wide belt with glass capacitors glowing yellow, coat tails split at the front over grey-violet trousers, tall brown boots."
+  },
+  "ember_ranger": {
+   "style": "human",
+   "height": 1.78,
+   "text": "A lean huntress in her late twenties with a freckled face and a thick copper-red braid: large pointed hood of rust-red leather with a feathered mantle over the shoulders, long fitted dark brown leather coat split at the front over loose dark brown trousers tucked into tall buckled boots, one long glove of blackened scales on the left arm glowing orange at the seams, quiver strap across the chest with ember-orange fletching behind the right shoulder."
+  },
+  "stone_warden": {
+   "style": "human",
+   "height": 1.95,
+   "text": "A massive broad guardian in his fifties with a grey braided beard and a bald head: gigantic rounded granite pauldrons grown over with patches of green moss, chest plate of carved stone slabs bound with bronze straps and an amber glowing rune in the centre, heavy stone greaves and stone knuckle gauntlets, short ochre tabard, thick iron-shod boots."
+  },
+  "spirit_keeper": {
+   "style": "human",
+   "height": 1.8,
+   "text": "A calm elder druid woman with long white hair in two loose plaits and dark skin: tall branching antler headdress hung with small jade charms, layered cloak of large pale-green leaves and grey fur over the shoulders, cream robe to mid-calf with jade embroidery, wide jade belt with a carved mask, bracelets of glowing jade beads, bare toes in soft hide boots."
+  },
+  "tide_walker": {
+   "style": "human",
+   "height": 1.82,
+   "text": "An athletic sea priest in his late twenties with a turquoise undercut hairstyle and light brown skin: one huge pearly spiral-shell pauldron on the left shoulder, sleeveless deep teal robe with white wave trim and a flowing aqua sash like water around the waist, scale-mail skirt in sea green, bandaged forearms with glowing aqua tattoos, sandals over wrapped shins."
+  },
+  "star_wagerer": {
+   "style": "human",
+   "height": 1.8,
+   "text": "A roguish gambler in his thirties with a thin moustache: very wide-brimmed midnight-blue hat with a golden star pinned to it, long midnight-blue duster coat with gold constellations embroidered on it and a tall collar, crimson waistcoat, gold chains and big gold coins on the belt, fingerless gloves glowing gold at the fingertips, polished boots with gold spurs."
+  },
+  "frost_oracle": {
+   "style": "human",
+   "height": 1.78,
+   "text": "A pale tall seeress in her forties with ice-white long hair: tall jagged crown of clear blue ice crystals, high-collared white and pale blue gown with a stiff bell skirt to the ankles edged in fur, broad shoulder mantle of snowy owl feathers, blue silk panels with silver frost embroidery, long white gloves with glowing icy blue fingertips."
+  },
+  "iron_berserker": {
+   "style": "human",
+   "height": 1.92,
+   "text": "A hulking female warrior in her thirties with a wild crimson mohawk mane and a broken nose: dark iron half-plate over a padded crimson gambeson, spiked iron pauldron on the right shoulder with a thick black bear pelt, war paint across the face, heavy chains wrapped around both forearms glowing red-hot, studded leather war skirt, iron-plated boots."
+  },
+  "rift_dancer": {
+   "style": "human",
+   "height": 1.75,
+   "text": "A slim masked duelist in her twenties with short asymmetrical black hair with magenta tips: half mask of white porcelain, extremely long magenta scarf wrapped around the neck with two tails behind, tight black and plum lacquered armour with angular plates like broken glass glowing magenta at the edges, split hip cape, dark leggings, light pointed boots."
+  },
+  "grove_artificer": {
+   "style": "human",
+   "height": 1.72,
+   "text": "A stocky inventor in her forties with round brass goggles on her forehead and curly auburn hair with leaves in it: a big backpack frame of living wood and brass pipes rising above both shoulders with a glowing green lantern and sprouting leaves, thick leather apron over a moss-green work shirt, one oversized mechanical wooden gauntlet on the right arm, tool belt, heavy boots."
+  },
+  "solar_vanguard": {
+   "style": "human",
+   "height": 1.9,
+   "text": "A radiant knight in his thirties with short golden hair and dark brown skin: gleaming gold and ivory plate armour, a large golden sun disc with pointed rays standing upright behind the shoulders like a halo, white tabard with a golden sun, white cape ends behind the legs, winged gauntlets, armoured greaves, breastplate glowing warm gold in the centre."
+  },
+  "void_reaper": {
+   "style": "human",
+   "height": 1.88,
+   "text": "A gaunt reaper: deep cowl of black cloth with a white elongated bird-skull mask inside it and two glowing violet eyes, tattered layered black-violet robe with jagged hem to the ankles, spiked bone pauldrons, ribcage armour with a violet glow inside, long clawed gauntlets of dark metal, pointed iron shoes."
+  },
+  "rift_sapper": {
+   "style": "foe",
+   "height": 1.45,
+   "text": "A hunched goblin-like sapper foot soldier: huge jaw with lower tusks, small glowing orange eyes under a battered iron pot helmet, bundle of clay firebombs strapped to the back, scrap-iron shoulder plate, ragged dark red loincloth and leather trousers, long thick arms."
+  },
+  "gnawling": {
+   "style": "beast",
+   "height": 0.95,
+   "text": "A starving hound-sized rift rat-wolf standing on four legs: huge oversized jaws full of bone teeth, spiky ridge of dark quills along the hunched back, charcoal hide stretched over the ribs, glowing hot orange eyes and orange cracks along the flanks, thin whip tail. Exact side view facing left, all four legs visible and apart, mouth slightly open."
+  },
+  "shell_guard": {
+   "style": "foe",
+   "height": 1.8,
+   "text": "A beetle knight: massive curved charcoal carapace like a domed tower shield covering both shoulders and the back of the head, horned beetle helm with a glowing orange slit, thick plated arms, segmented armour skirt, stout plated legs."
+  },
+  "void_caster": {
+   "style": "foe",
+   "height": 1.75,
+   "text": "A lanky acid archer: long thin neck and long insect-like mandibles, hood of dark membrane, swollen glowing orange-yellow acid sac at the throat, spindly long arms with bone bracers, tattered dark green cloak, thin digitigrade-looking armoured legs."
+  },
+  "core_rusher": {
+   "style": "beast",
+   "height": 1.45,
+   "text": "A battering-ram boar beast standing on four legs: enormous plated skull like an iron ram with two forward tusks, thick muscular neck and shoulders covered in scorched iron plates, narrow hips, short powerful legs with hooves, charcoal hide, glowing hot orange vents along the spine. Exact side view facing left, all four legs visible and apart."
+  },
+  "chanting_acolyte": {
+   "style": "foe",
+   "height": 1.75,
+   "text": "A cult drummer priest: tall pointed charcoal hood with a single glowing orange eye symbol, long ragged robe in dark crimson to the ankles, a heavy collar of bones and bells, a round war drum strapped to the belly with glowing orange runes, wrapped forearms."
+  },
+  "iron_colossus": {
+   "style": "foe",
+   "height": 2.5,
+   "text": "A towering siege golem: gigantic barrel torso of riveted scorched iron plates, tiny head sunk between colossal boulder-like shoulders, enormous fists almost touching the ground, furnace grate in the chest glowing hot orange, short thick pillar legs."
+  },
+  "burrow_stalker": {
+   "style": "beast",
+   "height": 1.25,
+   "text": "A burrowing mole-mantis predator standing on four crouched insect legs with two big scythe digging claws raised in front: flat armoured wedge head without eyes, circular mouth, segmented charcoal carapace back with dirt-coloured dust, glowing hot orange seams between the plates. Exact side view facing left, all legs visible and apart."
+  },
+  "field_mender": {
+   "style": "foe",
+   "height": 1.7,
+   "text": "A plague nurse healer of the horde: long beaked bone mask, wide-brimmed flat hat, long patched charcoal coat to the shins, shoulders hung with glass jars and leeches glowing sickly yellow-green, bandaged hands and arms, satchel, lantern jar glowing yellow-green on the chest."
+  },
+  "split_spore": {
+   "style": "foe",
+   "height": 1.6,
+   "text": "A fat waddling fungus brute: huge bulbous mushroom cap head covered in swollen pustules glowing orange, no neck, wide mouth across the belly, round bloated body of grey-purple fungus flesh, short thick arms and stubby legs, smaller mushrooms sprouting from the shoulders."
+  },
+  "null_eye": {
+   "style": "beast",
+   "height": 1.5,
+   "text": "A floating eye horror: one gigantic lidded eyeball with a glowing hot orange iris in a round shell of dark cracked stone and horns, a crown of short spikes on the top, six thick curling tentacles hanging below. Front view, symmetrical."
+  },
+  "siege_lobber": {
+   "style": "foe",
+   "height": 2.3,
+   "text": "A siege troll thrower: hunched giant with one enormously oversized right arm and shoulder, small mean head with an underbite, charcoal hide, a wooden basket of glowing orange boulders strapped to the back, iron bands on the big forearm, rope belt with skulls, thick legs with stone-like feet."
+  },
+  "cinder_colossus": {
+   "style": "foe",
+   "height": 3.6,
+   "text": "A colossal lava titan boss: body of black basalt columns with rivers of glowing molten orange lava between them, crown of jagged obsidian spikes around a furious skull-like face with burning eyes, gigantic smoking shoulders like twin volcano craters, enormous hands with molten fingers, thick pillar legs."
+  },
+  "abyssal_leviathan": {
+   "style": "beast",
+   "height": 3.4,
+   "text": "An abyssal sea dragon boss standing upright on two thick hind legs with a heavy long tail: anglerfish-like jaws with long glass teeth and a glowing cyan lure, tall torn dorsal sail along the back, dark blue-black scales with rows of glowing cyan spots, strong clawed forearms. Exact side view facing left, whole body and tail visible."
+  },
+  "dread_veil": {
+   "style": "foe",
+   "height": 3.3,
+   "text": "A towering wraith queen boss: tall crown of black thorns, featureless white porcelain face with crying black cracks and violet glowing eyes, immense layered veil and robe of torn black gauze falling to the ground, long thin arms with elongated bone claws, a cage of ribs with a violet flame inside the chest."
+  },
+  "sun_crown_magus": {
+   "style": "foe",
+   "height": 3.2,
+   "text": "A fallen sun archmage boss: tall desiccated king in tarnished gold armour and tattered ivory robes, huge broken golden sun crown with radiating blades around the head, face burnt to a black mask with blazing white-gold eyes, wide gold collar, glowing cracks of golden light through the chest and forearms, long robe to the ankles."
+  },
+  "green_regent": {
+   "style": "foe",
+   "height": 3.7,
+   "text": "A gigantic forest tyrant boss: titan of twisted ancient roots and bark, broad crown of living branches with dark green leaves, wooden skull-like face with glowing acid-green eyes, chest hollow with an acid-green glowing heart, moss cape over the shoulders, enormous root claws, thick trunk legs with roots."
+  },
+  "embermaw": {
+   "style": "beast",
+   "height": 2.4,
+   "text": "A fire lion alpha standing on four legs: huge head with sabre fangs and a mane of black volcanic spikes glowing orange between them, muscular dark red-brown body with glowing ember cracks, big paws with obsidian claws, tufted burning tail. Exact side view facing left, all four legs visible and apart, mouth slightly open."
+  },
+  "tidehorn": {
+   "style": "beast",
+   "height": 2.6,
+   "text": "An armoured ice rhinoceros matriarch standing on four legs: one gigantic curved horn of blue glacier ice, thick neck collar of frozen plates, heavy body of slate-blue hide with shaggy white fur on the shoulders and belly, icicle spikes along the back, stout legs with broad feet. Exact side view facing left, all four legs visible and apart."
+  },
+  "plaguejaw": {
+   "style": "beast",
+   "height": 2.5,
+   "text": "A plague crocodile-toad elder standing on two thick hind legs with a heavy tail: gigantic wide jaw with crooked teeth dripping, warty swamp-green and purple hide, back covered in swollen glowing yellow-green spore pods, short strong forearms with claws. Exact side view facing left, whole body and tail visible."
+  },
+  "bone_sentry": {
+   "style": "foe",
+   "height": 1.75,
+   "text": "A friendly undead gate guard: clean ivory skeleton warrior in a dented teal-blue half-plate cuirass and open helmet with a teal plume, glowing cyan eyes and glowing cyan ribs, round teal shoulder guards, teal cloth skirt, bony legs in greaves. The glow is cyan, not orange."
+  },
+  "spirit_hound": {
+   "style": "beast",
+   "height": 1.1,
+   "text": "A noble ghost wolf standing on four legs: thick flowing mane, sleek pale jade-white fur with swirling glowing cyan-green spirit markings, pointed ears, long bushy tail like mist. Exact side view facing left, all four legs visible and apart, mouth closed."
+  },
+  "tide_elemental": {
+   "style": "foe",
+   "height": 1.9,
+   "text": "A friendly water elemental: broad-shouldered body made of swirling translucent blue-green water waves with white foam edges, shell mask face with two glowing cyan eyes, big wave-shaped forearms and hands, coral and pearls on the shoulders, lower body of swirling water forming two thick legs. The glow is cyan, not orange."
+  },
+  "ancestor_colossus": {
+   "style": "foe",
+   "height": 3.0,
+   "text": "A friendly ancestral stone guardian: giant statue warrior of pale carved jade and white marble with golden inlays, stern bearded face under a tall ceremonial helmet, layered stone armour plates, glowing cyan runes across the chest and arms, enormous square shoulders, pillar legs. The glow is cyan, not orange."
+  },
+  "frost_wyrm": {
+   "style": "beast",
+   "height": 1.8,
+   "text": "A friendly ice dragon standing on four legs with two large raised wings: slender white and ice-blue body, crystal horns, glowing cyan eyes and chest, translucent icy wing membranes, long tail. Front three-quarter view, wings spread symmetrically."
+  }
+ }
+}
