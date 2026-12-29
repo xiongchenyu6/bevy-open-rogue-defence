@@ -3,7 +3,10 @@
 //! its walls. `tools/world` makes these files; the numbers here come from the same layout that was
 //! painted, so what blocks in the picture is what blocks in the rules.
 use super::{
-    AssetReadinessInputSet, CampaignMenu, CampaignRun, asset_readiness::Needed, figures::Rows,
+    AssetReadinessInputSet, CampaignMenu, CampaignRun,
+    asset_readiness::Needed,
+    campaign::{self, CHAPTER_COUNT},
+    figures::Rows,
     resources::GameSession,
 };
 use bevy::{
@@ -120,26 +123,21 @@ struct GateCorner {
     slots: Vec<[f32; 2]>,
 }
 
-const PLACES: [(&str, &str); 3] = [
-    (
-        "dawn_pass",
-        include_str!("../../assets/places/dawn_pass/place.json"),
-    ),
-    (
-        "tidal_causeway",
-        include_str!("../../assets/places/tidal_causeway/place.json"),
-    ),
-    (
-        "ember_foundry",
-        include_str!("../../assets/places/ember_foundry/place.json"),
-    ),
+/// What the painter wrote about the gates of `campaign::PLACES`.
+const PLACES: [&str; CHAPTER_COUNT] = [
+    include_str!("../../assets/places/dawn_pass/place.json"),
+    include_str!("../../assets/places/tidal_causeway/place.json"),
+    include_str!("../../assets/places/ember_foundry/place.json"),
+    include_str!("../../assets/places/frozen_bridge/place.json"),
+    include_str!("../../assets/places/green_cloister/place.json"),
+    include_str!("../../assets/places/rift_citadel/place.json"),
 ];
 
 impl Place {
     pub fn of_chapter(chapter: usize) -> (&'static str, Self) {
-        let (name, text) = PLACES[chapter % PLACES.len()];
-        let place = serde_json::from_str(text).expect("place files are checked by a test");
-        (name, place)
+        let place =
+            serde_json::from_str(PLACES[chapter]).expect("place files are checked by a test");
+        (campaign::PLACES[chapter], place)
     }
 
     /// How much of the key light reaches somebody at this spot, 0..1.
