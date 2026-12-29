@@ -29,9 +29,17 @@ def heights(raw, state, names):
 def turned(p): return [round(float(v), 4) for v in (p[0], p[2], -p[1])]
 
 
+def sink(img, z, deep):
+    """the ground far below the road goes under in the colour of the depth, so that the road stands out"""
+    z = cv2.resize(z.astype(np.float32), img.shape[1::-1], interpolation=cv2.INTER_AREA); k = np.clip((deep["from"] - z) / (deep["from"] - deep["to"]), 0, 1); k = cv2.dilate((k * k * (3 - 2 * k) * deep["amount"]).astype(np.float32), np.ones((5, 5)))[..., None]
+    return np.clip(img * (1 - k) + np.array(deep["colour"][::-1], np.float32) * 255 * k, 0, 255).astype(np.uint8)
+
+
 def write(raw, out, whole, crops, box, light):
     """everything in the game's axes: x along the road, y up, z towards the viewer"""
-    meta = json.load(open(f"{raw}/place.json")); webp(f"{out}/plate.mips.webp", whole, 90); webp(f"{out}/gate.mips.webp", np.concatenate(list(crops.values())), 90); x0, y0, x1, y1 = box; high, d = heights(raw, "whole", meta["objects"]["whole"]); h, w = high.shape[:2]; bw, bh = x1 - x0, y1 - y0; row = w // bw
+    meta = json.load(open(f"{raw}/place.json")); x0, y0, x1, y1 = box; light = dict(light); deep = light.pop("deep", None)
+    if deep: z = lambda state: np.load(f"{raw}/data.{state}.npz")["z"]; whole = sink(whole, z("whole"), deep); crops = {s: sink(c, z(s)[y0:y1, x0:x1], deep) for s, c in crops.items()}
+    webp(f"{out}/plate.mips.webp", whole, 90); webp(f"{out}/gate.mips.webp", np.concatenate(list(crops.values())), 90); high, d = heights(raw, "whole", meta["objects"]["whole"]); h, w = high.shape[:2]; bw, bh = x1 - x0, y1 - y0; row = w // bw
     page = np.zeros((h + -(-len(crops) // row) * bh, w, 3), np.uint8); page[:h] = high; slots = []
     for i, state in enumerate(crops): x, y = i % row * bw, h + i // row * bh; page[y:y + bh, x:x + bw] = heights(raw, state, meta["objects"][state])[0][y0:y1, x0:x1]; slots.append([x, y])
     webp(f"{out}/height.webp", page, 101); sway = np.zeros(max(map(int, meta["objects"]["whole"])) + 2, np.float32)
