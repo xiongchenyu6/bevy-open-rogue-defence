@@ -20,12 +20,13 @@ ink line and the light of the painting. What the picture shows is what the rules
 **Goal**: A painted place per chapter with its own light; campaign map, hero draft, cards, bonds, equipment, camp and shop panels, settings, victory and defeat in one style; phone layout.
 **Success Criteria**: No text over text, nothing covers the fight, every control has a tooltip or a preview, touch targets of 44 px or more, one language per screen.
 **Tests**: layout checks at 1280x720, 2560x1080, 844x390 and 390x844; localisation tests.
-**Status**: Not Started
+**Status**: In Progress (interface written, places missing)
 
 ## Stage 4: Rules and balance
 **Goal**: Spawns and pacing that make a fight; win rates against a target curve; useless and overpowered cards fixed.
-**Success Criteria**: Active play: chapter 1 about 90%, chapters 2 to 5 between 60% and 80%, chapter 6 about 50%, no class more than 15 points off; passive play loses from chapter 2 on.
-**Tests**: `balance_sim` sweeps over seeds, classes and chapters; unit tests for each changed rule.
+**Success Criteria**: A player who acts (the pilot in `src/game/pilot.rs`) and trains with what he earned wins gate 1 in about 90%, gates 2 to 5 in 60% to 80%, gate 6 in about 50% of the battles; no commander is more than 15 points off; whoever only stands there loses from gate 2 on; battles are lost at any time, not only in the first third.
+**Before**: 72 battles of the old game with its own greedy bot: gates 1 to 4 6 of 6 alive after 24 minutes with 0 to 0.2 lives lost, gate 5 3 of 6 lost at 13 minutes, gate 6 3 of 6 lost between 6 and 13 minutes; who was alive after the twelfth wave could not lose any more. Standing still lost everywhere, after 1 to 6 minutes.
+**Tests**: `tools/balance.py` over seeds, commanders and gates; unit tests for each changed rule.
 **Status**: Not Started
 
 ## Stage 5: Review and second pass
