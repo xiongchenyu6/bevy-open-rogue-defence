@@ -1,13 +1,13 @@
 """Beasts: a raw model gets a clean skin, bones and moves.
 
-blender -b -P beast.py -- prep <raw.glb> <name> <work>      clean mesh, new unwrap, skin.png, and three views with a grid to place the joints by
+blender -b -P beast.py -- prep <raw.glb> <name> <work>      clean mesh ($THIN: python and thin.py), new unwrap, skin.png, and three views with a grid to place the joints by
 blender -b -P beast.py -- rig <name> <work> <outdir>        joints of beasts.json, weights ($WEIGHTS: python and script), moves -> <outdir>/<name>.glb and .png
 
 Beasts look along -Y and stand on z 0, metres; their left side is x > 0. In beasts.json: `tall` metres, `turn` degrees about z until the raw
 model looks along -Y, `faces`, `spine` the joints hips, waist, shoulders, neck, head and tip of the nose as [y, z], `jaw` hinge and tip, `tail` its joints,
 `legs` name: [hip, knee, ankle, toe] as [x, y, z] of the left one (`paw` in front, `foot` behind, so that the packer can read the pace from the hind feet; `arm` hangs free),
 `wing` [root, bend, tip] of the left one, `feelers` {count, ring, top, low}, `mood` how it moves (see moves). Moves: idle, walk, run, bite@blow, roar, sleep, rise, fall."""
-import json, math, os, subprocess, sys
+import json, math, os, subprocess, sys, tempfile
 import bmesh, bpy
 import numpy as np
 from mathutils import Matrix, Vector
@@ -30,6 +30,31 @@ def shine(me, build):
     nt.links.new(em.outputs[0], out.inputs[0]); nt.links.new(build(nt), em.inputs[0]); me.materials.clear(); me.materials.append(m); return nt
 
 
+def outside(tool, job):
+    """a step in a Python of its own ($THIN, $WEIGHTS: python and script) that changes or answers a file of arrays"""
+    subprocess.run([*os.environ[tool].split(), *job], check=True, env={k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")})
+
+
+def thin(body, faces):
+    """gives the body fewer triangles (thin.py) and hands back the full one, to paint the new skin from"""
+    me = body.data; full = body.copy(); full.name = "Full"; bpy.context.scene.collection.objects.link(full); me.calc_loop_triangles()
+    job = os.path.join(tempfile.mkdtemp(), "thin.npz"); np.savez(job, v=points(me), f=np.array([t.vertices[:] for t in me.loop_triangles]), faces=faces)
+    if len(me.polygons) > faces: outside("THIN", [job])
+    d = np.load(job); new = bpy.data.meshes.new("thin"); new.from_pydata(d["v"].tolist(), [], d["f"].tolist()); new.validate(); new.update(); body.data = new; new.shade_smooth(); return full
+
+
+def unwrap(me): me.uv_layers.new(name="skin"); bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.uv.smart_project(angle_limit=math.radians(62), island_margin=.003, area_weight=.2); bpy.ops.uv.select_all(action="SELECT"); bpy.ops.uv.average_islands_scale(); bpy.ops.uv.pack_islands(margin=.004, rotate=True); bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def paint(full, body, picture, size, tall):
+    """a new skin for the thin body, taken from the full one, which goes away"""
+    old = full.data.uv_layers[0].name
+    def painted(nt): u, t = nt.nodes.new("ShaderNodeUVMap"), nt.nodes.new("ShaderNodeTexImage"); u.uv_map = old; t.image = picture; nt.links.new(u.outputs[0], t.inputs[0]); return t.outputs[0]
+    shine(full.data, painted); skin = bpy.data.images.new("skin", size, size); held = []; nt = shine(body.data, lambda nt: (held.append(nt.nodes.new("ShaderNodeTexImage")), held[0])[1].outputs[0]); nt.links.clear(); held[0].image = skin; nt.nodes.active = held[0]
+    sc = bpy.context.scene; sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = 8; only(body); full.select_set(True)
+    bpy.ops.object.bake(type="EMIT", use_selected_to_active=True, cage_extrusion=.012 * tall, max_ray_distance=.04 * tall, margin=8, use_clear=True); bpy.data.objects.remove(full); return skin
+
+
 def prep(raw, spec, work):
     bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; bpy.ops.import_scene.gltf(filepath=raw); parts = [o for o in sc.objects if o.type == "MESH"]
     for o in parts: o.select_set(True)
@@ -43,14 +68,7 @@ def prep(raw, spec, work):
     # the file splits the skin along the seams of its texture; decimated like that it would tear open
     bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=2e-5 * spec["tall"]); bm.to_mesh(me); bm.free()
     old = next(n.image for n in me.materials[0].node_tree.nodes if n.type == "TEX_IMAGE" and any(l.to_socket.name == "Base Color" for l in n.outputs[0].links))
-    faces = spec.get("faces", 5000)
-    if len(me.polygons) > faces: m = body.modifiers.new("d", "DECIMATE"); m.ratio = faces / len(me.polygons); bpy.ops.object.modifier_apply(modifier="d")
-    me = body.data; me.shade_smooth(); wide = me.uv_layers[0].name; me.uv_layers.new(name="skin"); me.uv_layers["skin"].active = True; only(body)
-    bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.uv.smart_project(angle_limit=math.radians(62), island_margin=.003, area_weight=.2); bpy.ops.uv.average_islands_scale(); bpy.ops.uv.pack_islands(margin=.004, rotate=True); bpy.ops.object.mode_set(mode="OBJECT")
-
-    def painted(nt): u, t = nt.nodes.new("ShaderNodeUVMap"), nt.nodes.new("ShaderNodeTexImage"); u.uv_map = wide; t.image = old; nt.links.new(u.outputs[0], t.inputs[0]); return t.outputs[0]
-    nt = shine(me, painted); skin = bpy.data.images.new("skin", 1024, 1024); to = nt.nodes.new("ShaderNodeTexImage"); to.image = skin; nt.nodes.active = to; me.uv_layers["skin"].active_render = True
-    sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = 8; bpy.ops.object.bake(type="EMIT", margin=8, use_clear=True); me.uv_layers.remove(me.uv_layers[wide])
+    full = thin(body, spec.get("faces", 5000)); me = body.data; only(body); unwrap(me); skin = paint(full, body, old, 1024, spec["tall"])
     skin.filepath_raw = f"{work}/skin.png"; skin.file_format = "PNG"; skin.save()
 
     def fresh(nt): t = nt.nodes.new("ShaderNodeTexImage"); t.image = skin; return t.outputs[0]
@@ -226,7 +244,7 @@ def rig(name, spec, work, outdir):
     bpy.ops.wm.open_mainfile(filepath=f"{work}/prep.blend"); sc = bpy.context.scene; body = bpy.data.objects["Body"]; me = body.data; b = Beast(spec); names = list(b.bones); co = points(me); size = float(np.ptp(co, 0).max())
     me.calc_loop_triangles(); tri = np.array([t.vertices[:] for t in me.loop_triangles]); hold = [n for n in names if n != "root" or not spec.get("spine")]; job = f"{work}/weights.npz"
     np.savez(job, v=co, f=tri, a=np.array([b.bones[n][1] for n in hold]), b=np.array([b.bones[n][2] for n in hold]), voxel=size * spec.get("voxel", .009), power=spec.get("power", 4.0), smooth=spec.get("smooth", 3), cap=-1, cap_z=0)
-    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}; subprocess.run([*os.environ["WEIGHTS"].split(), job, job + ".out.npz"], check=True, env=env); W = np.load(job + ".out.npz")["w"]
+    outside("WEIGHTS", [job, job + ".out.npz"]); W = np.load(job + ".out.npz")["w"]
     keep = np.argsort(-W, 1)[:, :4]; Z = np.zeros_like(W); np.put_along_axis(Z, keep, np.take_along_axis(W, keep, 1), 1); W = Z / Z.sum(1, keepdims=True)
     arm = bpy.data.armatures.new("Armature"); ob = bpy.data.objects.new("Armature", arm); sc.collection.objects.link(ob); only(ob); bpy.ops.object.mode_set(mode="EDIT")
     for n, (p, a, z) in b.bones.items():

@@ -17,6 +17,7 @@ STONE, WOOD, DARK, BRONZE, STEEL, BLUE, GOLD, SHINE = (0.36, 0.38, 0.44), (0.36,
 
 class Body:
     """Parts of one thing, each hung on a bone (or shared between two)."""
+    rounds = 2
 
     def __init__(self, bones):
         self.bones, self.parts = bones, []
@@ -25,7 +26,7 @@ class Body:
         ob = bpy.data.objects.new("part", mesh)
         bpy.context.collection.objects.link(ob)
         if bevel:
-            m = ob.modifiers.new("bevel", "BEVEL"); m.width, m.segments, m.limit_method = bevel, 2, "ANGLE"
+            m = ob.modifiers.new("bevel", "BEVEL"); m.width, m.segments, m.limit_method = bevel, self.rounds, "ANGLE"
             bpy.context.view_layer.objects.active = ob; bpy.ops.object.modifier_apply(modifier="bevel")
         ob.data.materials.append(paint(colour))
         for p in ob.data.polygons:
@@ -64,7 +65,7 @@ def done(bm):
     me = bpy.data.meshes.new("part"); bm.to_mesh(me); bm.free(); return me
 
 
-PAINTS = {}
+PAINTS, SHINES = {}, {SHINE}
 
 
 def paint(colour):
@@ -72,7 +73,7 @@ def paint(colour):
     if colour in PAINTS:
         return PAINTS[colour]
     m = bpy.data.materials.new("paint"); m.use_nodes = True; t = m.node_tree; t.nodes.clear(); N, L = t.nodes.new, t.links.new
-    out, light = N("ShaderNodeOutputMaterial"), N("ShaderNodeEmission"); L(light.outputs[0], out.inputs[0]); shines = colour == SHINE
+    out, light = N("ShaderNodeOutputMaterial"), N("ShaderNodeEmission"); L(light.outputs[0], out.inputs[0]); shines = colour in SHINES
 
     def ramp(value, low, high, a, b):
         n = N("ShaderNodeMapRange"); L(value, n.inputs[0]); n.inputs[1].default_value, n.inputs[2].default_value, n.inputs[3].default_value, n.inputs[4].default_value = low, high, a, b; return n.outputs[0]
@@ -89,8 +90,8 @@ def paint(colour):
     return m
 
 
-def finish(body, name, out, clips):
-    """joins the parts, paints one skin, hangs them on the bones and writes the moves"""
+def one(body, name, out):
+    """joins the parts and paints one skin"""
     bpy.ops.object.select_all(action="DESELECT")
     for ob in body.parts:
         ob.select_set(True)
@@ -101,7 +102,12 @@ def finish(body, name, out, clips):
     for slot in ob.material_slots:
         node = slot.material.node_tree.nodes["skin"]; node.image = skin; slot.material.node_tree.nodes.active = node
     scene = bpy.context.scene; scene.render.engine = "CYCLES"; scene.cycles.device = "CPU"; scene.cycles.samples = 48; scene.view_settings.view_transform = "Standard"; bpy.ops.object.bake(type="EMIT", margin=6)
-    skin.filepath_raw = f"{out}/{name}.png"; skin.file_format = "PNG"; skin.save()
+    skin.filepath_raw = f"{out}/{name}.png"; skin.file_format = "PNG"; skin.save(); return ob
+
+
+def finish(body, name, out, clips):
+    """hangs the thing on its bones and writes the moves"""
+    ob = one(body, name, out)
     rig = bpy.data.objects.new(name + "_rig", bpy.data.armatures.new(name)); bpy.context.collection.objects.link(rig); bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT")
     for bone, (at, parent) in body.bones.items():
         b = rig.data.edit_bones.new(bone); b.head = at; b.tail = Vector(at) + Vector((0, 0, 0.2)); b.parent = rig.data.edit_bones[parent] if parent else None

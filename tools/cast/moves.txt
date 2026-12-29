@@ -1,6 +1,6 @@
-idle:loop idle_easy:loop ready:loop sword_ready:loop staff_ready:loop float:loop lurch:loop
-walk:loop walk_light:loop run:loop run_light:loop sprint:loop shamble:loop
-cast@auto blast@auto burst@auto power_up@auto throw@auto
+idle:loop idle_easy:loop ready:loop sword_ready:loop staff_ready:loop rifle-idle=bow_ready:loop idle-shield=shield_ready:loop float:loop lurch:loop
+walk:loop walk_light:loop run:loop run_light:loop sprint:loop shamble:loop walk-large=stride:loop rifle-walk=bow_walk:loop rifle-run=bow_run:loop
+cast_in+cast+cast_out=cast@0.62 burst@auto throw@auto knife-throw=flick@auto spear-throw=hurl@auto spear-thrust=thrust@auto fishing-cast=sweep@auto rifle-fire*3=shoot@0.07
 slash_a@auto slash_b@auto slash_c@auto swing@auto slam@auto pound@auto dual_cross@auto dual_combo@auto staff_spin@auto spin_kick@auto
-claw@auto jab@auto cross@auto drum@auto roar@auto
+claw@auto melee-hook=hook@auto jab@auto cross@auto singing=sing@auto roar@auto
 fall_a fall_b fall_c hit knocked dizzy:loop dodge jump land_hard victory rise

@@ -1,9 +1,12 @@
 # how every figure is packed: name | options of `fig.py figure` (beasts bring their own clips)
-stone_warden | --glow ffb020:14:0,1.45,0.3,0.22
+stone_warden | --weapon stone_sword hand_r --glow ff8a20:14
 rift_sapper | --glow ff6a20:24 --lift 1.4 --size 512
 spirit_keeper | --glow 30e878:25
 frost_oracle | --glow 40b8ff:16 --lift 0.8
 gnawling | --glow ff6a20:24 --lift 1.6 --size 512 --clips idle:loop walk:loop run:loop bite@0.367 roar rise fall sleep:loop
-storm_savant |
+storm_savant | --weapon storm_rod hand_r --glow 5080ff:14
 shell_guard | --glow ff6a20:24 --lift 1.5 --size 512
 void_caster | --glow ff6a20:24 --lift 1.5 --size 512
+chanting_acolyte | --weapon chant_staff hand_r --glow ff6a20:24 --lift 1.5 --size 640
+ember_ranger | --weapon ember_crossbow hand_r --glow ff7a20:18
+iron_berserker | --weapon blood_axe hand_r --glow ff2010:10
