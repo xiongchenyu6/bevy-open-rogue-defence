@@ -5,6 +5,7 @@ use super::super::{
     bosses::BossRuntime,
     encounter_bosses::{ADVENTURE_BOSSES, AdventureBossState, EncounterBoss},
     localization::{boss_name, chapter_name},
+    stage::gate_state,
 };
 use super::*;
 use bevy::transform::helper::TransformHelper;
@@ -26,6 +27,8 @@ struct Notice {
     text: String,
     colour: Color,
     age: f32,
+    /// How large the first line is, as a multiple of the usual size.
+    size: f32,
 }
 
 /// Words that wait to be said.
@@ -45,7 +48,20 @@ impl Herald {
             text: text.into(),
             colour,
             age: 0.0,
+            size: 1.0,
         });
+    }
+
+    /// Somebody great comes: his name is written large, and nothing else is said before it.
+    pub(crate) fn announce(
+        &mut self,
+        title: impl Into<String>,
+        text: impl Into<String>,
+        colour: Color,
+    ) {
+        self.0.clear();
+        self.say(title, text, colour);
+        self.0[0].size = 1.7;
     }
 
     /// Nothing else is said after it.
@@ -57,6 +73,7 @@ impl Herald {
     ) {
         self.0.clear();
         self.say(title, text, colour);
+        self.0[0].size = 2.6;
     }
 }
 
@@ -75,8 +92,9 @@ struct BossName;
 struct BossLife;
 #[derive(Component)]
 struct GateBar;
+/// Shows the life of the gate, over the gate and beside the commander.
 #[derive(Component)]
-struct GateLife;
+pub(super) struct GateLife;
 #[derive(Component)]
 struct GateCount;
 #[derive(Component)]
@@ -183,6 +201,7 @@ struct Before {
     bosses: usize,
     slain: u8,
     down: bool,
+    breaking: bool,
     dead: bool,
     last: bool,
 }
@@ -202,6 +221,7 @@ fn watch(
         bosses: bosses.iter().count(),
         slain: session.bosses_defeated,
         down: session.core_hp <= 0.0,
+        breaking: gate_state(&session) == 2,
         dead: !vitals.alive,
         last: session.save_active,
     };
@@ -235,7 +255,7 @@ fn watch(
     if now.bosses > before.bosses
         && let Some(boss) = bosses.iter().last()
     {
-        herald.say(
+        herald.announce(
             boss_name(*language, usize::from(boss.index)),
             pick("comes up the road", "正沿大道而来"),
             kit::RED,
@@ -248,13 +268,24 @@ fn watch(
             kit::GOLD,
         );
     }
+    if now.breaking && !before.breaking && !before.down {
+        herald.say(
+            pick("The gate is breaking", "城门即将倒塌"),
+            pick(
+                "If it falls they carry off your gold",
+                "一旦倒塌，敌人会劫走金币",
+            ),
+            kit::RED,
+        );
+    }
     if now.down != before.down {
         if now.down {
-            herald.say(
-                pick("The gate is down", "城门已倒塌"),
-                pick("It stands again in a moment", "片刻后重建"),
-                kit::RED,
-            );
+            let text = match (session.plundered, language.is_chinese()) {
+                (0, _) => pick("It stands again in a moment", "片刻后重建").to_owned(),
+                (gold, false) => format!("{gold} gold carried off"),
+                (gold, true) => format!("{gold} 金币被劫走"),
+            };
+            herald.say(pick("The gate is down", "城门已倒塌"), text, kit::RED);
         } else {
             herald.say(pick("The gate stands again", "城门已重建"), "", kit::GREEN);
         }
@@ -351,7 +382,7 @@ fn cry(
         (&mut Visibility, &mut Node, &mut ImageNode, &mut UiTransform),
         With<Ribbon>,
     >,
-    mut lines: Query<(&Line, &mut Text, &mut TextColor, &mut Node), Without<Ribbon>>,
+    mut lines: Query<(&Line, &mut Text, &mut TextColor, &mut TextFont, &mut Node), Without<Ribbon>>,
 ) {
     let Ok((mut visibility, mut node, mut image, mut transform)) = ribbons.single_mut() else {
         return;
@@ -371,18 +402,27 @@ fn cry(
         .clamp(0.0, 1.0);
     visibility.set_if_neq(Visibility::Inherited);
     let below_boss = boss.iter().any(|seen| *seen != Visibility::Hidden);
-    let top = px(shape.pick(86.0, 54.0, 66.0) + if below_boss { 46.0 } else { 0.0 });
-    if node.top != top {
+    let lower = if below_boss { 46.0 } else { 0.0 } + (notice.size - 1.0) * 24.0;
+    let top = px(shape.pick(86.0, 54.0, 66.0) + lower);
+    let great = 1.0 + (notice.size - 1.0) * shape.pick(1.0, 0.45, 0.35);
+    // the rules of its picture lie at a seventh of its height: the words stay between them
+    let tall = 30.0 * great + if notice.text.is_empty() { 0.0 } else { 19.0 };
+    let padding = UiRect::axes(px(70), px((tall * 0.2 + 5.0).round()));
+    if node.top != top || node.padding != padding {
         node.top = top;
+        node.padding = padding;
     }
     image.color = Color::WHITE.with_alpha(seen * 0.92);
     let late = (1.0 - (notice.age / FADE).min(1.0)).powi(2);
     transform.set_if_neq(UiTransform::from_translation(Val2::px(0.0, -14.0 * late)));
-    for (line, mut text, mut colour, mut node) in &mut lines {
-        let (words, shade) = match line {
-            Line::Title => (&notice.title, notice.colour),
-            Line::Text => (&notice.text, kit::PAPER),
+    for (line, mut text, mut colour, mut font, mut node) in &mut lines {
+        let (words, shade, size) = match line {
+            Line::Title => (&notice.title, notice.colour, 25.0 * great),
+            Line::Text => (&notice.text, kit::PAPER, 15.0),
         };
+        if font.font_size != FontSize::Px(size) {
+            font.font_size = FontSize::Px(size);
+        }
         if text.0 != *words {
             text.0.clone_from(words);
         }
@@ -411,6 +451,8 @@ fn boss(
     mut bars: Query<(&mut Visibility, &mut Node), With<BossBar>>,
     mut names: Query<(&mut Text, &mut TextColor), With<BossName>>,
     mut lives: Query<(&mut Gauge, &mut Node), (With<BossLife>, Without<BossBar>)>,
+    time: Res<Time<Real>>,
+    mut entered: Local<Option<(Entity, f32)>>,
 ) {
     let (Ok((mut visibility, mut node)), Ok((mut name, mut colour)), Ok((mut life, mut bar))) =
         (bars.single_mut(), names.single_mut(), lives.single_mut())
@@ -422,10 +464,31 @@ fn boss(
         .filter(|(_, _, enemy, _)| enemy.hp > 0.0 && !session.finished)
         // the lord of the wave goes before the leader of a camp
         .min_by_key(|(.., camp)| camp.is_some());
-    let Some((entity, boss, enemy, camp)) = boss else {
+    if session.still() {
+        // a page is open, and its title stands where the bar would be
         visibility.set_if_neq(Visibility::Hidden);
         return;
+    }
+    let Some((entity, boss, enemy, camp)) = boss else {
+        visibility.set_if_neq(Visibility::Hidden);
+        *entered = None;
+        return;
     };
+    // first his name alone
+    let since = match &mut *entered {
+        Some((who, since)) if *who == entity => {
+            *since += time.delta_secs();
+            *since
+        }
+        _ => {
+            *entered = Some((entity, 0.0));
+            0.0
+        }
+    };
+    if camp.is_none() && since < STAY {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    }
     visibility.set_if_neq(Visibility::Inherited);
     let top = px(shape.pick(74.0, 50.0, 60.0));
     if node.top != top {

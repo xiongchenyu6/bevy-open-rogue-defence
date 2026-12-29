@@ -5,7 +5,7 @@ blender -b -P beast.py -- rig <name> <work> <outdir>        joints of beasts.jso
 
 Beasts look along -Y and stand on z 0, metres; their left side is x > 0. In beasts.json: `tall` metres, `turn` degrees about z until the raw
 model looks along -Y, `faces`, `spine` the joints hips, waist, shoulders, neck, head and tip of the nose as [y, z], `jaw` hinge and tip, `tail` its joints,
-`legs` name: [hip, knee, ankle, toe] as [x, y, z] of the left one (`paw` in front, `foot` behind, so that the packer can read the pace from the hind feet; `arm` hangs free),
+`legs` name: [hip, knee, ankle, toe] as [x, y, z] of the left one, or both by themselves (`paw_l`, `paw_r`) when the model takes a step (`paw` in front, `foot` behind, so that the packer can read the pace from the hind feet; `arm` hangs free),
 `wing` [root, bend, tip] of the left one, `feelers` {count, ring, top, low}, `mood` how it moves (see moves). Moves: idle, walk, run, bite@blow, roar, sleep, rise, fall."""
 import json, math, os, subprocess, sys, tempfile
 import bmesh, bpy
@@ -107,7 +107,8 @@ class Beast:
         tail = [P(q) for q in s.get("tail", [])]
         for i, (a, b) in enumerate(zip(tail, tail[1:])): put(f"tail{i}", f"tail{i - 1}" if i else "root", a, b)
         self.tail = max(len(tail) - 1, 0); self.legs = {}
-        for n, j in ((n + side, [[x * k, y, z] for x, y, z in j]) for n, j in s.get("legs", {}).items() for side, k in (("_l", 1), ("_r", -1))):
+        given = s.get("legs", {}); legs = {n + side: [[x * k, y, z] for x, y, z in j] for n, j in given.items() if n[-2:] not in ("_l", "_r") for side, k in (("_l", 1), ("_r", -1))} | {n: j for n, j in given.items() if n[-2:] in ("_l", "_r")}
+        for n, j in legs.items():
             up, low = n.replace("foot", "thigh").replace("paw", "upper").replace("arm", "shoulder"), n.replace("foot", "shin").replace("paw", "lower").replace("arm", "elbow"); near = "root" if n.startswith("foot") else "chest"
             put(up, near, j[0], j[1]); put(low, up, j[1], j[2]); put(n, low, j[2], j[3]); self.legs[n] = (up, low, n)
         self.wings = ["wing_l", "wing_r"] if "wing" in s else []

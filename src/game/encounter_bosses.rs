@@ -8,7 +8,7 @@ use super::fx::{DUST, Fx, Pool, Show};
 use super::road_collision::{LAIR_HEIGHT, PARAPET};
 use super::roster::{Field, Rank};
 use super::{
-    Core, DraftState, Enemy, EnemyAttackCue, EnemyAttackKind, GameSession, Hero, HeroVitals,
+    Core, DraftState, Enemy, EnemyAttackCue, EnemyAttackKind, Foe, GameSession, Hero, HeroVitals,
     RecruitmentProgress,
 };
 use bevy::prelude::*;
@@ -561,6 +561,7 @@ fn tick_adventure_dangers(
             {
                 let dealt = vitals.take_magical_damage(danger.damage);
                 if dealt > 0.0 {
+                    vitals.struck_by = Some(Foe::Lord(danger.index));
                     vitals.stunned_remaining = vitals.stunned_remaining.max(danger.freeze_secs);
                     danger.hit_hero = true;
                 }
@@ -610,6 +611,7 @@ fn tick_adventure_dangers(
                         vitals.take_magical_damage(danger.damage)
                     };
                     if dealt > 0.0 {
+                        vitals.struck_by = Some(Foe::Lord(danger.index));
                         vitals.stunned_remaining = vitals.stunned_remaining.max(danger.freeze_secs);
                         if danger.active_secs < 0.5 {
                             danger.hit_hero = true;

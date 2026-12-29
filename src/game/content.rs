@@ -1016,7 +1016,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 2,
         kill_credit: 1,
         xp: 4,
-        breach_damage: 3.0,
+        breach_damage: 0.8,
         behavior: EnemyBehavior::MarchToGate,
     },
     EnemyDef {
@@ -1032,7 +1032,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 1,
         kill_credit: 1,
         xp: 2,
-        breach_damage: 1.5,
+        breach_damage: 0.4,
         behavior: EnemyBehavior::Swarm,
     },
     EnemyDef {
@@ -1048,7 +1048,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 4,
         kill_credit: 1,
         xp: 7,
-        breach_damage: 5.5,
+        breach_damage: 1.4,
         behavior: EnemyBehavior::FrontalGuard,
     },
     EnemyDef {
@@ -1064,7 +1064,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 3,
         kill_credit: 1,
         xp: 5,
-        breach_damage: 3.5,
+        breach_damage: 0.9,
         behavior: EnemyBehavior::HuntHero,
     },
     EnemyDef {
@@ -1080,7 +1080,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 3,
         kill_credit: 1,
         xp: 4,
-        breach_damage: 8.0,
+        breach_damage: 2.0,
         behavior: EnemyBehavior::RushGate,
     },
     EnemyDef {
@@ -1096,7 +1096,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 4,
         kill_credit: 1,
         xp: 7,
-        breach_damage: 4.0,
+        breach_damage: 1.0,
         behavior: EnemyBehavior::HasteAura,
     },
     EnemyDef {
@@ -1112,7 +1112,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 9,
         kill_credit: 5,
         xp: 14,
-        breach_damage: 9.5,
+        breach_damage: 2.4,
         behavior: EnemyBehavior::Unstoppable,
     },
     EnemyDef {
@@ -1128,7 +1128,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 4,
         kill_credit: 1,
         xp: 7,
-        breach_damage: 5.0,
+        breach_damage: 1.3,
         behavior: EnemyBehavior::BurrowAmbush,
     },
     EnemyDef {
@@ -1144,7 +1144,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 5,
         kill_credit: 1,
         xp: 8,
-        breach_damage: 4.0,
+        breach_damage: 1.0,
         behavior: EnemyBehavior::HealAura,
     },
     EnemyDef {
@@ -1160,7 +1160,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 4,
         kill_credit: 1,
         xp: 7,
-        breach_damage: 5.0,
+        breach_damage: 1.3,
         behavior: EnemyBehavior::SplitOnDeath,
     },
     EnemyDef {
@@ -1176,7 +1176,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 6,
         kill_credit: 1,
         xp: 9,
-        breach_damage: 5.5,
+        breach_damage: 1.4,
         behavior: EnemyBehavior::SilenceAura,
     },
     EnemyDef {
@@ -1192,7 +1192,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 8,
         kill_credit: 5,
         xp: 12,
-        breach_damage: 11.0,
+        breach_damage: 2.8,
         behavior: EnemyBehavior::SiegeGate,
     },
 ];

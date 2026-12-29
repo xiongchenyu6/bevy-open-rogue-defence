@@ -209,14 +209,10 @@ impl Tailor<'_> {
             .clothes
             .entry(look.name)
             .or_insert_with(|| Clothes {
-                model: self
-                    .server
-                    .load(format!("figures/{}.fig", cast::body(look))),
+                model: self.server.load(format!("figures/{}.fig", look.body)),
                 material: self.materials.add(FigureMaterial {
                     rows: self.rows.image(),
-                    skin: self
-                        .server
-                        .load(format!("figures/{}.mips.webp", cast::body(look))),
+                    skin: self.server.load(format!("figures/{}.mips.webp", look.body)),
                 }),
                 binding: None,
             });

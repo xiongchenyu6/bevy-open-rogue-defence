@@ -48,6 +48,9 @@ fn prepare_decision_phase(app: &mut App, level: u32) {
             .filter(|required| *required <= level)
             .count();
         economy.level_grants = (1_u8 << claimed) - 1;
+        app.world_mut()
+            .resource_mut::<super::super::progression::BondEconomy>()
+            .first_free_granted = true;
     }
     {
         let claimed = [10, 20, 40]

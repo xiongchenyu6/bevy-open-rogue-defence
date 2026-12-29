@@ -217,14 +217,24 @@ fn wide(hud: &mut ChildSpawnerCommands, capacity: usize, keys: bool) {
         ..at(auto(), px(16), px(14), auto())
     })
     .with_children(|corner| corner_buttons(corner, 46.0, keys));
+    // the horde comes in from the lower right: nothing stands there
     hud.spawn(Node {
         flex_direction: FlexDirection::Column,
         row_gap: px(7),
         ..at(px(16), auto(), auto(), px(16))
     })
-    .with_children(|purses| {
+    .with_children(|side| {
+        side.spawn(kit::row(10.0)).with_children(|row| {
+            offer(row, Offer::Recruit, 54.0, keys);
+            offer(row, Offer::Encounter, 54.0, keys);
+        });
+        side.spawn(Node {
+            margin: UiRect::vertical(px(8)),
+            ..kit::row(10.0)
+        })
+        .with_children(|row| challenges(row, 50.0, keys));
         for purse in PURSES {
-            purse.plate(purses, keys);
+            purse.plate(side, keys);
         }
     });
     hud.spawn(Node {
@@ -244,27 +254,17 @@ fn wide(hud: &mut ChildSpawnerCommands, capacity: usize, keys: bool) {
             .with_children(|deck| {
                 portrait(deck, 74.0);
                 vitals(deck, 184.0, 20.0);
-                deck.spawn(kit::row(5.0)).with_children(|row| {
-                    let size = (330.0 / capacity as f32 - 5.0).min(48.0);
-                    (0..capacity).for_each(|slot| skill(row, slot, size));
+                deck.spawn(kit::column(8.0)).with_children(|rows| {
+                    let half = capacity.div_ceil(2);
+                    for slots in [0..half, half..capacity] {
+                        rows.spawn(kit::row(6.0)).with_children(|row| {
+                            slots.for_each(|slot| skill(row, slot, 42.0));
+                        });
+                    }
                 });
-                ultimate(deck, 60.0);
-                dodge(deck, 54.0, keys);
+                ultimate(deck, 62.0);
+                dodge(deck, 56.0, keys);
             });
-    });
-    hud.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        align_items: AlignItems::End,
-        row_gap: px(10),
-        ..at(auto(), px(16), auto(), px(16))
-    })
-    .with_children(|side| {
-        side.spawn(kit::row(10.0)).with_children(|row| {
-            offer(row, Offer::Recruit, 58.0, keys);
-            offer(row, Offer::Encounter, 58.0, keys);
-        });
-        side.spawn(kit::row(8.0))
-            .with_children(|row| challenges(row, 50.0, keys));
     });
 }
 
@@ -570,7 +570,7 @@ fn portrait(parent: &mut ChildSpawnerCommands, size: f32) {
     });
 }
 
-/// His life with the lives he has left, and how near the next level is.
+/// His life with the lives he has left, how near the next level is, and the life of the gate.
 fn vitals(parent: &mut ChildSpawnerCommands, wide: f32, high: f32) {
     parent
         .spawn((
@@ -616,6 +616,12 @@ fn vitals(parent: &mut ChildSpawnerCommands, wide: f32, high: f32) {
                 Vec2::new(wide, high * 0.5),
                 Color::srgb(0.50, 0.72, 0.93),
                 (Meter::Experience, Pickable::IGNORE),
+            );
+            kit::gauge(
+                column,
+                Vec2::new(wide, high * 0.62),
+                Color::srgb(0.93, 0.66, 0.27),
+                (herald::GateLife, Pickable::IGNORE),
             );
         });
 }
@@ -789,15 +795,20 @@ impl Purse {
             });
     }
 
-    /// For phones: one tile, what there is below it.
+    /// For phones: one tile, what there is of what it costs below it.
     fn tile(self, parent: &mut ChildSpawnerCommands, size: f32) {
-        let (_, sink, amount, ..) = self.parts();
+        let (_, sink, ..) = self.parts();
+        let fund = match self {
+            Self::Skills => Reading::SkillFund,
+            Self::Bonds => Reading::BondFund,
+            Self::Market => Reading::MarketFund,
+        };
         let tile = kit::tile(parent, size, sink, (Press::Slot, Hint::default()));
         self.mark(parent.commands().entity(tile));
         parent
             .commands()
             .entity(tile)
-            .with_children(|tile| label(tile, amount, 14.0));
+            .with_children(|tile| label(tile, fund, 13.0));
     }
 }
 

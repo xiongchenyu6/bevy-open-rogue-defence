@@ -17,7 +17,10 @@ use super::missiles;
 use super::roster::{Field, Rank};
 use super::skills::SkillRuntime;
 use super::trial::{complete_gold_target, complete_tower_challenge};
-use super::waves::{WaveDef, choose_archetype, rush_champion, rush_warning, scheduled_spawn_count};
+use super::waves::{
+    WaveDef, choose_archetype, rush_champion, rush_warning, scheduled_spawn_count,
+    wave as minute_of,
+};
 mod assault;
 pub(crate) use assault::{Assault, ENTRANCE, HostileShot};
 mod enemy_pressure;
@@ -64,7 +67,14 @@ struct WaveSpawnRuntime {
     backlog: VecDeque<SpawnBudget>,
     capped_for: f32,
     merge_next_slot: bool,
+    /// So long the road has been nearly empty.
+    lull: f32,
 }
+
+/// With fewer than this many on the road the next ones do not wait for their time...
+const LULL: usize = 8;
+/// ...but come after this much of a breather. The first two minutes stay as calm as they are.
+const BREATHER: f32 = 2.5;
 
 #[derive(Debug, Clone, Copy)]
 struct SpawnBudget {
@@ -381,6 +391,8 @@ fn tick_gate_rebuild(time: Res<Time>, mut session: ResMut<GameSession>) {
         };
     } else if session.core_hp <= 0.0 {
         session.gate_revive_remaining = super::resources::GATE_REBUILD_SECONDS;
+        session.plundered = (session.gold as f32 * super::resources::PLUNDER) as u32;
+        session.gold -= session.plundered;
     }
 }
 
@@ -422,6 +434,7 @@ fn spawn_wave(
     mut commands: Commands,
     time: Res<Time>,
     session: Res<GameSession>,
+    run: Option<Res<super::campaign::CampaignRun>>,
     mut director: ResMut<SpawnDirector>,
     mut wave_runtime: ResMut<WaveSpawnRuntime>,
     mut raid: Option<ResMut<RaidWarning>>,
@@ -443,6 +456,7 @@ fn spawn_wave(
     if !director.enabled || session.paused || session.finished || session.save_active {
         return;
     }
+    director.gate = run.map_or(0, |run| run.stage);
 
     for (index, boss) in BOSSES.iter().enumerate() {
         if super::campaign::timeline_seconds(
@@ -460,11 +474,11 @@ fn spawn_wave(
     let occupied = living_enemies.iter().count().max(field.roster.horde());
 
     let delta = time.delta_secs();
-    let wave = *super::waves::wave(session.wave);
+    let wave = *minute_of(session.wave);
     let minute =
         super::campaign::timeline_seconds(session.elapsed, session.duration).rem_euclid(60.0);
     if let Some(raid) = raid.as_deref_mut() {
-        let warning = rush_warning(session.wave, wave, minute);
+        let warning = rush_warning(wave, minute, wave_runtime.spawned);
         raid.wave = session.wave;
         raid.remaining_secs = warning.map_or(0.0, |value| value.0 * session.duration / 1500.0);
         raid.count = warning.map_or(0, |value| value.1);
@@ -472,10 +486,10 @@ fn spawn_wave(
     }
     if wave_runtime.wave != session.wave {
         if wave_runtime.wave > 0 {
-            let previous = *super::waves::wave(wave_runtime.wave);
+            let previous = *minute_of(wave_runtime.wave);
             while wave_runtime.spawned < previous.count {
                 let mut budget = next_spawn_budget(
-                    previous,
+                    wave_runtime.wave,
                     session.elapsed,
                     &mut director,
                     &mut encounters,
@@ -491,10 +505,10 @@ fn spawn_wave(
                 wave_runtime.spawned += 1;
             }
             for skipped_wave in wave_runtime.wave + 1..session.wave {
-                let skipped = *super::waves::wave(skipped_wave);
+                let skipped = *minute_of(skipped_wave);
                 for spawned in 0..skipped.count {
                     let mut budget = next_spawn_budget(
-                        skipped,
+                        skipped_wave,
                         session.elapsed,
                         &mut director,
                         &mut encounters,
@@ -512,7 +526,7 @@ fn spawn_wave(
     let due = scheduled_spawn_count(session.wave, wave, wave_runtime.accumulator);
     while wave_runtime.spawned < due {
         let mut budget = next_spawn_budget(
-            wave,
+            session.wave,
             session.elapsed,
             &mut director,
             &mut encounters,
@@ -521,6 +535,28 @@ fn spawn_wave(
         promote_pressure_elite(&mut budget, session.wave, wave_runtime.spawned, &mut rng);
         wave_runtime.backlog.push_back(budget);
         wave_runtime.spawned += 1;
+    }
+    let quiet = session.wave >= 3 && occupied < LULL && wave_runtime.backlog.is_empty();
+    wave_runtime.lull = if quiet {
+        wave_runtime.lull + delta
+    } else {
+        0.0
+    };
+    if wave_runtime.lull >= BREATHER {
+        wave_runtime.lull = 0.0;
+        for _ in 0..6 + session.wave / 2 {
+            let mut budget = next_spawn_budget(
+                session.wave,
+                session.elapsed,
+                &mut director,
+                &mut encounters,
+                &mut rng,
+            );
+            // when the minute has sent everybody, there are always more behind them
+            promote_pressure_elite(&mut budget, session.wave, wave_runtime.spawned, &mut rng);
+            wave_runtime.backlog.push_back(budget);
+            wave_runtime.spawned = wave.count.min(wave_runtime.spawned + 1);
+        }
     }
 
     match backlog_spawn_decision(
@@ -613,7 +649,7 @@ fn promote_pressure_elite(
 }
 
 fn next_spawn_budget(
-    wave: WaveDef,
+    number: u32,
     elapsed: f32,
     director: &mut SpawnDirector,
     encounters: &mut EncounterState,
@@ -624,17 +660,17 @@ fn next_spawn_budget(
         director.next_elite_at += 120.0;
     }
     let hunted = elite && encounters.take_hunted_elite();
-    let archetype = choose_archetype(wave, rng.next_u32());
+    let archetype = choose_archetype(number, director.gate, rng.next_u32(), rng.next_u32());
     let affix = elite.then(|| elite_affix_from_roll(rng.next_u32()));
     SpawnBudget {
-        wave,
+        wave: *minute_of(number),
         archetype,
         elite,
         hunted,
         affix,
         spawn_x: rng.range(ARRIVALS.0, ARRIVALS.1),
         spawn_z: rng.range(-4.25, 4.25),
-        scale_jitter: rng.range(0.92, 1.08),
+        scale_jitter: rng.range(0.88, 1.12),
         speed_jitter: rng.range(0.94, 1.08),
     }
 }
@@ -1140,6 +1176,7 @@ fn tick_elite_affixes(
                     * encounters.enemy_damage_multiplier()
                     * VOLATILE_DAMAGE_MULTIPLIER;
                 bond_runtime.take_physical_damage(&mut vitals, damage);
+                vitals.struck_by = Some(super::Foe::Horde(archetype.map_or(0, |kind| kind.0)));
             }
             enemy.hp = 0.0;
             settle_enemy_defeat(

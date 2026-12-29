@@ -372,7 +372,7 @@ fn take(parent: &mut ChildSpawnerCommands, face: &Face, place: usize, good: &Goo
     } else if good.kept {
         (
             Press::Plain,
-            pick("Kept", "已预定"),
+            pick("Reserved", "已预定"),
             pick(
                 "It is yours as soon as you have the skulls for it. Press again to let it go.",
                 "击杀数足够时自动购买。再次点击可取消。",
@@ -382,7 +382,7 @@ fn take(parent: &mut ChildSpawnerCommands, face: &Face, place: usize, good: &Goo
     } else {
         (
             Press::Plain,
-            pick("Keep", "预定"),
+            pick("Reserve", "预定"),
             pick(
                 "The trader sets it aside for you and hands it over as soon as you have the skulls for it.",
                 "商人为你保留此物，击杀数足够时自动购买。",

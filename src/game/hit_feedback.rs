@@ -163,8 +163,17 @@ pub(crate) struct HitStop {
     remaining: f32,
     cooldown: f32,
     restore_speed: f32,
+    /// Asked for a scene: seconds, and how fast time runs meanwhile.
+    scene: Option<(f32, f32)>,
     applied_speed: f32,
     requested: f32,
+}
+
+impl HitStop {
+    /// For `seconds` of the clock on the wall the battle goes on at `speed`.
+    pub(crate) fn slow(&mut self, seconds: f32, speed: f32) {
+        self.scene = Some((seconds, speed));
+    }
 }
 
 /// Red that creeps in from the corners, under the interface.
@@ -196,8 +205,8 @@ fn rim(strength: f32) -> BackgroundGradient {
         UiPosition::CENTER,
         RadialGradientShape::FarthestCorner,
         vec![
-            ColorStop::new(red(0.0), percent(56)),
-            ColorStop::new(red(0.35), percent(78)),
+            ColorStop::new(red(0.0), percent(70)),
+            ColorStop::new(red(0.3), percent(87)),
             ColorStop::new(red(1.0), percent(100)),
         ],
     )
@@ -311,6 +320,19 @@ fn apply_hit_stop(
     mut hit_stop: ResMut<HitStop>,
 ) {
     let delta = time.delta_secs();
+    if let Some((seconds, slow)) = hit_stop.scene.take()
+        && !session.paused
+        && !session.finished
+    {
+        let speed = virtual_time.relative_speed();
+        if hit_stop.remaining <= 0.0 || speed != hit_stop.applied_speed {
+            hit_stop.restore_speed = speed;
+        }
+        hit_stop.remaining = seconds;
+        hit_stop.applied_speed = slow;
+        virtual_time.set_relative_speed(slow);
+        return;
+    }
     hit_stop.cooldown = (hit_stop.cooldown - delta).max(0.0);
     let requested = std::mem::take(&mut hit_stop.requested);
     if hit_stop.remaining > 0.0 {
@@ -364,7 +386,7 @@ fn redden(
     feedback: Res<HitFeedback>,
     mut rims: Query<(&mut RedRim, &mut BackgroundGradient)>,
 ) {
-    let still = session.is_some_and(|session| session.still());
+    let still = session.is_some_and(|session| session.still() || session.finished);
     let life = vitals
         .filter(|vitals| vitals.alive)
         .map_or(1.0, |vitals| vitals.health / vitals.max_health.max(1.0));
@@ -373,7 +395,7 @@ fn redden(
     for (mut red, mut gradient) in &mut rims {
         red.pain = (red.pain + feedback.hero_lost - RELIEF * time.delta_secs()).clamp(0.0, 0.25);
         let beats = if faint > 0.0 {
-            0.28 + 0.3 * faint + 0.22 * heart
+            0.2 + 0.2 * faint + 0.15 * heart
         } else {
             0.0
         };

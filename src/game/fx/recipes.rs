@@ -381,6 +381,20 @@ impl Fx {
         );
     }
 
+    /// Coins that are carried off: they fly back up the road and come to nobody.
+    pub fn lost_coins(&mut self, at: Vec3, count: usize) {
+        for _ in 0..count {
+            let aside = Vec3::Z * self.between(-3.5, 3.5);
+            let mut chip = Chip::new(Solid::Coin, at + aside, self.between(0.2, 0.3));
+            chip.colour = GOLD;
+            chip.glow = 0.35;
+            chip.going = self.around(Vec3::new(1.0, 0.8, 0.0), 0.35) * self.between(6.0, 11.0);
+            chip.spin = self.anywhere() * 16.0;
+            chip.life = self.between(0.9, 1.6);
+            self.drop(chip);
+        }
+    }
+
     /// What somebody leaves behind: coins and blue splinters of experience, more for the great.
     pub fn loot(&mut self, at: Vec3, gold: u32, experience: u32, great: bool) {
         let few = |amount: u32, one: u32| (amount.div_ceil(one) as usize).min(4);

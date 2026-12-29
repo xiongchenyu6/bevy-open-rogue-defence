@@ -507,6 +507,17 @@ impl Fx {
         self.motes.len() + self.chips.len()
     }
 
+    /// Whatever is in the air is gone within a moment.
+    pub fn hush(&mut self) {
+        for mote in &mut self.motes {
+            mote.life = mote.life.min(mote.age + 0.2);
+        }
+        for chip in &mut self.chips {
+            chip.end();
+        }
+        self.tolls.clear();
+    }
+
     pub fn clear(&mut self) {
         self.flares.clear();
         self.motes.clear();

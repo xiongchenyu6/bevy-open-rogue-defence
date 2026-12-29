@@ -1,13 +1,13 @@
 //! How the battle ended, with whom, with what, and what it brought.
 use super::*;
 use crate::game::{
-    BondId, DamageLedger, PlayerBuild, RunSeed, SelectedHero, SkillId,
+    BondId, DamageLedger, HeroFusion, HeroVitals, PlayerBuild, RunSeed, SelectedHero, SkillId,
     basic_attack_details::weapon_name,
     content::{BOSSES, HEROES, Rarity, SKILLS},
     hero::draft::portrait,
     hero_abilities::ultimate_name,
     kit::{Arrive, Frame, Hint, Worth},
-    localization::{bond_name, chapter_name, hero_name, skill_name},
+    localization::{bond_name, chapter_name, foe_name, hero_name, skill_name, within},
 };
 use bevy::ecs::system::SystemParam;
 use std::borrow::Cow;
@@ -18,6 +18,8 @@ pub(super) struct Sources<'w> {
     hero: Res<'w, SelectedHero>,
     build: Res<'w, PlayerBuild>,
     ledger: Res<'w, DamageLedger>,
+    vitals: Res<'w, HeroVitals>,
+    fusion: Res<'w, HeroFusion>,
     run: Res<'w, CampaignRun>,
     reward: Res<'w, CampaignReward>,
     seed: Res<'w, RunSeed>,
@@ -118,6 +120,19 @@ pub(super) fn lay(
                         shape.pick(16.0, 13.5, 15.0),
                         kit::SOFT,
                     ));
+                    let now = sources.hero.kind;
+                    let others = sources.fusion.kinds(now).filter(|kind| *kind != now);
+                    name.spawn(kit::row(5.0)).with_children(|row| {
+                        for kind in others {
+                            let hint = Hint::new(
+                                hero_name(language, kind),
+                                language.pick("Fought with you", "曾与你并肩作战"),
+                            );
+                            let face = format!("hero_{}", HEROES[kind.index()].id);
+                            let size = shape.pick(46.0, 32.0, 36.0);
+                            kit::medal(row, size, face, (hint, Interaction::default()));
+                        }
+                    });
                 });
             });
         panel
@@ -157,10 +172,18 @@ fn outcome(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources, sess
         let line = match (session.victory, language.is_chinese()) {
             (true, false) => format!("{gate} stands. The last boss fell and the road is quiet."),
             (true, true) => format!("{gate}屹立不倒。最后的首领已倒下，大路重归宁静。"),
-            (false, false) => {
-                format!("At {gate} your commander fell for the third time, after {time}.")
+            (false, chinese) => {
+                let killer = sources.vitals.struck_by.map(|foe| foe_name(language, foe));
+                let gate = within(gate);
+                match (killer, chinese) {
+                    (Some(foe), false) => {
+                        format!("At {gate} your commander fell to {foe}, after {time}.")
+                    }
+                    (None, false) => format!("At {gate} your commander fell, after {time}."),
+                    (Some(foe), true) => format!("在{gate}，指挥官于 {time} 倒在{foe}手下。"),
+                    (None, true) => format!("在{gate}，指挥官于 {time} 倒下。"),
+                }
             }
-            (false, true) => format!("在{gate}，指挥官于 {time} 第三次倒下。"),
         };
         kit::prose(words_, &line, shape.pick(17.0, 13.5, 15.0), kit::PAPER);
     });
@@ -262,8 +285,39 @@ fn carried(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources) {
         row_gap: px(4),
         ..default()
     };
+    let mut hands = hands(face, sources);
+    // on a large screen the three that did most stand out, with their names
+    let best = if shape == Shape::Wide {
+        let some = hands.iter().take(3).filter(|hand| hand.damage > 0.0);
+        some.count()
+    } else {
+        0
+    };
+    let rest = hands.split_off(best);
+    if best > 0 {
+        side.spawn(Node {
+            column_gap: px(22),
+            ..row.clone()
+        })
+        .with_children(|row| {
+            for hand in hands {
+                let part = 100.0 * hand.damage / whole;
+                row.spawn(kit::row(8.0)).with_children(|line| {
+                    let hint = (Hint::new(hand.name.clone(), ""), Interaction::default());
+                    let tile = kit::tile(line, size * 1.1, hand.picture, hint);
+                    if let Some((_, rarity)) = hand.learned {
+                        line.commands().entity(tile).insert(Worth(rarity));
+                    }
+                    line.spawn(kit::column(0.0)).with_children(|told| {
+                        told.spawn(kit::title(format!("{part:.0}%"), 24.0, kit::GOLD));
+                        told.spawn(words(hand.name, 14.5, kit::PAPER));
+                    });
+                });
+            }
+        });
+    }
     side.spawn(row.clone()).with_children(|row| {
-        for hand in hands(face, sources) {
+        for hand in rest {
             let part = 100.0 * hand.damage / whole;
             let mut told = match (hand.learned, language.is_chinese()) {
                 (Some((rank, _)), false) => format!("Rank {rank}. "),
@@ -418,7 +472,7 @@ fn ways(
                 &format!(
                     "{}{}",
                     language.pick("On to ", "前往"),
-                    chapter_name(language, next)
+                    within(chapter_name(language, next))
                 ),
                 "Campaign next",
                 Do::March(next),

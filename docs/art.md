@@ -43,7 +43,8 @@ python tools/world/paint.py <关门> <raw> <work> --out <out>         # 在渲�
 
 - `assets/ui/kit.webp` + `kit.json`：底板、按钮、条和卡框，由 `tools/ui/kit.py` 画出。
 - `assets/ui/tiles.mips.webp` + `tiles.json`：卡牌和按钮上的每幅图，一格一幅。内容写在 `tools/ui/tiles.json`；`tools/ui/tiles.py list` 写出提示词，`pack` 把图放进图集。
-- `assets/ui/portraits/<指挥官>.webp`、`assets/ui/places/<关门>.mips.webp`：指挥官和关门。
+- `assets/ui/portraits/<指挥官>.webp`：指挥官。
+- `assets/ui/places/<关门>.mips.webp`：每道关门前，一位指挥官迎战来犯者；由 `tools/world/stills.sh` 用 `viewer` 拍下。
 - `assets/fonts/text.ttf`、`title.ttf`：只含游戏用到的字。改了玩家看到的文字后运行 `tools/ui/font.py`，有测试会指出缺的字。
 
 ## 看一看

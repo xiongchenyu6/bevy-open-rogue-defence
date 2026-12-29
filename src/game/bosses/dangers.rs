@@ -2,7 +2,8 @@ use super::COLOURS;
 use crate::game::{
     BossEnemy, Core, Enemy, GameSession, Hero, HeroVitals,
     bonds::DamageElement,
-    fx::{Fx, Pool},
+    fx::{Fx, Mote, Pool, Shape},
+    resources::Foe,
     road_collision::PARAPET,
 };
 use bevy::prelude::*;
@@ -36,6 +37,11 @@ pub struct BossTelegraph {
     /// The moment it broke loose has been shown.
     shown: bool,
 }
+
+/// The kind of a danger that comes flying, between two of the great blows.
+const THROWN: u8 = 2;
+/// From the hand to the ground.
+const FLIGHT: f32 = 1.05;
 
 #[derive(Message, Debug, Clone, Copy)]
 pub struct BossPhaseCue {
@@ -140,6 +146,39 @@ pub(super) fn spawn_dangers(
     }
 }
 
+/// Whoever keeps away from a boss that hacks at the gate is not forgotten by it.
+pub(super) fn throw(
+    commands: &mut Commands,
+    boss: Entity,
+    index: usize,
+    origin: Vec3,
+    hero: Vec3,
+    damage: f32,
+    enraged: bool,
+) {
+    commands.spawn((
+        Name::new("Boss throw"),
+        BossTelegraph {
+            boss,
+            index: index as u8,
+            kind: THROWN,
+            origin,
+            target: hero.with_y(0.0),
+            remaining: FLIGHT,
+            duration: FLIGHT,
+            radius: 1.7,
+            enraged,
+            shape: BossDangerShape::Circle,
+            active: false,
+            damage: damage * 0.8,
+            breach: 0.0,
+            active_secs: 0.1,
+            tick_remaining: 0.0,
+            shown: false,
+        },
+    ));
+}
+
 fn contains(danger: &BossTelegraph, point: Vec3) -> bool {
     let point = point.xz();
     match danger.shape {
@@ -230,7 +269,10 @@ pub(super) fn tick_dangers(
                 && contains(&danger, hero.translation)
             {
                 let dealt = apply_danger_damage(&danger, &mut vitals);
-                if dealt > 0.0 && danger.index == 1 {
+                if dealt > 0.0 {
+                    vitals.struck_by = Some(Foe::Boss(danger.index));
+                }
+                if dealt > 0.0 && danger.index == 1 && danger.kind != THROWN {
                     vitals.stunned_remaining = vitals.stunned_remaining.max(0.45);
                 }
             }
@@ -266,7 +308,28 @@ pub(super) fn show_dangers(
         if !danger.active {
             let filled = 1.0 - danger.remaining / danger.duration.max(0.01);
             match danger.shape {
-                BossDangerShape::Circle => fx.warn(danger.target, danger.radius, filled),
+                BossDangerShape::Circle => {
+                    fx.warn(danger.target, danger.radius, filled);
+                    if danger.kind == THROWN {
+                        let from = danger.origin + Vec3::new(-0.6, 3.0, 0.0);
+                        let high = (filled * std::f32::consts::PI).sin() * 2.2;
+                        let at = from.lerp(danger.target, filled) + Vec3::Y * high;
+                        let colour = COLOURS[usize::from(danger.index.min(4))];
+                        fx.show(
+                            Mote::new(Shape::Glow, at, 0.85)
+                                .colour(colour * 1.6)
+                                .cover(0.35)
+                                .front(3.0),
+                        );
+                        fx.show(
+                            Mote::new(Shape::Star, at, 0.7)
+                                .turned(filled * 9.0)
+                                .colour(Vec3::ONE.lerp(colour, 0.4) * 2.0)
+                                .cover(0.8)
+                                .front(3.1),
+                        );
+                    }
+                }
                 BossDangerShape::Lane { half_width, length } => {
                     let (from, to) = lane(&danger, length);
                     fx.warn_strip(from, to, half_width, filled);

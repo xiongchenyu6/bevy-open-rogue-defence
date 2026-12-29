@@ -199,22 +199,35 @@ fn stand_out(
     }
 }
 
-/// What somebody has left, over his head, beside his little shield.
-fn badge(painter: &mut Painter, head: Vec3, left: f32, before: f32, crest: Option<(Crest, Vec3)>) {
+/// What somebody has left and had a moment ago, over his head, beside his little shield.
+fn badge(
+    painter: &mut Painter,
+    head: Vec3,
+    life: Option<(f32, f32)>,
+    crest: Option<(Crest, Vec3)>,
+) {
     const HALF: Vec2 = Vec2::new(0.62, 0.085);
     let fx = &mut painter.fx;
-    let aside = if crest.is_some() { 0.16 } else { 0.0 };
-    let (wide, high) = (RIGHT * HALF.x, UP * HALF.y);
-    fx.show(
-        Mote::plane(Shape::Bar, head + RIGHT * aside, wide, high)
+    let mut aside = 0.0;
+    if let Some((left, before)) = life {
+        let middle = if crest.is_some() { 0.16 } else { 0.0 };
+        aside = middle - HALF.x - 0.10;
+        fx.show(
+            Mote::plane(
+                Shape::Bar,
+                head + RIGHT * middle,
+                RIGHT * HALF.x,
+                UP * HALF.y,
+            )
             .colour(LIFE)
             .cover(1.0)
             .how([left, before, 0.0, 0.0])
             .front(4.0),
-    );
+        );
+    }
     if let Some((sign, colour)) = crest {
         fx.show(
-            Mote::new(Shape::Crest, head + RIGHT * (aside - HALF.x - 0.10), 0.27)
+            Mote::new(Shape::Crest, head + RIGHT * aside, 0.27)
                 .colour(colour)
                 .cover(1.0)
                 .how([sign as u32 as f32, 0.0, 0.0, 0.0])
@@ -254,12 +267,12 @@ fn show(
             let left = (enemy.hp / enemy.max_hp.max(1.0)).clamp(0.0, 1.0);
             let before = wounds.entry(entity).or_insert(left);
             *before = before.lerp(left, heals).max(left);
-            let before = *before;
+            // the challengers of a trial come as a crowd: the sign is enough
+            let life = trial.is_none().then_some((left, *before));
             badge(
                 &mut painter,
                 at + Vec3::Y * (tall * 1.05 + 0.35),
-                left,
-                before,
+                life,
                 crest,
             );
         }

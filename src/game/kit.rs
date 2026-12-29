@@ -439,15 +439,19 @@ pub fn facts_aside(parent: &mut ChildSpawnerCommands, facts: &[Fact], size: f32)
 
 /// The number itself, and what it was before.
 fn worth(line: &mut ChildSpawnerCommands, fact: &Fact, size: f32) {
-    line.spawn(row(5.0)).with_children(|value| {
-        match fact.now.as_ref().filter(|_| fact.changes()) {
-            Some(now) => {
-                value.spawn(words(format!("{now} →"), size, SOFT));
-                value.spawn(words(fact.then.clone(), size, GOLD));
-            }
-            None => {
-                value.spawn(words(fact.then.clone(), size, PAPER));
-            }
+    let changes = fact.changes();
+    line.spawn(Node {
+        // the name gives way first
+        flex_shrink: if changes { 0.0 } else { 1.0 },
+        ..row(5.0)
+    })
+    .with_children(|value| match fact.now.as_ref().filter(|_| changes) {
+        Some(now) => {
+            value.spawn(words(format!("{now} →"), size, SOFT));
+            value.spawn(words(fact.then.clone(), size, GOLD));
+        }
+        None => {
+            value.spawn(words(fact.then.clone(), size, PAPER));
         }
     });
 }

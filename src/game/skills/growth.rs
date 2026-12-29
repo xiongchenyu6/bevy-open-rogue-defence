@@ -1,13 +1,11 @@
 use super::*;
 
 /// How big somebody is who was called at this rank; 1 at rank one, which is the size of his look.
-/// The larger ones grow less so that a crowd stays readable.
+/// Nobody towers over the commander because of it: the rank is seen in the light he gives off.
 pub(crate) fn summon_size(skill: usize, rank: u8) -> f32 {
     let growth = match skill {
-        4 => 0.20,
-        5 | 29 => 0.13,
-        16 | 17 | 27 => 0.15,
-        21 | 26 => 0.12,
+        5 | 29 => 0.05,
+        4 | 16 | 17 | 21 | 26 | 27 => 0.03,
         _ => return 1.0,
     };
     1.0 + f32::from(rank.clamp(1, 5) - 1) * growth
@@ -72,15 +70,12 @@ pub(super) fn update_summon_growth(
             continue;
         };
         let tier = evolution.as_ref().map_or(0, |e| e.tiers[skill]);
-        let growth = if tier == 0 {
-            1.0
-        } else if skill == 4 {
-            1.8 + f32::from(tier) * 0.25
-        } else {
-            1.2 + f32::from(tier) * 0.25
-        };
-        let tall = figure.look.tall * summon_size(skill, build.skills[skill]) * growth;
+        let rank = build.skills[skill];
+        let evolved = 1.0 + f32::from(tier.min(3)) * 0.02;
+        let tall = figure.look.tall * summon_size(skill, rank) * evolved;
         figure.tall += (tall - figure.tall) * blend;
+        let glow = f32::from(rank.saturating_sub(1)) * 0.05 + f32::from(tier.min(3)) * 0.12;
+        figure.glow += (glow - figure.glow) * blend;
     }
 }
 
@@ -184,11 +179,11 @@ mod tests {
         };
         app.world_mut().resource_mut::<PlayerBuild>().skills[4] = 5;
         advance(&mut app);
-        assert!(size(&app) > 1.0 && size(&app) < 1.8);
+        assert!(size(&app) > 1.0 && size(&app) < 1.12);
         for _ in 0..30 {
             advance(&mut app);
         }
-        assert!((size(&app) - 1.8).abs() < 0.0001);
+        assert!((size(&app) - 1.12).abs() < 0.0001);
         assert_eq!(
             app.world().get::<Transform>(entity).unwrap().translation,
             location
@@ -196,7 +191,7 @@ mod tests {
         app.world_mut().resource_mut::<GameSession>().paused = true;
         app.world_mut().resource_mut::<PlayerBuild>().skills[4] = 1;
         advance(&mut app);
-        assert!((size(&app) - 1.8).abs() < 0.0001);
+        assert!((size(&app) - 1.12).abs() < 0.0001);
     }
 
     #[test]

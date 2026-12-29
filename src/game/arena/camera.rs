@@ -21,7 +21,7 @@ const TALL: (f32, f32) = (12.4, 20.4);
 pub(crate) const UPRIGHT_FIELD: f32 = 0.6;
 /// What it looks at while the hero stands in the middle of the road, in metres from the middle of
 /// the painting.
-const REST: Vec2 = Vec2::new(-0.8, 0.8);
+const REST: Vec2 = Vec2::new(-0.8, 1.5);
 const FOLLOW: Vec2 = Vec2::new(0.5, 0.4);
 /// By so much it closes in at the end.
 const CLOSER: f32 = 0.2;
@@ -40,6 +40,8 @@ pub struct BattleCamera {
     pub(crate) punch: f32,
     /// How far it has closed in on the hero at the end of a battle, 0..1.
     pub(crate) close: f32,
+    /// It goes to see somebody else for a moment.
+    pub(crate) visit: Option<Vec3>,
 }
 
 /// How the battlefield is shown: colours exactly as they were painted, and a halo around whatever
@@ -61,10 +63,16 @@ pub fn battle_view() -> impl Bundle {
     )
 }
 
-/// Metres that the window shows, and the share of its height that shows the field.
-pub(crate) fn framing(window: Vec2) -> (Vec2, f32) {
+/// Metres that the window shows, and the share of its height that shows the field. At the end of a
+/// battle (`close`) nothing is left for the hands to do and the field gets all of it.
+fn framing(window: Vec2, close: f32) -> (Vec2, f32) {
     let aspect = (window.x / window.y).clamp(0.2, 5.0);
-    let field = if aspect < 1.0 { UPRIGHT_FIELD } else { 1.0 };
+    let hands = if aspect < 1.0 {
+        1.0 - UPRIGHT_FIELD
+    } else {
+        0.0
+    };
+    let field = 1.0 - hands * (1.0 - close);
     let tall = (WIDE / aspect).clamp(TALL.0, TALL.1) / field;
     (Vec2::new(tall * aspect, tall), field)
 }
@@ -75,8 +83,8 @@ fn on_painting(place: &Place, at: Vec3) -> Vec2 {
 }
 
 /// The middle of the view for somebody at `at`.
-fn aim(place: &Place, window: Vec2, at: Vec3) -> Vec2 {
-    let (span, field) = framing(window);
+fn aim(place: &Place, window: Vec2, at: Vec3, close: f32) -> Vec2 {
+    let (span, field) = framing(window, close);
     let seen = Vec2::new(span.x, span.y * field);
     let room = ((place.size - seen) * 0.5).max(Vec2::ZERO);
     let there = on_painting(place, at + CHEST) - REST;
@@ -85,8 +93,8 @@ fn aim(place: &Place, window: Vec2, at: Vec3) -> Vec2 {
     (REST + there * follow).clamp(-room, room)
 }
 
-fn pose(place: &Place, window: Vec2, middle: Vec2) -> Transform {
-    let (span, field) = framing(window);
+fn pose(place: &Place, window: Vec2, middle: Vec2, close: f32) -> Transform {
+    let (span, field) = framing(window, close);
     let v = middle.y - span.y * (1.0 - field) * 0.5;
     let at = place.centre + place.right * middle.x + place.up * v - place.look * CAMERA_DISTANCE;
     Transform::from_translation(at).looking_to(place.look, place.up)
@@ -105,7 +113,9 @@ pub(super) fn update_battle_camera(
     };
     let size = Vec2::new(window.width().max(1.0), window.height().max(1.0));
     for (mut transform, mut projection, mut camera) in &mut cameras {
-        let tall = framing(size).0.y * (1.0 - camera.punch) * (1.0 - CLOSER * camera.close);
+        let close = camera.close;
+        let (span, field) = framing(size, close);
+        let tall = span.y * (1.0 - camera.punch) * (1.0 - CLOSER * close);
         // Dereferencing alone marks a projection changed, and the 2D camera on the same window
         // would then see another size for a frame.
         let stale = match projection.as_ref() {
@@ -123,10 +133,14 @@ pub(super) fn update_battle_camera(
         let goal = heroes
             .single()
             .ok()
-            .filter(|_| vitals.alive || camera.close > 0.0)
-            .map(|hero| {
-                let there = on_painting(&stage.place, hero.translation + CHEST);
-                aim(&stage.place, size, hero.translation).lerp(there, camera.close)
+            .filter(|_| vitals.alive || close > 0.0)
+            .map(|hero| hero.translation)
+            .into_iter()
+            .chain(camera.visit)
+            .last()
+            .map(|at| {
+                let there = on_painting(&stage.place, at + CHEST);
+                aim(&stage.place, size, at, close).lerp(there, close)
             });
         let middle = match (camera.middle, goal) {
             (None, None) => REST,
@@ -135,7 +149,6 @@ pub(super) fn update_battle_camera(
             (Some(now), Some(goal)) if now.distance_squared(goal) < 1e-6 => goal,
             (Some(now), Some(goal)) => now.lerp(goal, 1.0 - (-QUICK * time.delta_secs()).exp()),
         };
-        let (span, field) = framing(size);
         let room = ((stage.place.size - span * Vec2::new(1.0, field)) * 0.5).max(Vec2::ZERO);
         // a resized window may not show the edge either
         let middle = middle.clamp(-room, room);
@@ -143,7 +156,7 @@ pub(super) fn update_battle_camera(
             camera.middle = Some(middle);
         }
         let shaken = (middle + camera.shake).clamp(-room, room);
-        transform.set_if_neq(pose(&stage.place, size, shaken));
+        transform.set_if_neq(pose(&stage.place, size, shaken, close));
     }
 }
 
@@ -173,7 +186,10 @@ pub(super) fn sync_primary_window_camera_sizes(
 #[cfg(test)]
 mod tests {
     use super::{
-        super::super::road_collision::{HERO_MAX_X, HERO_MAX_Z, HERO_MIN_X, HERO_MIN_Z},
+        super::super::{
+            combat::ARRIVALS,
+            road_collision::{HERO_MAX_X, HERO_MAX_Z, HERO_MIN_X, HERO_MIN_Z},
+        },
         *,
     };
 
@@ -193,8 +209,8 @@ mod tests {
 
     /// Where a point is seen, 0..1 from the lower left corner of the window.
     fn seen(place: &Place, window: Vec2, middle: Vec2, at: Vec3) -> Vec2 {
-        let (span, _) = framing(window);
-        let eye = pose(place, window, middle);
+        let (span, _) = framing(window, 0.0);
+        let eye = pose(place, window, middle, 0.0);
         let d = at - eye.translation;
         Vec2::new(d.dot(*eye.right()), d.dot(*eye.up())) / span + 0.5
     }
@@ -209,9 +225,9 @@ mod tests {
     fn the_whole_hero_is_seen_wherever_the_rules_let_him_go() {
         let place = place();
         for window in WINDOWS {
-            let (_, field) = framing(window);
+            let (_, field) = framing(window, 0.0);
             for at in corners() {
-                let middle = aim(&place, window, at);
+                let middle = aim(&place, window, at, 0.0);
                 for part in [Vec3::ZERO, Vec3::Y * 2.6] {
                     let on = seen(&place, window, middle, at + part);
                     assert!(
@@ -227,9 +243,9 @@ mod tests {
     fn the_edge_of_the_painting_is_never_seen() {
         let place = place();
         for window in WINDOWS {
-            let (span, field) = framing(window);
+            let (span, field) = framing(window, 0.0);
             for at in corners() {
-                let middle = aim(&place, window, at);
+                let middle = aim(&place, window, at, 0.0);
                 let reach = middle.abs() + span * Vec2::new(0.5, field * 0.5);
                 assert!(
                     (reach * 2.0).cmple(place.size + 1e-3).all(),
@@ -243,7 +259,7 @@ mod tests {
     fn a_desktop_shows_gate_and_breach_together() {
         let place = place();
         let window = Vec2::new(1280.0, 720.0);
-        let middle = aim(&place, window, Vec3::ZERO);
+        let middle = aim(&place, window, Vec3::ZERO, 0.0);
         for at in [
             super::super::super::resources::GATE_POSITION,
             Vec3::new(15.0, 0.0, 0.0),
@@ -309,6 +325,36 @@ mod tests {
     }
 
     #[test]
+    fn it_goes_to_see_a_boss_and_comes_back_to_the_hero() {
+        let (mut app, _, _, camera) = fixture((1280, 720), Vec3::new(-3.4, 0.0, 0.0));
+        let rest = |app: &mut App| {
+            for _ in 0..240 {
+                tick(app, 0.016);
+            }
+            eye(app, camera)
+        };
+        let home = rest(&mut app);
+        let boss = Vec3::new(ARRIVALS.0, 0.0, 0.0);
+        let mut view = app.world_mut().get_mut::<BattleCamera>(camera).unwrap();
+        view.visit = Some(boss);
+        rest(&mut app);
+        let view = app.world().get::<BattleCamera>(camera).unwrap();
+        let on = seen(
+            &place(),
+            Vec2::new(1280.0, 720.0),
+            view.middle.unwrap(),
+            boss + CHEST,
+        );
+        assert!(
+            on.cmpgt(Vec2::splat(0.15)).all() && on.cmplt(Vec2::splat(0.85)).all(),
+            "{on}"
+        );
+        let mut view = app.world_mut().get_mut::<BattleCamera>(camera).unwrap();
+        view.visit = None;
+        assert!(rest(&mut app).distance(home) < 0.01);
+    }
+
+    #[test]
     fn it_glides_after_the_hero_and_comes_to_rest() {
         let (mut app, _, hero, camera) = fixture((1280, 720), Vec3::ZERO);
         tick(&mut app, 0.016);
@@ -323,7 +369,7 @@ mod tests {
         }
         let place = place();
         let window = Vec2::new(1280.0, 720.0);
-        let goal = pose(&place, window, aim(&place, window, there)).translation;
+        let goal = pose(&place, window, aim(&place, window, there, 0.0), 0.0).translation;
         assert!(eye(&app, camera).distance(goal) < 0.01);
         let rest = eye(&app, camera);
         tick(&mut app, 0.016);

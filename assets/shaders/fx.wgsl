@@ -171,8 +171,8 @@ fn rune(p: vec2<f32>, how: vec4<f32>) -> f32 {
 // in it, and a white line that runs towards the edge.
 fn warning(inside: f32, rim: f32, seam: f32, filled: f32, edge: f32, flash: f32, stripe: f32) -> vec4<f32> {
     if (inside <= 0.0) { return vec4(0.0); }
-    var rgb = mix(vec3(0.20, 0.0, 0.012), vec3(0.62, 0.006, 0.016), filled * (0.75 + 0.25 * stripe));
-    var a = mix(0.42 + 0.10 * stripe, 0.66, filled);
+    var rgb = mix(vec3(0.16, 0.0, 0.012), vec3(0.42, 0.002, 0.014), filled * (0.75 + 0.25 * stripe));
+    var a = mix(0.50 + 0.10 * stripe, 0.80, filled);
     rgb = mix(rgb, vec3(0.012, 0.0, 0.002), rim);
     a = max(a, rim * 0.92);
     let line = max(edge, seam * 0.8);

@@ -5,7 +5,7 @@ use super::{
     BattleCamera, Enemy, GATE_POSITION, GameLanguage, GameSession, Hero, HeroVitals,
     combat::{ARRIVALS, CombatSet},
     figures::Figure,
-    fx::Show,
+    fx::{Fx, Mote, Shape, Show},
     hud::Herald,
     kit,
     road_collision::HALF_WIDTH,
@@ -37,6 +37,7 @@ fn begin(
     vitals: Res<HeroVitals>,
     mut finale: ResMut<Finale>,
     mut herald: ResMut<Herald>,
+    mut fx: ResMut<Fx>,
     mut heroes: Query<&mut Figure, With<Hero>>,
 ) {
     if !session.finished {
@@ -48,6 +49,7 @@ fn begin(
         return;
     }
     finale.0 = Some(0.0);
+    fx.hush();
     if session.victory {
         herald.last(
             language.pick("The gate holds", "城门守住了"),
@@ -125,7 +127,19 @@ fn show(
         return;
     }
     let at = Vec3::X * front;
-    field.fx.surge(at, Vec3::X, HALF_WIDTH, DAWN, age);
+    for (up, wide, high, alpha) in [(1.1, 1.25, 2.4, 0.55), (0.3, 1.05, 0.8, 0.9)] {
+        field.fx.show(
+            Mote::plane(
+                Shape::Glow,
+                at + Vec3::Y * up,
+                Vec3::Z * HALF_WIDTH * wide,
+                Vec3::Y * high,
+            )
+            .colour(DAWN * 1.6)
+            .cover(0.0)
+            .alpha(alpha),
+        );
+    }
     if field.fx.unit() < dt * 40.0 {
         let aside = Vec3::Z * HALF_WIDTH * field.fx.between(-0.95, 0.95);
         let bright = DAWN.lerp(Vec3::ONE, 0.3);
@@ -136,7 +150,7 @@ fn show(
     }
     if let Some(stage) = stage.as_deref_mut() {
         for z in [-2.4, 2.4] {
-            stage.lamp(at + Vec3::new(-0.6, 1.4, z), 6.5, DAWN * 2.6);
+            stage.lamp(at + Vec3::new(-0.6, 1.4, z), 6.0, DAWN * 1.2);
         }
     }
 }

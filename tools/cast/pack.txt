@@ -29,3 +29,6 @@ burrow_stalker | --glow ff6a20:18 --grade 0a1412,1e4c3e,96d0a4:0.75 --eyes ff502
 null_eye | --glow ff8a20:24 --grade 1c1208,7c5c22,f4dc8c:0.65 --size 512 --clips idle:loop walk:loop run:loop bite@0.481 roar rise fall sleep:loop
 abyssal_leviathan | --glow 20f0e0:20 --lift 1.5 --size 1024 --clips idle:loop walk:loop run:loop bite@0.529 roar rise fall sleep:loop
 frost_wyrm | --size 768 --clips idle:loop walk:loop run:loop bite@0.354 roar rise fall sleep:loop
+embermaw | --glow ff7a20:18 --lift 1.3 --size 768 --clips idle:loop walk:loop run:loop bite@0.51 roar rise fall sleep:loop
+tidehorn | --glow 40c0ff:12 --lift 1.15 --size 768 --clips idle:loop walk:loop run:loop bite@0.614 roar rise fall sleep:loop
+plaguejaw | --glow d0ff20:18 --lift 1.15 --size 768 --clips idle:loop walk:loop run:loop bite@0.471 roar rise fall sleep:loop

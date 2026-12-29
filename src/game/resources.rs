@@ -63,6 +63,8 @@ pub const HERO_REVIVE_BASE_SECONDS: f32 = 8.0;
 pub const HERO_REVIVE_STEP_SECONDS: f32 = 3.0;
 pub const HERO_TOTAL_LIVES: u32 = 3;
 pub const GATE_REBUILD_SECONDS: f32 = 4.0;
+/// Whoever breaks the gate carries off this share of the gold.
+pub const PLUNDER: f32 = 0.2;
 /// Where the wall crosses the road; its front face is here too.
 pub const GATE_POSITION: Vec3 = Vec3::new(-5.2, 1.0, 0.0);
 pub const HERO_RESPAWN_INVULNERABILITY: f32 = 1.2;
@@ -80,6 +82,8 @@ pub struct GameSession {
     pub core_hp: f32,
     pub core_max_hp: f32,
     pub gate_revive_remaining: f32,
+    /// Gold that was carried off when the gate fell the last time.
+    pub plundered: u32,
     pub level: u32,
     pub xp: u32,
     pub xp_next: u32,
@@ -126,6 +130,7 @@ impl Default for GameSession {
             core_hp: 1_000.0,
             core_max_hp: 1_000.0,
             gate_revive_remaining: 0.0,
+            plundered: 0,
             level: 1,
             xp: 0,
             xp_next: 60,
@@ -213,6 +218,17 @@ pub struct HeroVitals {
     pub revive_remaining: f32,
     pub invulnerable_remaining: f32,
     pub stunned_remaining: f32,
+    /// Whose blow took life the last time.
+    pub struck_by: Option<Foe>,
+}
+
+/// Somebody who can strike the commander, by the place in his table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Foe {
+    Horde(u8),
+    Boss(u8),
+    /// the leader of a camp
+    Lord(u8),
 }
 
 impl HeroVitals {
@@ -245,6 +261,7 @@ impl HeroVitals {
             revive_remaining: 0.0,
             invulnerable_remaining: 0.0,
             stunned_remaining: 0.0,
+            struck_by: None,
         }
     }
 
@@ -425,6 +442,8 @@ impl Default for PlayerBuild {
 #[derive(Resource)]
 pub struct SpawnDirector {
     pub enabled: bool,
+    /// Which gate on the road is besieged.
+    pub gate: usize,
     pub next_elite_at: f32,
     pub boss_spawned: [bool; 5],
 }
@@ -433,6 +452,7 @@ impl Default for SpawnDirector {
     fn default() -> Self {
         Self {
             enabled: true,
+            gate: 0,
             next_elite_at: 120.0,
             boss_spawned: [false; 5],
         }

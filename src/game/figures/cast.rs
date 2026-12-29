@@ -188,21 +188,6 @@ pub const CAST: &[Look] = &[
     prop("oath_banner", 3.4, &["wave"]),
 ];
 
-/// Looks whose own body is not finished yet, and whose they wear until then.
-const BORROWED: &[(&str, &str)] = &[
-    ("embermaw", "rift_sapper"),
-    ("tidehorn", "rift_sapper"),
-    ("plaguejaw", "rift_sapper"),
-];
-
-/// The body that a look has for now.
-pub fn body(look: &Look) -> &'static str {
-    BORROWED
-        .iter()
-        .find(|(name, _)| *name == look.body)
-        .map_or(look.body, |(_, body)| body)
-}
-
 pub fn look(name: &str) -> &'static Look {
     CAST.iter()
         .find(|look| look.name == name)

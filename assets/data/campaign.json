@@ -8,19 +8,19 @@
     },
     {
       "duration": 1500.0,
-      "health_scale": 1.25,
+      "health_scale": 1.35,
       "damage_scale": 1.1,
       "gold_scale": 1.2
     },
     {
       "duration": 1500.0,
-      "health_scale": 1.5,
+      "health_scale": 1.65,
       "damage_scale": 1.18,
       "gold_scale": 1.4
     },
     {
       "duration": 1500.0,
-      "health_scale": 1.75,
+      "health_scale": 1.8,
       "damage_scale": 1.26,
       "gold_scale": 1.6
     },

@@ -51,6 +51,11 @@ pub struct Chip {
 }
 
 impl Chip {
+    /// It is gone within a moment.
+    pub(super) fn end(&mut self) {
+        self.life = self.life.min(self.age + 0.4);
+    }
+
     pub fn new(kind: Solid, at: Vec3, size: f32) -> Self {
         Self {
             kind,

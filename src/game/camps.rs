@@ -2,9 +2,10 @@
 //! the pointer rests on it, and a press on one that is awake asks whether to fight. Asking costs
 //! nothing, and "Later" always stands beside the challenge.
 use super::{
-    AdventureBossState, AdventureCampRequest, BasicRelics, ControlScheme, GameLanguage,
+    AdventureBossState, AdventureCampRequest, BasicRelics, ControlScheme, Enemy, GameLanguage,
     GameSession, HeroVitals, SettingsInputSet,
     basic_relics::{relic_description, relic_name, relic_picture, relic_word},
+    campaign::{CampaignRun, ChapterCatalog},
     controller_input::ControllerFocused,
     encounter_bosses::{
         ADVENTURE_BATTLE_SECONDS, ADVENTURE_BOSSES, ADVENTURE_GUARD_VISUALS, ADVENTURE_OFFER_TIMES,
@@ -12,17 +13,21 @@ use super::{
     },
     hud::Herald,
     kit::{self, Back, Fact, Frame, Hint, Press, Shape, Tap, words},
+    waves::wave,
 };
-use bevy::{prelude::*, transform::helper::TransformHelper, window::PrimaryWindow};
+use bevy::{
+    ecs::system::SystemParam, prelude::*, transform::helper::TransformHelper, window::PrimaryWindow,
+};
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Lairs>()
+        .init_resource::<Pace>()
         .add_systems(Startup, settle)
         .add_systems(
             PreUpdate,
             (knock, answer).after(kit::Taps).after(SettingsInputSet),
         )
-        .add_systems(Update, announce)
+        .add_systems(Update, (announce, measure))
         .add_systems(
             PostUpdate,
             (
@@ -40,6 +45,115 @@ pub(super) fn plugin(app: &mut App) {
 pub(super) struct Lairs {
     at: [Option<Rect>; 3],
     pub(super) eyed: Option<usize>,
+}
+
+/// How fast the strongest foe on the road loses its life while it is under attack.
+#[derive(Resource, Default)]
+struct Pace {
+    watched: Option<Entity>,
+    life: f32,
+    /// Seconds since it was last hurt.
+    calm: f32,
+    lost: f32,
+    seconds: f32,
+}
+
+impl Pace {
+    fn rate(&self) -> Option<f32> {
+        (self.lost > 0.0).then(|| self.lost / self.seconds.max(1.0))
+    }
+}
+
+fn measure(
+    time: Res<Time>,
+    session: Res<GameSession>,
+    enemies: Query<(Entity, &Enemy)>,
+    mut pace: ResMut<Pace>,
+) {
+    if session.elapsed < 1.0 {
+        *pace = Pace::default();
+    }
+    if session.paused || session.finished {
+        return;
+    }
+    let pace = &mut *pace;
+    if let Some(watched) = pace.watched {
+        // whoever is gone has lost the rest at one blow
+        let left = enemies.get(watched).map_or(0.0, |(_, enemy)| enemy.hp);
+        let lost = (pace.life - left).max(0.0);
+        pace.life = left;
+        pace.calm = if lost > 0.0 {
+            0.0
+        } else {
+            pace.calm + time.delta_secs()
+        };
+        if pace.calm < 1.5 {
+            pace.lost += lost;
+            pace.seconds += time.delta_secs();
+        }
+        if pace.seconds > 30.0 {
+            // the last half minute says most
+            pace.lost *= 0.5;
+            pace.seconds *= 0.5;
+        }
+    }
+    let strongest = enemies
+        .iter()
+        .max_by(|a, b| a.1.max_hp.total_cmp(&b.1.max_hp));
+    if let Some((entity, enemy)) = strongest {
+        if pace.watched != Some(entity) {
+            (pace.watched, pace.life, pace.calm) = (Some(entity), enemy.hp, 9.0);
+        }
+    } else {
+        pace.watched = None;
+    }
+}
+
+/// How the fight would go: here and now, with this commander.
+#[derive(SystemParam)]
+struct Odds<'w> {
+    session: Res<'w, GameSession>,
+    vitals: Res<'w, HeroVitals>,
+    pace: Res<'w, Pace>,
+    run: Option<Res<'w, CampaignRun>>,
+    catalog: Option<Res<'w, ChapterCatalog>>,
+}
+
+#[derive(Clone, Copy)]
+struct Outlook {
+    life: f32,
+    /// Seconds until it falls.
+    lasts: Option<f32>,
+    blow: f32,
+    /// So many of them the commander survives.
+    bears: u32,
+    lives: u32,
+}
+
+impl Odds<'_> {
+    fn of(&self, index: usize) -> Outlook {
+        let leader = &ADVENTURE_BOSSES[index];
+        let gate = self.catalog.as_ref().map(|catalog| {
+            let stage = self.run.as_ref().map_or(0, |run| run.stage);
+            catalog.chapter(stage)
+        });
+        let life = leader.hp * gate.map_or(1.0, |gate| gate.health_scale);
+        let blow = leader.damage
+            * wave(self.session.wave).might
+            * gate.map_or(1.0, |gate| gate.damage_scale);
+        let mut hero = self.vitals.clone();
+        hero.alive = true;
+        hero.invulnerable_remaining = 0.0;
+        hero.health = hero.max_health;
+        let hurt = hero.take_physical_damage(blow);
+        Outlook {
+            life,
+            lasts: self.pace.rate().map(|rate| life / rate),
+            blow: hurt,
+            bears: (((self.vitals.max_health / hurt.max(1.0)).ceil() - 1.0) as u32).min(99),
+            lives: self.vitals.lives_remaining(),
+        }
+    }
 }
 
 /// The one who lives there, as something to press.
@@ -323,8 +437,7 @@ struct Face {
 fn lay(
     mut commands: Commands,
     state: Res<AdventureBossState>,
-    session: Res<GameSession>,
-    vitals: Res<HeroVitals>,
+    odds: Odds,
     shape: Res<Shape>,
     language: Res<GameLanguage>,
     scheme: Res<ControlScheme>,
@@ -340,7 +453,7 @@ fn lay(
         / scale.0;
     let face = state
         .pending
-        .filter(|_| !session.finished)
+        .filter(|_| !odds.session.finished)
         .map(|index| Face {
             index: usize::from(index),
             shape: *shape,
@@ -409,11 +522,11 @@ fn lay(
                 if !same {
                     plate.insert(kit::Arrive::after(0.0));
                 }
-                let lives = vitals.lives_remaining();
+                let outlook = odds.of(face.index);
                 plate.with_children(|plate| {
                     if face.shape != Shape::Low {
-                        about(plate, &face);
-                        terms(plate, &face, lives);
+                        about(plate, &face, outlook);
+                        terms(plate, &face, outlook.lives);
                         return;
                     }
                     let half = || Node {
@@ -421,10 +534,12 @@ fn lay(
                         flex_grow: 1.0,
                         ..kit::column(gap)
                     };
-                    plate.spawn(half()).with_children(|left| about(left, &face));
                     plate
                         .spawn(half())
-                        .with_children(|right| terms(right, &face, lives));
+                        .with_children(|left| about(left, &face, outlook));
+                    plate
+                        .spawn(half())
+                        .with_children(|right| terms(right, &face, outlook.lives));
                 });
             });
         });
@@ -437,7 +552,7 @@ impl Face {
 }
 
 /// Who it is and what it does.
-fn about(plate: &mut ChildSpawnerCommands, face: &Face) {
+fn about(plate: &mut ChildSpawnerCommands, face: &Face, outlook: Outlook) {
     let (shape, language, size) = (face.shape, face.language, face.size());
     let pick = |en: &'static str, zh: &'static str| language.pick(en, zh);
     let leader = &ADVENTURE_BOSSES[face.index];
@@ -485,18 +600,41 @@ fn about(plate: &mut ChildSpawnerCommands, face: &Face) {
         }
     };
     deeds(plate);
+    let chinese = language.is_chinese();
+    let lasts = match outlook.lasts {
+        None => String::new(),
+        Some(seconds) if seconds > ADVENTURE_BATTLE_SECONDS => pick(
+            " (more than you deal before it leaves)",
+            "（它离开前你打不完）",
+        )
+        .into(),
+        Some(seconds) => {
+            let about = (seconds / 5.0).ceil() * 5.0;
+            if chinese {
+                format!("（以你现在的伤害约 {about:.0} 秒）")
+            } else {
+                format!(" (about {about:.0} s at your pace)")
+            }
+        }
+    };
+    let bears = match (outlook.bears, chinese) {
+        (0, false) => " (one is enough to fell you)".into(),
+        (0, true) => "（一击就会倒下）".into(),
+        (blows, false) => format!(" (you withstand {blows})"),
+        (blows, true) => format!("（你能承受 {blows} 次）"),
+    };
     kit::facts(
         plate,
         &[
             Fact {
                 name: pick("Life", "生命"),
                 now: None,
-                then: format!("{:.0}", leader.hp),
+                then: format!("{:.0}{lasts}", outlook.life),
             },
             Fact {
                 name: pick("A blow", "单次攻击"),
                 now: None,
-                then: format!("{:.0}", leader.damage),
+                then: format!("{:.0}{bears}", outlook.blow),
             },
         ],
         size,
@@ -719,12 +857,55 @@ mod tests {
     }
 
     #[test]
+    fn the_estimate_follows_one_strong_foe_and_not_the_crowd() {
+        let mut app = App::new();
+        app.insert_resource(GameSession {
+            elapsed: 100.0,
+            ..default()
+        })
+        .init_resource::<Time>()
+        .init_resource::<Pace>()
+        .add_systems(Update, measure);
+        let foe = |life: f32| Enemy {
+            hp: life,
+            max_hp: life,
+            speed: 1.0,
+            damage: 1.0,
+            xp: 1,
+            wood: 0,
+            gold: 1,
+            kill_credit: 1,
+            elite: false,
+        };
+        let strong = app.world_mut().spawn(foe(10_000.0)).id();
+        let crowd: Vec<_> = (0..20)
+            .map(|_| app.world_mut().spawn(foe(50.0)).id())
+            .collect();
+        for _ in 0..40 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(250));
+            for foe in crowd.iter().chain([&strong]) {
+                app.world_mut().get_mut::<Enemy>(*foe).unwrap().hp -= 100.0;
+            }
+            app.update();
+        }
+        let rate = app.world().resource::<Pace>().rate().unwrap();
+        assert!((rate - 400.0).abs() < 25.0, "{rate}");
+    }
+
+    #[test]
     fn every_offer_fits_into_every_window() {
         for window in kit::bench::WINDOWS {
             for language in GameLanguage::ALL {
                 let mut app = kit::bench::app(window, language);
                 app.init_resource::<GameSession>()
                     .init_resource::<HeroVitals>()
+                    .insert_resource(Pace {
+                        lost: 24_680.0,
+                        seconds: 20.0,
+                        ..default()
+                    })
                     .init_resource::<AdventureBossState>()
                     .insert_resource(Lairs {
                         at: [0.3, 0.55, 0.8].map(|x| {

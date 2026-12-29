@@ -22,6 +22,10 @@ pub(super) enum Reading {
     SkillPrice,
     BondPrice,
     MarketPrice,
+    /// What there is and what it costs, in one word.
+    SkillFund,
+    BondFund,
+    MarketFund,
     Tower,
     Treasure,
     Fruits,
@@ -52,6 +56,16 @@ pub(super) enum Topic {
 pub(super) fn minutes(seconds: f32) -> String {
     let seconds = seconds.max(0.0).ceil() as u32;
     format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// At most four characters.
+fn short(number: u32) -> String {
+    match number {
+        0..1_000 => number.to_string(),
+        1_000..10_000 => format!("{}.{}k", number / 1_000, number / 100 % 10),
+        1_000_000.. => format!("{}m", number / 1_000_000),
+        _ => format!("{}k", number / 1_000),
+    }
 }
 
 /// The shade over a challenge and whether it can begin.
@@ -108,6 +122,15 @@ impl State<'_> {
         (self.language.pick("Choose", "待选").into(), kit::GREEN)
     }
 
+    /// "2.6k/10k", or the word that stands for the price.
+    fn fund(&self, have: u32, price: Reading) -> (String, Color) {
+        let (text, colour) = self.read(price);
+        match text.parse() {
+            Ok(price) => (format!("{}/{}", short(have), short(price)), colour),
+            Err(_) => (text, colour),
+        }
+    }
+
     fn read(&self, reading: Reading) -> (String, Color) {
         let (session, vitals) = (&self.session, &self.vitals);
         let payable = |yes: bool| if yes { kit::GOLD } else { kit::SOFT };
@@ -161,6 +184,9 @@ impl State<'_> {
                     )
                 }
             }
+            Reading::SkillFund => self.fund(session.gold, Reading::SkillPrice),
+            Reading::BondFund => self.fund(session.wood, Reading::BondPrice),
+            Reading::MarketFund => self.fund(session.kills, Reading::MarketPrice),
             Reading::MarketPrice => {
                 let closed = self.market.closed_for(session);
                 if closed > 0.0 {
@@ -506,6 +532,19 @@ mod tests {
         assert_eq!(trial(30.0, 18.0, true, 0.0, true), (0.0, false));
         assert_eq!(trial(60.0, 18.0, false, 0.25, true), (0.25, false));
         assert_eq!(trial(60.0, 18.0, false, 0.0, false), (1.0, false));
+    }
+
+    #[test]
+    fn a_number_on_a_tile_is_short() {
+        for (number, text) in [
+            (0, "0"),
+            (999, "999"),
+            (2_661, "2.6k"),
+            (10_120, "10k"),
+            (3_400_000, "3m"),
+        ] {
+            assert_eq!(short(number), text);
+        }
     }
 
     #[test]

@@ -13,10 +13,10 @@ use bevy::{
     },
 };
 use rogue_commander::game::{
-    AssetReadiness, AssetReadinessPlugin, AudioRecorder, BattleCamera, BondId, CampaignMenu,
-    CampaignProgress, CaptureTarget, ControlScheme, Enemy, GameLanguage, GamePlugin, GameSession,
-    Hero, HeroKind, HeroVitals, OnboardingPlugin, OnboardingState, PlayerBuild, RunRequest, RunRng,
-    RunSeed, SkillId, SpawnDirector,
+    AdventureBossState, AssetReadiness, AssetReadinessPlugin, AudioRecorder, BattleCamera, BondId,
+    CampaignMenu, CampaignProgress, CaptureTarget, ControlScheme, Enemy, GameLanguage, GamePlugin,
+    GameSession, Hero, HeroKind, HeroVitals, OnboardingPlugin, OnboardingState, PlayerBuild,
+    RunRequest, RunRng, RunSeed, SkillId, SpawnDirector,
     content::HEROES,
     fx::Fx,
     lead_with, parse_run_seed,
@@ -35,7 +35,7 @@ First, in any order
   lessons            the player is new and gets the lessons of the first battle
 Then
   wait S             skip S (the same without drawing)
-  until WHAT         draft, boss, dead, back, broken, finished
+  until WHAT         draft, lair (its page), boss, dead, back, broken, finished
   shot NAME          film NAME N (every N-th frame from here on)      cut
   key NAME [S]       go X Z [S] (walks there with the arrow keys)
   point AT           press AT [S]      drag X,Y X,Y S      away
@@ -224,6 +224,12 @@ impl Show {
         let vitals = self.app.world().resource::<HeroVitals>();
         match what {
             "draft" => session.paused && !session.finished,
+            "lair" => self
+                .app
+                .world()
+                .resource::<AdventureBossState>()
+                .pending
+                .is_some(),
             "boss" => self
                 .app
                 .world()

@@ -176,6 +176,8 @@ struct BossState {
     enrage_stacks: u8,
     entity: Entity,
     summon_count: usize,
+    /// Seconds until it throws something at the commander again.
+    throws_in: f32,
     enraged: bool,
 }
 
@@ -237,6 +239,7 @@ pub(crate) fn register_bosses(
                 enrage_stacks: 0,
                 entity,
                 summon_count: 0,
+                throws_in: 4.0,
                 enraged: false,
             },
         );
@@ -373,6 +376,23 @@ fn run_boss_mechanics(
                 state.recovery_target = pending.target;
             }
             continue;
+        }
+
+        state.throws_in -= delta;
+        if state.throws_in <= 0.0
+            && let Some(hero) = hero_position
+            && transform.translation.xz().distance(hero.xz()) > 3.5
+        {
+            state.throws_in = if state.enraged { 3.4 } else { 4.8 };
+            dangers::throw(
+                &mut commands,
+                *entity,
+                index,
+                transform.translation,
+                hero,
+                enemy.damage,
+                state.enraged,
+            );
         }
 
         let expected_casts = ability_cycles_elapsed(
@@ -916,6 +936,7 @@ mod tests {
                 age_secs: 0.0,
                 casts_started: 0,
                 pending: None,
+                throws_in: 4.0,
                 recovery_remaining: 0.0,
                 recovery_target: Vec3::ZERO,
                 base_speed: 1.0,

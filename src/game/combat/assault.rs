@@ -8,6 +8,7 @@ use super::{
         encounter_bosses::{CampCombatant, EncounterBoss},
         hero_fusion::HeroFusion,
         missiles::{Kind, Missile},
+        resources::Foe,
         road_collision::HALF_WIDTH,
     },
     *,
@@ -104,6 +105,7 @@ pub(crate) struct HostileShot {
     /// Where it comes down.
     aim: Vec3,
     at_gate: bool,
+    who: Foe,
 }
 
 const SHOT_SPEED: f32 = 11.0;
@@ -128,14 +130,18 @@ impl Harm<'_> {
         self.session.core_hp > 0.0 && self.session.gate_revive_remaining <= 0.0
     }
 
-    fn hero(&mut self, damage: f32, hero: Vec3, gate: Vec3) {
+    fn hero(&mut self, who: Foe, damage: f32, hero: Vec3, gate: Vec3) {
         if !self.vitals.can_be_targeted() || self.vitals.is_invulnerable() {
             return;
         }
         let guard = hero_guard_damage_multiplier(&self.vitals, hero, gate, self.fusion.as_deref());
         if !self.bonds.evade(self.rng.unit()) {
+            let before = self.vitals.health;
             self.bonds
                 .take_physical_damage(&mut self.vitals, damage * guard);
+            if self.vitals.health < before {
+                self.vitals.struck_by = Some(who);
+            }
         }
     }
 
@@ -222,7 +228,7 @@ pub(super) fn advance(
         Res<SkillRuntime>,
         Option<Res<BossRuntime>>,
     ),
-    leaders: Query<Option<&BossAction>, With<EncounterBoss>>,
+    leaders: Query<(&EncounterBoss, Option<&BossAction>)>,
     gates: Query<&Transform, (With<Core>, Without<Enemy>)>,
     heroes: Query<&Transform, (With<Hero>, Without<Enemy>)>,
     mut attackers: Query<Attacker>,
@@ -304,7 +310,9 @@ pub(super) fn advance(
             && bosses
                 .as_ref()
                 .is_some_and(|runtime| runtime.action_locked(entity)))
-            || leaders.get(entity).is_ok_and(|action| action.is_some())
+            || leaders
+                .get(entity)
+                .is_ok_and(|(_, action)| action.is_some())
         {
             who.assault.raised = None;
             continue;
@@ -320,6 +328,11 @@ pub(super) fn advance(
         }
         let is_boss = is_boss(entity, who.boss);
         let kind = who.kind.map(|kind| kind.0);
+        let foe = match (leaders.get(entity), who.boss) {
+            (Ok((lord, _)), _) => Foe::Lord(lord.index),
+            (_, Some(boss)) => Foe::Boss(boss.index),
+            _ => Foe::Horde(kind.unwrap_or(0)),
+        };
         let siege = affix.is_some_and(|affix| affix.kind == EliteAffixKind::Siege);
         let def = &ENEMIES[usize::from(if siege {
             SIEGE_LOBBER
@@ -418,7 +431,7 @@ pub(super) fn advance(
                     if far <= BURROW_REVEAL + SLACK && targeted {
                         harm.market
                             .try_apply_hero_stun(&mut harm.vitals, BURROW_STUN);
-                        harm.hero(own * period, hero, gate);
+                        harm.hero(foe, own * period, hero, gate);
                     }
                 }
                 continue;
@@ -500,13 +513,13 @@ pub(super) fn advance(
             let damage = hurts(blow.at_hero) * period;
             let hand = here + Vec3::Y * tall * 0.6;
             if let Some(missile) = missile {
-                throw(&mut commands, missile, here, tall, damage, blow);
+                throw(&mut commands, (missile, foe), here, tall, damage, blow);
             } else if blow.at_hero {
                 let meant = (blow.aim - here).xz().normalize_or_zero();
                 let now = (hero - here).xz();
                 if now.length() <= reach + SLACK && meant.dot(now.normalize_or(meant)) > SWEEP.cos()
                 {
-                    harm.hero(damage, hero, gate);
+                    harm.hero(foe, damage, hero, gate);
                 }
                 if kind == Some(NULL_EYE) {
                     let end = here + (meant * reach).extend(0.0).xzy() + Vec3::Y * 1.1;
@@ -606,7 +619,14 @@ fn chip_the_wall(fx: &mut Fx, at: Vec3, heavy: bool) {
     fx.dust(at.with_y(at.y * 0.5), 0.5 * power, 1);
 }
 
-fn throw(commands: &mut Commands, kind: Kind, here: Vec3, tall: f32, damage: f32, blow: Raised) {
+fn throw(
+    commands: &mut Commands,
+    (kind, who): (Kind, Foe),
+    here: Vec3,
+    tall: f32,
+    damage: f32,
+    blow: Raised,
+) {
     let at_gate = !blow.at_hero;
     let way = (blow.aim - here).with_y(0.0);
     let (from, velocity, left) = if kind == Kind::Boulder {
@@ -630,6 +650,7 @@ fn throw(commands: &mut Commands, kind: Kind, here: Vec3, tall: f32, damage: f32
             whole: left,
             aim: blow.aim,
             at_gate,
+            who,
         },
         Missile::hostile(kind),
         Transform::from_translation(from),
@@ -686,7 +707,7 @@ pub(super) fn fly(
             if spent {
                 fx.blast(shot.aim, BOULDER_HITS, DamageElement::Physical);
                 if shot.aim.xz().distance(hero.xz()) <= BOULDER_HITS {
-                    harm.hero(shot.damage, hero, gate);
+                    harm.hero(shot.who, shot.damage, hero, gate);
                 }
             } else {
                 fx.warn(shot.aim, BOULDER_HITS, 1.0 - shot.left / shot.whole);
@@ -696,7 +717,7 @@ pub(super) fn fly(
             && !harm.vitals.is_invulnerable()
             && passes(from.xz(), to.xz(), hero.xz()) <= SHOT_HITS
         {
-            harm.hero(shot.damage, hero, gate);
+            harm.hero(shot.who, shot.damage, hero, gate);
             fx.hit(
                 hero.with_y(from.y),
                 shot.velocity,

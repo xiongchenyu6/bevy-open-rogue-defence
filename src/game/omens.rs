@@ -6,12 +6,15 @@ use super::{
     encounter_bosses::{ADVENTURE_COLOURS, ADVENTURE_SITES, leader_look},
     figures::Figure,
     fx::{DUST, Film, Fx, Mote, Shape, Show},
+    road_collision::LAIR_HEIGHT,
     stage::Stage,
 };
 use bevy::prelude::*;
 
 /// The colour of our own lights.
 const OURS: Vec3 = Vec3::new(0.24, 0.72, 0.95);
+/// Whoever lives in this lair stands in the water.
+const POOL: usize = 1;
 /// The edge of whoever the pointer rests on.
 const EYED: Vec4 = Vec4::new(1.0, 0.86, 0.55, 1.0);
 /// A raid announces itself so long before it comes.
@@ -98,6 +101,19 @@ fn lairs(
             Visibility::Hidden
         });
         figure.calm = (mood == Mood::Asleep).then_some("sleep");
+        if home && index == POOL && fx.unit() < dt * 0.7 {
+            let seed = fx.unit();
+            fx.add(
+                Mote::flat(Shape::Ring, site.with_y(LAIR_HEIGHT - 0.06), 1.1)
+                    .colour(Vec3::new(0.62, 0.86, 1.0))
+                    .cover(0.1)
+                    .alpha(0.4)
+                    .how([0.93, 0.0, seed, 0.0])
+                    .life(2.6)
+                    .grow(2.0)
+                    .fade(0.25, 0.7),
+            );
+        }
         let beat = (now * 1.7 + index as f32 * 2.1).sin() * 0.5 + 0.5;
         let mut lamp = |reach: f32, colour: Vec3| {
             if let Some(stage) = stage.as_deref_mut() {

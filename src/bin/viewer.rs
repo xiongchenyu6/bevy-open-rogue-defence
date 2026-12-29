@@ -22,6 +22,7 @@ Scenes: cast:NAME,NAME..  each goes through all of its moves
         fx                every element: scratch, blow, crushing blow, blast
         warn              warnings on the ground, signs, coins, rubble
         crowd:COUNT:NAME,NAME..  a horde comes up the road
+        stand:HERO:NAME,NAME..:BOSS  the commander awaits a horde (the pictures of the menus)
         gate:STATE        the gate whole (0), cracked, broken, fallen (3)";
 
 const STEP: f32 = 1.0 / 30.0;
@@ -70,6 +71,31 @@ fn set_up(mut commands: Commands, scene: Res<Scene>, mut session: ResMut<GameSes
                 ));
             }
         }
+        "stand" => {
+            let parts: Vec<_> = rest.split(':').collect();
+            let [hero, foes, boss] = parts[..] else {
+                panic!("stand:HERO:NAMES:BOSS");
+            };
+            let looks = names(foes);
+            let mut put = |i: usize, look, way, x: f32, z: f32| {
+                commands.spawn((
+                    Extra(i),
+                    Figure::new(look).seeded(i as f32 * 0.37).facing(way),
+                    Transform::from_xyz(x, 0.0, z),
+                ));
+            };
+            put(0, cast::look(hero), Vec2::X, 3.4, 0.4);
+            put(1, cast::look(boss), Vec2::NEG_X, 14.6, 0.2);
+            for i in 0..40 {
+                let (a, b) = ((i as f32 * 0.618).fract(), (i as f32 * 0.755).fract());
+                let (rank, file) = ((i / 5) as f32, (i % 5) as f32);
+                let x = 9.4 + rank * 1.55 + (file % 2.0) * 0.8 + a * 0.6;
+                let z = file * 1.95 - 3.9 + b * 0.5 - 0.25;
+                if (x - 14.6).abs() > 2.2 || (z - 0.2).abs() > 1.7 {
+                    put(i + 2, looks[i * 7 % 11 % looks.len()], Vec2::NEG_X, x, z);
+                }
+            }
+        }
         "gate" => {
             let state: usize = rest.parse().expect("0 to 3");
             session.core_max_hp = 100.0;
@@ -98,6 +124,12 @@ fn perform(
             transform.translation.x -= STEP * (0.9 + (extra.0 % 5) as f32 * 0.25);
             if transform.translation.x < -3.6 {
                 transform.translation.x += 22.0;
+            }
+            continue;
+        }
+        if kind == "stand" {
+            if extra.0 > 0 {
+                transform.translation.x -= STEP * (1.2 + (extra.0 % 5) as f32 * 0.1);
             }
             continue;
         }

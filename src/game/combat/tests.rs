@@ -72,6 +72,43 @@ fn disabled_director_blocks_ordinary_elites_and_due_bosses_without_advancing_sta
     assert!(app.world_mut().query::<&Enemy>().iter(app.world()).count() > 0);
 }
 
+#[test]
+fn an_empty_road_brings_the_next_ones_early() {
+    let mut app = wave_test_app(361.0, 7);
+    // everybody this minute has sent so far is beaten
+    app.world_mut()
+        .resource_mut::<SpawnDirector>()
+        .boss_spawned
+        .fill(true);
+    let system = app.world_mut().register_system(spawn_wave);
+    app.world_mut().run_system(system).unwrap();
+    let count = |app: &mut App| app.world_mut().query::<&Enemy>().iter(app.world()).count();
+    assert_eq!(count(&mut app), 0, "the first group comes at second 4");
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_secs_f32(BREATHER * 0.9));
+    app.world_mut().run_system(system).unwrap();
+    assert_eq!(count(&mut app), 0, "a short breath is left to him");
+    app.world_mut().run_system(system).unwrap();
+    assert_eq!(count(&mut app), 9);
+    let sent = app.world().resource::<WaveSpawnRuntime>().spawned;
+    assert_eq!(sent, 9, "they belong to this minute");
+}
+
+#[test]
+fn every_fall_of_the_gate_costs_a_fifth_of_the_gold() {
+    let mut app = App::new();
+    app.init_resource::<Time>().init_resource::<GameSession>();
+    let system = app.world_mut().register_system(tick_gate_rebuild);
+    let mut session = app.world_mut().resource_mut::<GameSession>();
+    (session.core_hp, session.gold) = (0.0, 505);
+    for _ in 0..3 {
+        app.world_mut().run_system(system).unwrap();
+        let session = app.world().resource::<GameSession>();
+        assert_eq!((session.gold, session.plundered), (404, 101));
+    }
+}
+
 fn projectile_test_app() -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)

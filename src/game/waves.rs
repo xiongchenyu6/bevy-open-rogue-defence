@@ -1,4 +1,5 @@
 //! Who comes up the road in each of the 25 minutes, and how strong they are.
+use super::CHAPTER_COUNT;
 
 #[derive(Clone, Copy, Debug)]
 pub struct WaveDef {
@@ -47,24 +48,24 @@ pub const WAVES: [WaveDef; 25] = [
     WaveDef { count: 24, health: 18.0, might: 9.5, mix: W05 },
     WaveDef { count: 40, health: 25.0, might: 11.0, mix: W06 },
     WaveDef { count: 44, health: 33.0, might: 13.0, mix: W07 },
-    WaveDef { count: 48, health: 42.0, might: 15.5, mix: W08 },
-    WaveDef { count: 52, health: 53.0, might: 18.5, mix: W09 },
-    WaveDef { count: 42, health: 67.0, might: 22.0, mix: W10 },
-    WaveDef { count: 58, health: 84.0, might: 26.5, mix: W11 },
-    WaveDef { count: 64, health: 104.0, might: 32.0, mix: W12 },
-    WaveDef { count: 68, health: 127.0, might: 38.0, mix: W13 },
-    WaveDef { count: 72, health: 153.0, might: 45.0, mix: W14 },
-    WaveDef { count: 56, health: 183.0, might: 52.5, mix: W15 },
-    WaveDef { count: 78, health: 216.0, might: 60.5, mix: W16 },
-    WaveDef { count: 84, health: 252.0, might: 69.0, mix: W17 },
-    WaveDef { count: 90, health: 292.0, might: 78.0, mix: W18 },
-    WaveDef { count: 96, health: 337.0, might: 87.0, mix: W19 },
-    WaveDef { count: 72, health: 388.0, might: 96.0, mix: W20 },
-    WaveDef { count: 104, health: 446.0, might: 105.5, mix: W21 },
-    WaveDef { count: 112, health: 512.0, might: 115.0, mix: W22 },
-    WaveDef { count: 120, health: 590.0, might: 125.0, mix: W23 },
-    WaveDef { count: 128, health: 680.0, might: 135.0, mix: W24 },
-    WaveDef { count: 96, health: 785.0, might: 145.0, mix: W25 },
+    WaveDef { count: 54, health: 38.0, might: 15.5, mix: W08 },
+    WaveDef { count: 60, health: 46.0, might: 18.5, mix: W09 },
+    WaveDef { count: 56, health: 52.0, might: 22.0, mix: W10 },
+    WaveDef { count: 76, health: 65.0, might: 26.5, mix: W11 },
+    WaveDef { count: 84, health: 80.0, might: 32.0, mix: W12 },
+    WaveDef { count: 90, health: 98.0, might: 38.0, mix: W13 },
+    WaveDef { count: 96, health: 118.0, might: 45.0, mix: W14 },
+    WaveDef { count: 74, health: 141.0, might: 52.5, mix: W15 },
+    WaveDef { count: 102, health: 166.0, might: 60.5, mix: W16 },
+    WaveDef { count: 110, health: 194.0, might: 69.0, mix: W17 },
+    WaveDef { count: 118, health: 225.0, might: 78.0, mix: W18 },
+    WaveDef { count: 126, health: 260.0, might: 87.0, mix: W19 },
+    WaveDef { count: 94, health: 300.0, might: 96.0, mix: W20 },
+    WaveDef { count: 136, health: 343.0, might: 105.5, mix: W21 },
+    WaveDef { count: 146, health: 394.0, might: 115.0, mix: W22 },
+    WaveDef { count: 156, health: 454.0, might: 125.0, mix: W23 },
+    WaveDef { count: 166, health: 523.0, might: 135.0, mix: W24 },
+    WaveDef { count: 124, health: 604.0, might: 145.0, mix: W25 },
 ];
 
 /// The table of the minute that carries this number, the first one before the battle.
@@ -72,7 +73,25 @@ pub fn wave(number: u32) -> &'static WaveDef {
     &WAVES[(number.max(1) as usize).min(WAVES.len()) - 1]
 }
 
-pub fn choose_archetype(wave: WaveDef, roll: u32) -> usize {
+/// What each gate is known for: one in three who come there is of the first kind from minute 5 on
+/// or, from minute 10 on, of the second.
+pub const BESIEGERS: [[usize; 2]; CHAPTER_COUNT] =
+    [[1, 0], [2, 3], [4, 11], [7, 6], [9, 8], [5, 10]];
+
+/// Who comes: the gate has a word in it, everybody else is drawn from the table of the minute.
+pub fn choose_archetype(number: u32, gate: usize, luck: u32, roll: u32) -> usize {
+    let kinds = match number {
+        0..5 => 0,
+        5..10 => 1,
+        _ => 2,
+    };
+    if kinds > 0 && luck.is_multiple_of(3) {
+        return BESIEGERS[gate.min(CHAPTER_COUNT - 1)][(luck / 3) as usize % kinds];
+    }
+    from_table(wave(number), roll)
+}
+
+fn from_table(wave: &WaveDef, roll: u32) -> usize {
     let total: u32 = wave.mix.iter().map(|(_, weight)| u32::from(*weight)).sum();
     let mut cursor = roll % total.max(1);
     for (archetype, weight) in wave.mix {
@@ -94,7 +113,7 @@ mod tests {
         assert_eq!(WAVES.len(), 25);
         assert_eq!(
             WAVES.iter().map(|wave| wave.count as u32).sum::<u32>(),
-            1_650
+            2_078
         );
         for wave in WAVES {
             assert_eq!(
@@ -106,10 +125,35 @@ mod tests {
     }
 
     #[test]
+    fn every_gate_has_its_own_besiegers() {
+        for (gate, kinds) in BESIEGERS.into_iter().enumerate() {
+            let count = |number: u32, gate: usize, kind: usize| {
+                let mut luck = 7_u32;
+                (0..6_000)
+                    .filter(|_| {
+                        luck = luck.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        let roll = luck.rotate_left(16);
+                        choose_archetype(number, gate, luck >> 8, roll) == kind
+                    })
+                    .count()
+            };
+            let elsewhere = (gate + 3) % CHAPTER_COUNT;
+            for (kind, number) in kinds.into_iter().zip([6, 13]) {
+                assert!(
+                    count(number, gate, kind) > count(number, elsewhere, kind) + 600,
+                    "gate {gate}, kind {kind}"
+                );
+            }
+            // the first minutes are the same everywhere
+            assert_eq!(count(2, gate, 0), count(2, elsewhere, 0));
+        }
+    }
+
+    #[test]
     fn weighted_choice_is_deterministic_and_in_range() {
         for (wave_index, wave) in WAVES.into_iter().enumerate() {
             for roll in 0..256 {
-                let choice = choose_archetype(wave, roll);
+                let choice = from_table(&wave, roll);
                 assert!(
                     wave.mix.iter().any(|entry| entry.0 == choice),
                     "wave {wave_index}"
@@ -139,12 +183,15 @@ pub fn scheduled_spawn_count(_wave_number: u32, wave: WaveDef, seconds: f32) -> 
         .sum()
 }
 
-pub fn rush_warning(_wave_number: u32, wave: WaveDef, seconds: f32) -> Option<(f32, u16)> {
+/// How soon the next group comes and how many they are; `spawned` of this minute are here already.
+pub fn rush_warning(wave: WaveDef, seconds: f32, spawned: u16) -> Option<(f32, u16)> {
+    let mut due = 0;
     assault_groups(wave)
         .into_iter()
         .find_map(|(arrival, count)| {
-            (count > 0 && (arrival - 3.0..arrival).contains(&seconds))
-                .then_some((arrival - seconds, count))
+            due += count;
+            (due > spawned && (arrival - 3.0..arrival).contains(&seconds))
+                .then(|| (arrival - seconds, (due - spawned).min(count)))
         })
 }
 
@@ -173,9 +220,9 @@ mod rush_tests {
                     scheduled_spawn_count(number, wave, 44.0)
                         > scheduled_spawn_count(number, wave, 43.999) + 1
                 );
-                assert_eq!(rush_warning(number, wave, 17.0).unwrap().0, 3.0);
-                assert!(rush_warning(number, wave, 20.0).is_none());
-                assert_eq!(rush_warning(number, wave, 41.0).unwrap().0, 3.0);
+                assert_eq!(rush_warning(wave, 17.0, 0).unwrap().0, 3.0);
+                assert!(rush_warning(wave, 20.0, 0).is_none());
+                assert_eq!(rush_warning(wave, 41.0, 0).unwrap().0, 3.0);
             }
         }
     }
@@ -193,8 +240,16 @@ mod rush_tests {
                     scheduled_spawn_count(number, wave, end)
                 );
             }
-            assert_eq!(rush_warning(number, wave, 1.0), Some((3.0, wave.count / 4)));
+            assert_eq!(rush_warning(wave, 1.0, 0), Some((3.0, wave.count / 4)));
         }
+    }
+
+    #[test]
+    fn nobody_is_announced_who_came_early() {
+        let wave = WAVES[11];
+        let main = scheduled_spawn_count(12, wave, 20.0);
+        assert_eq!(rush_warning(wave, 18.0, main), None);
+        assert_eq!(rush_warning(wave, 18.0, main - 3), Some((2.0, 3)));
     }
 
     #[test]

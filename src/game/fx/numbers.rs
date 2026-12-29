@@ -9,7 +9,7 @@ const GATHERS: f32 = 0.13;
 /// More figures than this at once are a snowstorm; the small blows go without.
 const CROWD: usize = 40;
 /// From one figure to the next, as a share of their height.
-const STEP: f32 = 0.60;
+const STEP: f32 = 0.52;
 const GOLD: Vec3 = Vec3::new(1.0, 0.62, 0.08);
 
 #[derive(Clone, Copy, Debug)]

@@ -90,7 +90,11 @@ fn feel_the_gate(
         return;
     }
     match (before, impact.state) {
-        (_, FALLEN) => come_down(&mut fx),
+        (_, FALLEN) => {
+            come_down(&mut fx);
+            let few = session.plundered.div_ceil(12).min(24) as usize;
+            fx.lost_coins(GATE_POSITION.with_y(0.6), few);
+        }
         (FALLEN, 0) => stand_up(&mut fx),
         (before, now) if now > before => {
             for _ in 0..5 {

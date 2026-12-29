@@ -673,8 +673,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 2,
             effects: &[AgilityPerKill(0.04), AgilityPerSecond(0.08)],
-            description: "每击杀敏捷 +0.04，每秒敏捷 +0.08，解锁游侠；游侠及神箭术抽取权重变为2倍。",
-            description_en: "Gain 0.04 Agility per kill and 0.08 per second; unlock Ranger; Ranger and Archery gain double draw weight.",
+            description: "每击杀敏捷 +0.04，每秒敏捷 +0.08，解锁游侠；游侠与神箭术的出现几率翻倍。",
+            description_en: "Gain 0.04 Agility per kill and 0.08 per second; unlock Ranger; Ranger and Archery come up twice as often.",
         }],
     },
     BondFamilyDef {
@@ -768,8 +768,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 2,
             effects: &[StrengthPerKill(0.04), StrengthPerSecond(0.08)],
-            description: "每击杀力量 +0.04，每秒力量 +0.08，解锁战意并使其抽取权重变为2倍。",
-            description_en: "Gain 0.04 Strength per kill and 0.08 per second; unlock Warpath with double draw weight.",
+            description: "每击杀力量 +0.04，每秒力量 +0.08，解锁战意，且其出现几率翻倍。",
+            description_en: "Gain 0.04 Strength per kill and 0.08 per second; unlock Warpath, which comes up twice as often.",
         }],
     },
     BondFamilyDef {
@@ -785,8 +785,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 2,
             effects: &[IntelligencePerKill(0.04), IntelligencePerSecond(0.08)],
-            description: "每击杀智力 +0.04，每秒智力 +0.08，解锁秘法并使其抽取权重变为2倍。",
-            description_en: "Gain 0.04 Intelligence per kill and 0.08 per second; unlock Arcanum with double draw weight.",
+            description: "每击杀智力 +0.04，每秒智力 +0.08，解锁秘法，且其出现几率翻倍。",
+            description_en: "Gain 0.04 Intelligence per kill and 0.08 per second; unlock Arcanum, which comes up twice as often.",
         }],
     },
     BondFamilyDef {
@@ -811,8 +811,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
             BondBonus {
                 required: 4,
                 effects: &[AgilityAmplificationPerArrow(0.03), JobFruit(1)],
-                description: "每支当前箭矢提供3%敏捷增幅，动态计算；获得1枚职业果实。",
-                description_en: "Gain 3% Agility amplification per current arrow, calculated dynamically. Gain 1 golden fruit.",
+                description: "每支当前箭矢提供3%敏捷增幅，动态计算；获得1枚职业果实（可招募一位指挥官）。",
+                description_en: "Gain 3% Agility amplification per current arrow, calculated dynamically. Gain 1 golden fruit, which calls another commander.",
             },
         ],
     },
@@ -830,8 +830,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 3,
             effects: &[MeleeDamage(0.10), JobFruit(1)],
-            description: "近战普攻伤害再增加10%，获得1枚职业果实。",
-            description_en: "Gain another 10% melee basic attack damage and 1 golden fruit.",
+            description: "近战普攻伤害再增加10%，获得1枚职业果实（可招募一位指挥官）。",
+            description_en: "Gain another 10% melee basic attack damage and 1 golden fruit, which calls another commander.",
         }],
     },
     BondFamilyDef {
@@ -848,8 +848,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 3,
             effects: &[SkillDamage(0.10), JobFruit(1)],
-            description: "技能伤害再增加10%，获得1枚职业果实。",
-            description_en: "Gain another 10% skill damage and 1 golden fruit.",
+            description: "技能伤害再增加10%，获得1枚职业果实（可招募一位指挥官）。",
+            description_en: "Gain another 10% skill damage and 1 golden fruit, which calls another commander.",
         }],
     },
 ];

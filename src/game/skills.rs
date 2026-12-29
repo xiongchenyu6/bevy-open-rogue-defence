@@ -77,6 +77,7 @@ impl Plugin for SkillsPlugin {
                     update_epic_summons,
                     update_oath_banners,
                     cleanup_skill_summons,
+                    summons::keep_apart,
                     update_spell_zones,
                     infection::update,
                     update_execution_brands,

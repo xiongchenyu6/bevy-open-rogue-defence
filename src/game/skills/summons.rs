@@ -1,5 +1,8 @@
 use super::*;
-use crate::game::summon_movement::{FormationSlot, advance, follow};
+use crate::game::{
+    road_collision::HALF_WIDTH,
+    summon_movement::{FormationSlot, advance, follow},
+};
 
 /// How long before its blow lands an arm goes up.
 const RAISES: f32 = 0.42;
@@ -523,6 +526,43 @@ pub(super) fn update_epic_summons(
 /// Everybody this close to the colossus feels its fists.
 const COLOSSUS_SLAM: f32 = 3.1;
 
+type Walks = Or<(
+    With<SpiritHound>,
+    With<TideElemental>,
+    With<AncestorColossus>,
+)>;
+
+/// Two of them never stand in each other.
+pub(crate) fn keep_apart(
+    time: Res<Time>,
+    session: Res<GameSession>,
+    mut pack: Query<(&mut Transform, &Figure), Walks>,
+) {
+    if session.still() || time.delta_secs() <= 0.0 {
+        return;
+    }
+    let mut pairs = pack.iter_combinations_mut();
+    while let Some([(mut a, one), (mut b, other)]) = pairs.fetch_next() {
+        let room = one.tall * one.look.broad + other.tall * other.look.broad;
+        let apart = (a.translation - b.translation).with_y(0.0);
+        let distance = apart.length();
+        if distance >= room {
+            continue;
+        }
+        let way = if distance > 1e-3 {
+            apart / distance
+        } else {
+            Vec3::Z
+        };
+        let step = way * (room - distance) * 0.5 * (1.0 - (-10.0 * time.delta_secs()).exp());
+        a.translation += step;
+        b.translation -= step;
+        for at in [&mut a.translation, &mut b.translation] {
+            at.z = at.z.clamp(-HALF_WIDTH + 0.4, HALF_WIDTH - 0.4);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,6 +603,36 @@ mod tests {
             .resource_mut::<Time>()
             .advance_by(std::time::Duration::from_secs_f32(delta));
     }
+    #[test]
+    fn two_who_stand_in_the_same_place_step_apart_and_stay_on_the_road() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<GameSession>()
+            .add_systems(Update, keep_apart);
+        let at = Vec3::new(3.0, 0.0, HALF_WIDTH - 0.5);
+        let two = [0, 1].map(|_| {
+            let hound = SpiritHound {
+                source_skill: 5,
+                remaining: 9.0,
+                attack_remaining: 0.0,
+                damage: 1.0,
+            };
+            let body = Figure::new(cast::look("spirit_hound"));
+            app.world_mut()
+                .spawn((Transform::from_translation(at), body, hound))
+                .id()
+        });
+        for _ in 0..60 {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(std::time::Duration::from_millis(33));
+            app.update();
+        }
+        let [a, b] = two.map(|who| app.world().get::<Transform>(who).unwrap().translation);
+        let look = cast::look("spirit_hound");
+        assert!(a.distance(b) > look.tall * look.broad * 1.9, "{a} {b}");
+        assert!(a.z.max(b.z) <= HALF_WIDTH - 0.4);
+    }
+
     #[test]
     fn visual_entity_allocation_does_not_change_real_idle_formation() {
         fn formation(dummy_count: usize) -> (Vec<Entity>, Vec<(u64, Vec3, Quat)>) {

@@ -1,13 +1,15 @@
 //! What happened, acted out. The rules leave messages and traces behind them; here they become
 //! blows, reeling bodies, falls and the light of what struck.
 use super::{
-    EnemyAttackCue, EnemyAttackKind, GameSession, HERO_RESPAWN_POSITION, Hero, HeroVitals,
+    BattleCamera, BossEnemy, EnemyAttackCue, EnemyAttackKind, GameSession, HERO_RESPAWN_POSITION,
+    Hero, HeroVitals,
     basic_attacks::weapon,
     combat::{CombatSet, SurvivalSet},
     deeds::{Deeds, Watch},
+    encounter_bosses::EncounterBoss,
     figures::{Corpse, Figure},
     fx::{DUST, Film, Fx, Mote, Painter, Shape, Show, colour_of, hot},
-    hit_feedback::{HitEvent, HitFeedback, HitFeedbackSet, HitWeight},
+    hit_feedback::{HitEvent, HitFeedback, HitFeedbackSet, HitStop, HitWeight},
 };
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -137,6 +139,48 @@ fn blade_cuts(
     *last = now;
 }
 
+/// So long the picture stays with a boss that comes, on the clock on the wall, and so fast the
+/// battle goes on meanwhile.
+const ENTRANCE: (f32, f32) = (2.3, 0.35);
+
+/// The picture goes down the road to meet a boss, and comes back.
+fn bosses_enter(
+    time: Res<Time<Real>>,
+    session: Res<GameSession>,
+    mut fx: ResMut<Fx>,
+    mut stop: ResMut<HitStop>,
+    mut new: Query<
+        (&Transform, &mut Figure, &BossEnemy),
+        (Added<BossEnemy>, Without<EncounterBoss>),
+    >,
+    mut cameras: Query<&mut BattleCamera>,
+    mut left: Local<f32>,
+) {
+    for (at, mut figure, boss) in &mut new {
+        *left = ENTRANCE.0;
+        stop.slow(ENTRANCE.0, ENTRANCE.1);
+        let cast = figure.look.cast;
+        figure.play(cast);
+        let colour = super::bosses::COLOURS[usize::from(boss.index.min(4))];
+        let at = at.translation.with_y(0.0);
+        fx.ring_of_dust(at, 6.0, DUST);
+        fx.shock(at, 6.0, colour);
+        fx.flare(at + Vec3::Y * 2.5, 9.0, colour * 2.0, 1.2);
+        for mut camera in &mut cameras {
+            camera.visit = Some(at);
+        }
+    }
+    if *left > 0.0 {
+        *left -= time.delta_secs();
+        if *left <= 0.0 || session.finished {
+            *left = 0.0;
+            for mut camera in &mut cameras {
+                camera.visit = None;
+            }
+        }
+    }
+}
+
 /// How much of a hit is seen.
 fn power(event: &HitEvent) -> f32 {
     let weight = match event.weight {
@@ -247,6 +291,7 @@ fn hero_falls_and_rises(
     feedback: Res<HitFeedback>,
     mut fx: ResMut<Fx>,
     mut stage: Option<ResMut<super::stage::Stage>>,
+    mut stop: ResMut<HitStop>,
     mut heroes: Query<(&Transform, &mut Figure), With<Hero>>,
     mut wait: Local<Option<f32>>,
 ) {
@@ -269,6 +314,7 @@ fn hero_falls_and_rises(
     }
     if !figure.fallen() {
         figure.fall(feedback.hero_push().xz());
+        stop.slow(1.1, 0.3);
         fx.flare(at.translation + Vec3::Y, 5.0, colour * 2.0, 0.6);
         *wait = Some(vitals.revive_remaining);
     }
@@ -312,7 +358,7 @@ fn hero_falls_and_rises(
 pub(crate) fn plugin(app: &mut App) {
     app.add_systems(
         Update,
-        (hero_acts, foes_act, hits_land, bodies_fall)
+        (hero_acts, foes_act, hits_land, bodies_fall, bosses_enter)
             .chain()
             .after(Watch)
             .after(CombatSet)

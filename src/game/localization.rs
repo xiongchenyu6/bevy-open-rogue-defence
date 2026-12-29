@@ -1,7 +1,8 @@
 use bevy::prelude::*;
 
-use super::content::{BOSSES, HEROES};
-use super::{BondCardId, BondId, HeroKind, SkillId};
+use super::content::{BOSSES, ENEMIES, HEROES};
+use super::encounter_bosses::ADVENTURE_BOSSES;
+use super::{BondCardId, BondId, Foe, HeroKind, SkillId};
 
 /// The two faces of the interface. Both hold every Latin and Chinese character the player reads,
 /// because a browser offers no system font to fall back on.
@@ -165,6 +166,40 @@ pub fn bond_name(language: GameLanguage, bond: BondId) -> String {
 pub fn bond_card_name(language: GameLanguage, card: BondCardId) -> String {
     let def = card.definition();
     language.pick(def.name_en, def.name).to_string()
+}
+
+/// The name of a place or a person as it stands in the middle of a sentence.
+pub fn within(name: &str) -> String {
+    match name.strip_prefix("The ") {
+        Some(rest) => format!("the {rest}"),
+        None => name.to_owned(),
+    }
+}
+
+/// Whoever struck the commander, in the middle of a sentence.
+pub fn foe_name(language: GameLanguage, foe: Foe) -> String {
+    match foe {
+        Foe::Horde(kind) => {
+            let def = &ENEMIES[usize::from(kind).min(ENEMIES.len() - 1)];
+            if language.is_chinese() {
+                def.name.to_owned()
+            } else {
+                format!("a {}", title_case(def.id))
+            }
+        }
+        Foe::Boss(index) => {
+            let name = boss_name(language, usize::from(index));
+            if language.is_chinese() || name.starts_with("The ") {
+                within(&name)
+            } else {
+                format!("the {name}")
+            }
+        }
+        Foe::Lord(index) => {
+            let lord = &ADVENTURE_BOSSES[usize::from(index).min(ADVENTURE_BOSSES.len() - 1)];
+            language.pick(lord.name_en, lord.name_zh).to_owned()
+        }
+    }
 }
 
 pub fn boss_name(language: GameLanguage, index: usize) -> String {

@@ -175,8 +175,9 @@ mod screens {
     use super::*;
     use crate::game::{
         BondCardId, BondId, ControlScheme, EncounterState, GameLanguage, GameSession, PlayerBuild,
-        RecruitmentProgress, SpawnDirector,
+        RecruitmentProgress, SkillEconomy, SpawnDirector,
         kit::{Shape, bench},
+        progression::BondEconomy,
     };
 
     /// The screen called `named` fits into every window in both languages, and so does every
@@ -215,6 +216,9 @@ mod screens {
         let mut session = world.resource_mut::<GameSession>();
         (session.gold, session.wood, session.kills) = (12_480, 1_265, 2_348);
         (session.level, session.xp, session.elapsed) = (38, 612, 512.0);
+        // no cards that open by themselves
+        world.resource_mut::<SkillEconomy>().first_free_granted = true;
+        world.resource_mut::<BondEconomy>().first_free_granted = true;
         let mut recruits = world.resource_mut::<RecruitmentProgress>();
         (recruits.fruit_count, recruits.claimed_milestones) = (2, u8::MAX);
         world.resource_mut::<EncounterState>().banked = 3;

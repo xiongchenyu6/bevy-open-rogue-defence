@@ -310,7 +310,7 @@ impl AssetLoader for MovesLoader {
 
 #[cfg(test)]
 mod tests {
-    use super::super::cast::{CAST, body};
+    use super::super::cast::CAST;
     use super::*;
 
     fn read(name: &str) -> Vec<u8> {
@@ -325,7 +325,7 @@ mod tests {
     fn everybody_finds_the_moves_of_the_look() {
         let people = read("human.clips");
         let people = Parts::open(&people).unwrap().moves().unwrap().clips;
-        for look in CAST.iter().filter(|look| body(look) == look.body) {
+        for look in CAST {
             let (model, _) = figure(
                 &read(&format!("{}.fig", look.body)),
                 RenderAssetUsages::all(),

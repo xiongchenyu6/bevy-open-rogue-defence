@@ -2,10 +2,11 @@
 use super::*;
 use crate::game::{
     campaign::{Chapter, ChapterCatalog},
-    content::BOSSES,
+    content::{BOSSES, ENEMIES},
     controller_input::ControllerDisabled,
     kit::{Frame, Lit, Rim},
-    localization::chapter_name,
+    localization::{chapter_name, title_case},
+    waves::BESIEGERS,
 };
 use bevy::ecs::system::SystemParam;
 
@@ -100,7 +101,7 @@ pub(super) fn lay(
     ));
     head(page, face, |left| {
         left.spawn((
-            kit::title("ROGUE COMMANDER", shape.pick(25.0, 19.0, 18.0), kit::GOLD),
+            kit::title("ROGUE COMMANDER", shape.pick(36.0, 21.0, 23.0), kit::GOLD),
             kit::lifted(),
         ));
     });
@@ -150,6 +151,7 @@ pub(super) fn lay(
         if let Some(catalog) = &sources.catalog {
             numbers(block, face, catalog.chapter(stage));
         }
+        besiegers(block, face);
         reward(block, face, progress);
         worry(block, face, progress);
         block
@@ -237,6 +239,25 @@ fn numbers(block: &mut ChildSpawnerCommands, face: &Face, chapter: Chapter) {
                 });
             }
         });
+}
+
+/// Who comes here more than elsewhere.
+fn besiegers(block: &mut ChildSpawnerCommands, face: &Face) {
+    let [first, second] = BESIEGERS[face.stage].map(|kind| {
+        let def = &ENEMIES[kind];
+        if face.language.is_chinese() {
+            def.name.to_owned()
+        } else {
+            title_case(def.id) + "s"
+        }
+    });
+    let text = if face.language.is_chinese() {
+        format!("来犯者以{first}与{second}居多。")
+    } else {
+        format!("Most of the besiegers are {first} and {second}.")
+    };
+    let text = kit::prose(block, &text, face.shape.pick(16.0, 13.0, 14.5), kit::PAPER);
+    block.commands().entity(text).insert(kit::lifted());
 }
 
 fn reward(block: &mut ChildSpawnerCommands, face: &Face, progress: &CampaignProgress) {

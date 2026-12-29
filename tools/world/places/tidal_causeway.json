@@ -4,6 +4,7 @@
  "materials": "pale shell limestone blocks with sea-worn edges, large sun-bleached paving slabs with quiet shallow joints and a little sand, weathered grey driftwood doors with green copper bands, blue and white banners, teal glazed roof tiles, wet dark rocks with seaweed, turquoise water, a wrecked wooden ship",
  "detail": "worn bevelled edges on every stone block, tiny shells and barnacles, damp stains, sand in the joints, driftwood grain and verdigris, woven cloth, thin foam lines on the water",
  "light": {
+  "tone": 0.86,
   "key": [
    1.0,
    0.94,

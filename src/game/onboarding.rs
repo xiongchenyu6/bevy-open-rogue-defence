@@ -2,8 +2,8 @@
 //! moment, lie beside the fight without stopping it, and end when the player does what they say.
 //! "How to play" opens one page with the keys and the rules.
 use super::{
-    AdventureBossState, CampaignMenu, ControlScheme, DodgeState, DraftKind, DraftState,
-    GameLanguage, GameSession, HeroVitals, MoveIntent, SelectedHero,
+    AdventureBossState, CampaignMenu, ControlScheme, DodgeState, GameLanguage, GameSession,
+    HeroVitals, MoveIntent, SelectedHero,
     encounters::EncounterState,
     kit::{self, Arrive, Back, Frame, Press, Shape, Tap, words},
     market::{MarketEffects, MarketState},
@@ -118,8 +118,8 @@ impl Lesson {
                 "片刻后你会在城门处归来。第三次倒下，远征就此结束。",
             ),
             Self::Gate => language.pick(
-                "It rises again by itself. Until then everybody turns on you.",
-                "它会自行重建。在此之前，敌人都会扑向你。",
+                "A fifth of your gold is gone, and until it rises again everybody turns on you.",
+                "五分之一的金币已被劫走。在它重建之前，敌人都会扑向你。",
             ),
             Self::Walk => way.pick(
                 language.pick(
@@ -275,7 +275,6 @@ struct Moment<'w> {
     hero: Res<'w, SelectedHero>,
     vitals: Res<'w, HeroVitals>,
     dodge: Res<'w, DodgeState>,
-    draft: Res<'w, DraftState>,
     skills: Res<'w, SkillEconomy>,
     bonds: Res<'w, BondEconomy>,
     encounters: Res<'w, EncounterState>,
@@ -295,8 +294,12 @@ impl Moment<'_> {
             Lesson::Life => !self.vitals.alive && self.vitals.lives_remaining() > 0,
             Lesson::Gate => session.gate_revive_remaining > 0.0,
             Lesson::Walk => true,
-            Lesson::Dodge => known & Lesson::Walk.bit() != 0,
-            Lesson::Skill => session.skill_points > 0 || session.gold >= skill_cost(&self.skills),
+            // when something has hit him for the first time
+            Lesson::Dodge => {
+                known & Lesson::Walk.bit() != 0
+                    && self.vitals.health < self.vitals.max_health * 0.98
+            }
+            Lesson::Skill => session.skill_points == 0 && session.gold >= skill_cost(&self.skills),
             Lesson::Bond => {
                 self.bonds.free() || session.wood >= bond_cost(session, &self.encounters)
             }
@@ -318,8 +321,9 @@ impl Moment<'_> {
             Lesson::Life | Lesson::Gate => false,
             Lesson::Walk => walked >= WALKED,
             Lesson::Dodge => !self.dodge.ready(),
-            Lesson::Skill => self.draft.kind == Some(DraftKind::Skill),
-            Lesson::Bond => self.draft.kind == Some(DraftKind::Bond),
+            // the first ones are put before him without his doing
+            Lesson::Skill => self.skills.paid_draws > 0,
+            Lesson::Bond => self.session.bond_draws > 0,
             Lesson::Market => self.market.open(),
             Lesson::Lair => self.lairs.pending.is_some(),
         }
@@ -789,7 +793,6 @@ mod tests {
             })
             .init_resource::<HeroVitals>()
             .init_resource::<DodgeState>()
-            .init_resource::<DraftState>()
             .init_resource::<SkillEconomy>()
             .init_resource::<BondEconomy>()
             .init_resource::<EncounterState>()
@@ -829,6 +832,9 @@ mod tests {
         seconds(&mut app, WALKED + PRAISE + 0.5);
         assert_eq!(lesson(&app), None);
         seconds(&mut app, REST);
+        assert_eq!(lesson(&app), None, "nothing has hit him yet");
+        app.world_mut().resource_mut::<HeroVitals>().health *= 0.9;
+        seconds(&mut app, 0.2);
         assert_eq!(lesson(&app), Some(Lesson::Dodge));
     }
 
@@ -844,8 +850,7 @@ mod tests {
         app.world_mut().resource_mut::<GameSession>().gold = 500;
         seconds(&mut app, 0.2);
         assert_eq!(lesson(&app), Some(Lesson::Skill));
-        app.world_mut().resource_mut::<DraftState>().kind = Some(DraftKind::Skill);
-        app.world_mut().resource_mut::<GameSession>().paused = true;
+        app.world_mut().resource_mut::<SkillEconomy>().paid_draws = 1;
         seconds(&mut app, 0.2);
         let state = app.world().resource::<OnboardingState>();
         assert_ne!(state.known & Lesson::Skill.bit(), 0);

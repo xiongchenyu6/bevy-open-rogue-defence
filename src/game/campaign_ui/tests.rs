@@ -1,6 +1,7 @@
 use super::*;
 use crate::game::{
-    ArchiveOutcome, DamageLedger, PlayerBuild, RunSeed, SelectedHero, campaign::ChapterCatalog,
+    ArchiveOutcome, DamageLedger, HeroFusion, HeroVitals, PlayerBuild, RunSeed, SelectedHero,
+    campaign::ChapterCatalog,
 };
 
 fn app() -> App {
@@ -23,6 +24,8 @@ fn with_everything(mut app: App) -> App {
         .init_resource::<SelectedHero>()
         .init_resource::<PlayerBuild>()
         .init_resource::<DamageLedger>()
+        .init_resource::<HeroVitals>()
+        .init_resource::<HeroFusion>()
         .insert_resource(RunSeed(7))
         .insert_resource(ChapterCatalog::read_native().unwrap())
         .add_plugins(plugin);

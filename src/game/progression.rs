@@ -70,7 +70,7 @@ impl Plugin for ProgressionPlugin {
 // The current full-run footage presents its guided G draft at ~00:04.
 const FIRST_FREE_SKILL_AT: f32 = 4.0;
 // The current full-run footage opens its first guided F draft at ~00:12.
-const FIRST_FREE_BOND_AT: f32 = 12.0;
+const FIRST_FREE_BOND_AT: f32 = 20.0;
 const EPIC_SKILL_UNLOCK_AT: f32 = 12.0 * 60.0;
 const FREE_SKILL_LEVELS: [u32; 5] = [5, 10, 15, 20, 25];
 
@@ -104,11 +104,11 @@ enum BondDrawPayment {
     Wood(u32),
 }
 
-/// Owns the banked 0:12 grant and the in-flight F payment. `GameSession::bond_draws`
+/// Owns the banked grant of the beginning and the in-flight F payment. `GameSession::bond_draws`
 /// remains the paid-draw counter because the existing HUD reads it for the next price.
 #[derive(Resource, Debug, Default)]
 pub(crate) struct BondEconomy {
-    first_free_granted: bool,
+    pub(crate) first_free_granted: bool,
     free_draw_available: bool,
     pending_payment: Option<BondDrawPayment>,
 }
@@ -126,11 +126,13 @@ struct DraftAntiDrought {
     bond_missed_preference: bool,
 }
 
+/// Rises faster and faster at first, and from the twelfth draw on by the same step, so that there
+/// is something to choose in the last minutes too.
 pub fn skill_cost(economy: &SkillEconomy) -> u32 {
-    let late_draws = economy.paid_draws.saturating_sub(2);
-    80_u32
-        .saturating_add(economy.paid_draws.saturating_mul(15))
-        .saturating_add(late_draws.saturating_mul(late_draws).saturating_mul(20))
+    let steep = economy.paid_draws.min(12);
+    let late = steep.saturating_sub(2);
+    let level = economy.paid_draws - steep;
+    (80 + steep * 15 + late * late * 20).saturating_add(level.saturating_mul(160))
 }
 
 fn check_level_up(mut session: ResMut<GameSession>) {
@@ -147,10 +149,16 @@ fn check_level_up(mut session: ResMut<GameSession>) {
     session.xp_next = 60 + 18 * (session.level - 1);
 }
 
-fn grant_free_skill_draws(mut session: ResMut<GameSession>, mut economy: ResMut<SkillEconomy>) {
+fn grant_free_skill_draws(
+    mut session: ResMut<GameSession>,
+    mut economy: ResMut<SkillEconomy>,
+    mut continuation: ResMut<DraftContinuation>,
+) {
     if !economy.first_free_granted && session.elapsed >= FIRST_FREE_SKILL_AT {
         economy.first_free_granted = true;
         session.skill_points = session.skill_points.saturating_add(1);
+        // the first choice is put before the player
+        continuation.queued = Some(DraftKind::Skill);
     }
 
     for (index, level) in FREE_SKILL_LEVELS.into_iter().enumerate() {
@@ -162,10 +170,15 @@ fn grant_free_skill_draws(mut session: ResMut<GameSession>, mut economy: ResMut<
     }
 }
 
-fn grant_first_free_bond_draw(session: Res<GameSession>, mut economy: ResMut<BondEconomy>) {
+fn grant_first_free_bond_draw(
+    session: Res<GameSession>,
+    mut economy: ResMut<BondEconomy>,
+    mut continuation: ResMut<DraftContinuation>,
+) {
     if !economy.first_free_granted && session.elapsed >= FIRST_FREE_BOND_AT {
         economy.first_free_granted = true;
         economy.free_draw_available = true;
+        continuation.queued = Some(DraftKind::Bond);
     }
 }
 
@@ -1785,21 +1798,18 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<GameSession>().skill_points, 0);
 
+        // the first hand is put before the player at once
         app.world_mut().resource_mut::<GameSession>().elapsed = 4.0;
         app.update();
-        assert_eq!(app.world().resource::<GameSession>().skill_points, 1);
         app.update();
-        assert_eq!(app.world().resource::<GameSession>().skill_points, 1);
+        assert!(app.world().resource::<DraftState>().root.is_some());
+        assert_eq!(
+            app.world().resource::<SkillEconomy>().pending_payment,
+            Some(SkillDrawPayment::Free)
+        );
+        assert_eq!(app.world().resource::<GameSession>().skill_points, 0);
 
-        app.world_mut().resource_mut::<GameSession>().level = 5;
-        app.update();
-        assert_eq!(app.world().resource::<GameSession>().skill_points, 2);
-
-        app.world_mut().resource_mut::<GameSession>().level = 9;
-        app.update();
-        assert_eq!(app.world().resource::<GameSession>().skill_points, 2);
-
-        for (level, expected) in [(10, 3), (15, 4), (20, 5), (25, 6)] {
+        for (level, expected) in [(5, 1), (9, 1), (10, 2), (15, 3), (20, 4), (25, 5)] {
             app.world_mut().resource_mut::<GameSession>().level = level;
             app.update();
             assert_eq!(app.world().resource::<GameSession>().skill_points, expected);
@@ -1844,19 +1854,28 @@ mod tests {
         }
 
         app.update();
+        assert_eq!(
+            app.world().resource::<SkillEconomy>().pending_payment,
+            Some(SkillDrawPayment::Free)
+        );
+        take_first(&mut app);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<SkillEconomy>()
+                .pending_payment
+                .is_none(),
+            "after the gift nothing is bought without being asked for"
+        );
+
+        // two hands, one after the other, for one press
+        app.world_mut().resource_mut::<GameSession>().skill_points = 1;
         tap_g(&mut app);
         assert_eq!(
             app.world().resource::<SkillEconomy>().pending_payment,
             Some(SkillDrawPayment::Free)
         );
         take_first(&mut app);
-        assert!(
-            app.world()
-                .resource::<SkillEconomy>()
-                .pending_payment
-                .is_none()
-        );
-
         app.update();
         let session = app.world().resource::<GameSession>();
         assert_eq!(session.gold, 0);
@@ -1983,8 +2002,10 @@ mod tests {
         assert_eq!(skill_cost(&economy), 110);
         economy.paid_draws = 12;
         assert_eq!(skill_cost(&economy), 2260);
+        economy.paid_draws = 13;
+        assert_eq!(skill_cost(&economy), 2420);
         economy.paid_draws = 30;
-        assert_eq!(skill_cost(&economy), 16210);
+        assert_eq!(skill_cost(&economy), 5140);
         economy.paid_draws = u32::MAX;
         assert_eq!(skill_cost(&economy), u32::MAX);
     }
@@ -2457,7 +2478,6 @@ mod tests {
         let mut app = bond_app(FIRST_FREE_BOND_AT, 25);
 
         app.update();
-        tap_f(&mut app);
         assert_eq!(
             app.world().resource::<BondEconomy>().pending_payment,
             Some(BondDrawPayment::Free)
@@ -2474,7 +2494,11 @@ mod tests {
         for (paid_draws, price) in [(1, 10), (2, 15)] {
             take_first(&mut app);
             app.world_mut().resource_mut::<GameSession>().wood = price;
-            app.update();
+            if paid_draws == 1 {
+                tap_f(&mut app);
+            } else {
+                app.update();
+            }
             let session = app.world().resource::<GameSession>();
             assert_eq!(
                 session.elapsed, FIRST_FREE_BOND_AT,
@@ -2503,13 +2527,16 @@ mod tests {
     }
 
     #[test]
-    fn free_bond_draw_is_banked_and_pending_actions_never_double_charge() {
+    fn the_first_bonds_open_by_themselves_and_pending_actions_never_double_charge() {
         let mut app = test_app();
         {
             let mut session = app.world_mut().resource_mut::<GameSession>();
             session.elapsed = FIRST_FREE_BOND_AT - 0.1;
             session.wood = 100;
         }
+        app.world_mut()
+            .resource_mut::<SkillEconomy>()
+            .first_free_granted = true;
         app.update();
         tap_f(&mut app);
         assert!(app.world().resource::<DraftState>().kind.is_none());
@@ -2517,12 +2544,7 @@ mod tests {
 
         app.world_mut().resource_mut::<GameSession>().elapsed = FIRST_FREE_BOND_AT;
         app.update();
-        assert!(app.world().resource::<BondEconomy>().free_draw_available);
-        app.world_mut().resource_mut::<GameSession>().elapsed = 300.0;
-        app.update();
-        assert!(app.world().resource::<BondEconomy>().free_draw_available);
-
-        tap_f(&mut app);
+        assert!(app.world().resource::<DraftState>().root.is_some());
         assert_eq!(app.world().resource::<GameSession>().wood, 100);
         assert_eq!(app.world().resource::<GameSession>().bond_draws, 0);
         assert_eq!(
@@ -2798,6 +2820,9 @@ mod tests {
         }
         app.world_mut()
             .resource_mut::<BondEconomy>()
+            .first_free_granted = true;
+        app.world_mut()
+            .resource_mut::<SkillEconomy>()
             .first_free_granted = true;
         app
     }
