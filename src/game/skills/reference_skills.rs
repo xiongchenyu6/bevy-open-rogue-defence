@@ -1,91 +1,45 @@
-//! Public-reference skill identities with explicitly adapted, bounded combat rules.
-use super::presentation::spectacle::reference_geometry;
+//! Three things that stay on the field for a while: a ray of fire that sweeps along with the hero,
+//! mines, and the ice that falls when a glacier opens.
+use super::super::fx::{Chip, Film, Mote, Painter, Shape, Show, Solid, colour_of};
 use super::*;
+use std::f32::consts::TAU;
 
 const RAY: usize = 30;
 const MINE: usize = 31;
 const MAX_MINES: usize = 6;
+/// Who comes this close to a mine sets it off.
+const TREAD: f32 = 1.2;
+/// Half a body: a ray burns whom it touches, not only whose middle it crosses.
+const BODY: f32 = 0.35;
 
 pub(super) fn install(app: &mut App) {
-    app.add_systems(Startup, setup_art)
-        .add_systems(
-            Update,
-            (cast, tick, falling_ice).chain().after(cast_learned_skills),
-        )
-        .add_systems(PostUpdate, animate_art.before(TransformSystems::Propagate));
+    app.add_systems(
+        Update,
+        (cast, tick, falling_ice).chain().after(cast_learned_skills),
+    )
+    .add_systems(PostUpdate, (show_rays, show_mines).in_set(Show));
 }
 
-#[derive(Resource)]
-struct Art {
-    beam: Handle<Mesh>,
-    mine: Handle<Mesh>,
-    ice: Handle<Mesh>,
-    coil: Handle<Mesh>,
-    ring: Handle<Mesh>,
-    fin: Handle<Mesh>,
-    core: Handle<StandardMaterial>,
-    gold: Handle<StandardMaterial>,
-    fire: Handle<StandardMaterial>,
-    metal: Handle<StandardMaterial>,
-    frost: Handle<StandardMaterial>,
-}
-fn setup_art(
-    mut commands: Commands,
-    meshes: Option<ResMut<Assets<Mesh>>>,
-    materials: Option<ResMut<Assets<StandardMaterial>>>,
-) {
-    let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
-        return;
-    };
-    commands.insert_resource(Art {
-        beam: meshes.add(Cylinder::new(1.0, 1.0)),
-        mine: meshes.add(Cylinder::new(0.42, 0.20)),
-        ice: meshes.add(reference_geometry::crystal_mesh()),
-        coil: meshes.add(reference_geometry::coil_mesh()),
-        ring: meshes.add(Torus::new(0.82, 1.0)),
-        fin: meshes.add(Cuboid::new(0.30, 0.10, 0.12)),
-        core: materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.96, 0.76),
-            emissive: LinearRgba::rgb(8.0, 7.2, 4.2),
-            unlit: true,
-            ..default()
-        }),
-        gold: materials.add(StandardMaterial {
-            base_color: Color::srgba(1.0, 0.64, 0.12, 0.7),
-            emissive: LinearRgba::rgb(4.0, 1.8, 0.08),
-            alpha_mode: AlphaMode::Add,
-            unlit: true,
-            cull_mode: None,
-            ..default()
-        }),
-        fire: materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.35, 0.04),
-            emissive: LinearRgba::rgb(3.0, 0.5, 0.03),
-            alpha_mode: AlphaMode::Add,
-            unlit: true,
-            ..default()
-        }),
-        metal: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.28, 0.16, 0.04),
-            emissive: LinearRgba::rgb(1.2, 0.25, 0.01),
-            metallic: 0.8,
-            ..default()
-        }),
-        frost: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.3, 0.85, 1.0),
-            emissive: LinearRgba::rgb(0.6, 3.0, 5.0),
-            ..default()
-        }),
-    });
-}
 #[derive(Component)]
 struct Ray {
+    /// Under the hero, wherever he goes.
     origin: Vec3,
     direction: Vec3,
     remaining: f32,
     pulse: f32,
     width: f32,
+    reach: f32,
     damage: f32,
+}
+
+impl Ray {
+    const LASTS: f32 = 2.0;
+
+    /// Where it points while it sweeps from one side to the other.
+    fn course(&self) -> Vec3 {
+        let sweep = (Self::LASTS - self.remaining) * 0.32 - 0.32;
+        Quat::from_rotation_y(sweep) * self.direction
+    }
 }
 #[derive(Component)]
 struct Mine {
@@ -94,88 +48,99 @@ struct Mine {
     radius: f32,
     damage: f32,
 }
-#[derive(Component)]
-struct Ice {
-    remaining: f32,
-    destination: Vec3,
-    damage: f32,
-}
-
-#[derive(Clone, Copy)]
-enum BeamLayer {
-    Core,
-    Shell,
-    Coil(f32),
-    Disc(u8),
-}
-#[derive(Component)]
-struct BeamArt {
-    owner: Entity,
-    kind: BeamLayer,
-}
-#[derive(Component)]
-struct MineLight(Entity);
-
 // BeamAbility's layered core/sheath, phase-separated coil and travelling rings.
 // Only visual children contract on release; the authoritative ray is untouched.
-fn animate_art(
-    session: Res<GameSession>,
+fn show_rays(
+    mut painter: Painter,
     rays: Query<&Ray>,
-    mines: Query<&Mine>,
-    mut beams: Query<(&BeamArt, &mut Transform), Without<MineLight>>,
-    mut lights: Query<(&MineLight, &mut Transform), Without<BeamArt>>,
+    heroes: Query<(&Transform, Option<&Figure>), With<Hero>>,
 ) {
-    if session.paused || session.finished {
-        return;
-    }
-    for (part, mut transform) in &mut beams {
-        let Ok(ray) = rays.get(part.owner) else {
-            continue;
-        };
-        let age = 2.0 - ray.remaining;
-        let fade = (ray.remaining / 0.22).clamp(0.0, 1.0);
-        // Damage starts immediately, so even the first frame shows a thin core.
-        let rise = 0.25 + 0.75 * (age / 0.10).clamp(0.0, 1.0);
-        let width = rise * fade;
-        *transform = Transform::default();
-        match part.kind {
-            BeamLayer::Core => {
-                transform.scale = Vec3::new(0.24 * width, 1.0, 0.24 * width);
-            }
-            BeamLayer::Shell => {
-                let pulse = 0.70 + 0.08 * (age * 28.0).sin();
-                transform.scale = Vec3::new(pulse * width, 1.0, pulse * width);
-            }
-            BeamLayer::Coil(phase) => {
-                transform.translation.y = -0.5;
-                transform.rotation = Quat::from_rotation_y(age * 9.0 + phase);
-                transform.scale = Vec3::new(2.0 * width, 1.0, 2.0 * width);
-            }
-            BeamLayer::Disc(index) => {
-                let travel = (age * 1.5 + f32::from(index) * 0.25).fract();
-                transform.translation.y = travel - 0.5;
-                let radius = width * (0.6 + travel * 0.55);
-                transform.scale = Vec3::new(radius, 0.009, radius);
-            }
+    let colour = colour_of(DamageElement::Flame);
+    let clock = painter.clock();
+    for ray in &rays {
+        let age = Ray::LASTS - ray.remaining;
+        // it burns from its first moment, so it is seen from its first moment
+        let strength = (0.4 + age * 6.0).min(ray.remaining / 0.2).clamp(0.0, 1.0);
+        let course = ray.course();
+        let hand = heroes
+            .single()
+            .map_or(ray.origin + Vec3::Y, |(at, figure)| {
+                muzzle(figure, at.translation, course)
+            });
+        let end = ray.origin + course * ray.reach + Vec3::Y * 0.5;
+        painter.lamp(hand + course * 1.5, 5.0, colour * 1.4 * strength);
+        painter.lamp(end - course, 4.5, colour * 1.4 * strength);
+        for (wide, tone, front) in [
+            (2.0, colour * 0.8, 0.8),
+            (1.0, Vec3::new(1.0, 0.62, 0.16) * 1.4, 0.9),
+            (0.4, Vec3::new(1.0, 0.93, 0.75) * 1.8, 1.0),
+        ] {
+            let wide = (ray.width + BODY * 0.5) * wide * strength;
+            painter.fx.show(
+                Mote::band(Shape::Beam, hand, end, wide)
+                    .colour(tone)
+                    .cover(0.4)
+                    .how([ray.reach, 9.0, clock * 0.7 + wide, 0.0])
+                    .front(front),
+            );
         }
-    }
-    for (light, mut transform) in &mut lights {
-        let Ok(mine) = mines.get(light.0) else {
-            continue;
-        };
-        let armed = if mine.armed > 0.0 { 0.45 } else { 1.0 };
-        let pulse = 0.82 + 0.18 * (mine.remaining * 9.0).sin();
-        transform.scale = Vec3::splat(0.24 * armed * pulse);
-        transform.rotation = Quat::from_rotation_y(mine.remaining * 1.5);
+        if painter.now_and_then(26.0) {
+            let along = painter.fx.unit();
+            let side = course.cross(Vec3::Y) * painter.fx.between(-0.4, 0.4);
+            let at = hand.lerp(end, along).with_y(0.05) + side;
+            painter.fx.flame(at, 0.9, colour, 0.4);
+        }
+        if painter.now_and_then(18.0) {
+            painter.fx.add(
+                Mote::film(Film::Fire, end.with_y(0.0), 1.3, 0.4)
+                    .colour(colour)
+                    .cover(0.4),
+            );
+        }
     }
 }
 
-fn beam_transform(origin: Vec3, end: Vec3, width: f32) -> Transform {
-    let delta = end - origin;
-    Transform::from_translation((origin + end) * 0.5 + Vec3::Y * 0.65)
-        .with_rotation(Quat::from_rotation_arc(Vec3::Y, delta.normalize_or_zero()))
-        .with_scale(Vec3::new(width, delta.length().max(0.01), width))
+fn show_mines(mut painter: Painter, mines: Query<(&Mine, &Transform)>) {
+    let clock = painter.clock();
+    for (mine, at) in &mines {
+        let at = at.translation.with_y(0.0);
+        let armed = mine.armed <= 0.0;
+        let blink = (clock * if armed { 9.0 } else { 3.0 }).sin() * 0.5 + 0.5;
+        let light = Vec3::new(1.0, 0.45, 0.08) * (0.3 + 0.7 * blink);
+        painter.lamp(at + Vec3::Y * 0.5, 1.8, light);
+        let fx = &mut painter.fx;
+        for (size, high, colour) in [
+            (0.95, 0.10, Vec3::new(0.16, 0.13, 0.12)),
+            (0.60, 0.20, Vec3::new(0.42, 0.24, 0.10)),
+        ] {
+            let mut plate = Chip::new(Solid::Coin, at + Vec3::Y * high, size);
+            plate.size.y *= 1.6;
+            plate.colour = colour;
+            fx.show_chip(plate);
+        }
+        for i in 0..6 {
+            let turn = i as f32 / 6.0 * TAU;
+            let out = Vec3::new(turn.cos(), 0.0, turn.sin());
+            let mut tooth = Chip::new(Solid::Shard, at + out * 0.50 + Vec3::Y * 0.14, 1.0)
+                .flying(out + Vec3::Y * 0.5);
+            tooth.size = Vec3::new(0.12, 0.12, 0.34);
+            tooth.colour = Vec3::new(0.36, 0.30, 0.27);
+            fx.show_chip(tooth);
+        }
+        let glow = Mote::new(Shape::Glow, at + Vec3::Y * 0.34, 0.28 + 0.12 * blink);
+        fx.show(glow.colour(light * 2.0));
+        if armed {
+            fx.show(
+                Mote::flat(Shape::Ring, at, TREAD)
+                    .colour(Vec3::new(1.0, 0.62, 0.14))
+                    .cover(0.3)
+                    .alpha(0.45)
+                    .how([0.90, 0.0, 0.0, 1.0]),
+            );
+        }
+    }
 }
+
 fn in_beam(point: Vec3, origin: Vec3, direction: Vec3, length: f32, width: f32) -> bool {
     let offset = (point - origin).with_y(0.0);
     let along = offset.dot(direction);
@@ -195,9 +160,7 @@ fn cast(
     mines: Query<(), With<Mine>>,
     rays: Query<(), With<Ray>>,
     mut runtime: ResMut<SkillRuntime>,
-    art: Option<Res<Art>>,
-    assets: Option<Res<GameAssets>>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
 ) {
     if session.paused || session.finished || !vitals.can_act() {
         return;
@@ -206,7 +169,11 @@ fn cast(
     let origin = hero.translation.with_y(0.0);
     let Some((target, transform, _)) = enemies
         .iter()
-        .filter(|(_, t, e)| e.hp > 0.0 && t.translation.distance_squared(origin) < 144.0)
+        .filter(|(_, t, e)| {
+            e.hp > 0.0
+                && t.translation.x <= ENTRANCE
+                && t.translation.distance_squared(origin) < 144.0
+        })
         .min_by(|a, b| {
             a.1.translation
                 .distance_squared(origin)
@@ -232,110 +199,42 @@ fn cast(
         runtime.begin_cast(index);
         let damage = scaled_skill_damage(index, rank, &build, &vitals, &runtime);
         if index == RAY {
-            let width = 0.24 + rank as f32 * 0.06;
-            let mut entity = commands.spawn((
-                Name::new("Flame ray sweeping beam"),
-                Ray {
-                    origin,
-                    direction,
-                    remaining: 2.0,
-                    pulse: 0.0,
-                    width,
-                    damage,
-                },
-                beam_transform(origin, origin + direction * (12.0 * rank_size(rank)), width),
-                super::super::skill_lighting::GroundBeam,
-            ));
-            if let Some(art) = &art {
-                let owner = entity.id();
-                entity
-                    .insert(Visibility::default())
-                    .with_children(|parent| {
-                        for (kind, mesh, material) in [
-                            (BeamLayer::Core, art.beam.clone(), art.core.clone()),
-                            (BeamLayer::Shell, art.beam.clone(), art.fire.clone()),
-                            (BeamLayer::Coil(0.0), art.coil.clone(), art.gold.clone()),
-                            (BeamLayer::Coil(1.7), art.coil.clone(), art.fire.clone()),
-                        ] {
-                            parent.spawn((
-                                Name::new("Flame ray layered stream"),
-                                bevy::light::NotShadowCaster,
-                                Mesh3d(mesh),
-                                MeshMaterial3d(material),
-                                Transform::default(),
-                                BeamArt { owner, kind },
-                            ));
-                        }
-                        for index in 0..4 {
-                            parent.spawn((
-                                Name::new("Flame ray travelling pressure disc"),
-                                bevy::light::NotShadowCaster,
-                                Mesh3d(art.ring.clone()),
-                                MeshMaterial3d(art.gold.clone()),
-                                Transform::default(),
-                                BeamArt {
-                                    owner,
-                                    kind: BeamLayer::Disc(index),
-                                },
-                            ));
-                        }
-                    });
-            }
+            commands.spawn(Ray {
+                origin,
+                direction,
+                remaining: Ray::LASTS,
+                pulse: 0.0,
+                width: 0.24 + rank as f32 * 0.06,
+                reach: 12.0 * rank_size(rank),
+                damage,
+            });
         } else {
             // Place in the approach lane; enemies must actually enter the trigger radius.
             let distance = origin.distance(transform.translation).min(4.0);
             let position = origin + direction * distance;
-            let mut entity = commands.spawn((
-                Name::new("Goblin mine armed trap"),
+            commands.spawn((
                 Mine {
                     remaining: 15.0,
                     armed: 0.6,
                     radius: skill_effect_radius(MINE, rank).unwrap(),
                     damage,
                 },
-                Transform::from_translation(position + Vec3::Y * 0.12)
-                    .with_scale(Vec3::splat(rank_size(rank))),
+                Transform::from_translation(position),
             ));
-            if let Some(art) = &art {
-                let owner = entity.id();
-                entity
-                    .insert((Mesh3d(art.mine.clone()), MeshMaterial3d(art.metal.clone())))
-                    .with_children(|parent| {
-                        for index in 0..6 {
-                            let angle = index as f32 * std::f32::consts::TAU / 6.0;
-                            parent.spawn((
-                                Name::new("Mine pressure tooth"),
-                                Mesh3d(art.fin.clone()),
-                                MeshMaterial3d(art.metal.clone()),
-                                Transform::from_xyz(angle.cos() * 0.35, 0.12, angle.sin() * 0.35)
-                                    .with_rotation(Quat::from_rotation_y(-angle)),
-                            ));
-                        }
-                        parent.spawn((
-                            Name::new("Mine armed fuse"),
-                            Mesh3d(art.ice.clone()),
-                            MeshMaterial3d(art.gold.clone()),
-                            Transform::from_xyz(0.0, 0.12, 0.0).with_scale(Vec3::splat(0.24)),
-                            MineLight(owner),
-                        ));
-                    });
-            }
+            field.fx.dust(position, 0.8, 3);
         }
-        if let Some(assets) = &assets {
-            record_spell_and_echo(
-                &mut commands,
-                assets,
-                &mut pools,
-                &mut runtime,
-                &build,
-                SpellRecord {
-                    skill_index: index,
-                    target,
-                    center: transform.translation,
-                    damage,
-                },
-            );
-        }
+        record_spell_and_echo(
+            &mut commands,
+            &mut field,
+            &mut runtime,
+            &build,
+            SpellRecord {
+                skill_index: index,
+                target,
+                center: transform.translation,
+                damage,
+            },
+        );
     }
 }
 
@@ -346,19 +245,16 @@ fn tick(
     session: Res<GameSession>,
     vitals: Res<HeroVitals>,
     build: Res<PlayerBuild>,
-    enemies: Query<(Entity, &Transform, &Enemy), (Without<Ray>, Without<Mine>, Without<Ice>)>,
-    mut rays: Query<(Entity, &mut Ray, &mut Transform), (Without<Mine>, Without<Ice>)>,
-    mut mines: Query<(Entity, &mut Mine, &Transform), (Without<Ray>, Without<Ice>)>,
-    mut ice: Query<(Entity, &mut Ice, &mut Transform), (Without<Ray>, Without<Mine>)>,
+    heroes: Query<&Transform, With<Hero>>,
+    enemies: Query<(Entity, &Transform, &Enemy)>,
+    mut rays: Query<(Entity, &mut Ray)>,
+    mut mines: Query<(Entity, &mut Mine, &Transform)>,
 ) {
     if session.finished {
-        for (e, _, _) in &rays {
+        for (e, _) in &rays {
             commands.entity(e).despawn();
         }
         for (e, _, _) in &mines {
-            commands.entity(e).despawn();
-        }
-        for (e, _, _) in &ice {
             commands.entity(e).despawn();
         }
         return;
@@ -367,7 +263,7 @@ fn tick(
         return;
     }
     let dt = time.delta_secs();
-    for (entity, mut ray, mut transform) in &mut rays {
+    for (entity, mut ray) in &mut rays {
         if !vitals.can_act() || build.skills[RAY] == 0 {
             commands.entity(entity).despawn();
             continue;
@@ -375,13 +271,10 @@ fn tick(
         let active = dt.min(ray.remaining);
         ray.remaining -= active;
         ray.pulse -= active;
-        let sweep = (2.0 - ray.remaining) * 0.32 - 0.32;
-        let direction = Quat::from_rotation_y(sweep) * ray.direction;
-        *transform = beam_transform(
-            ray.origin,
-            ray.origin + direction * (12.0 * rank_size(build.skills[RAY])),
-            ray.width,
-        );
+        if let Ok(hero) = heroes.single() {
+            ray.origin = hero.translation.with_y(0.0);
+        }
+        let direction = ray.course();
         while ray.pulse <= 0.0 {
             ray.pulse += 0.25;
             let mut targets: Vec<_> = enemies
@@ -392,8 +285,8 @@ fn tick(
                             t.translation,
                             ray.origin,
                             direction,
-                            12.0 * rank_size(build.skills[RAY]),
-                            ray.width + 0.35,
+                            ray.reach,
+                            ray.width + BODY,
                         )
                 })
                 .map(|(target, t, _)| (target, t.translation))
@@ -407,16 +300,11 @@ fn tick(
                     .then_with(|| a.0.to_bits().cmp(&b.0.to_bits()))
             });
             for (target, _) in targets {
-                schedule_typed_strike(
-                    &mut commands,
+                commands.spawn(SkillStrike::on(
                     target,
                     ray.damage,
-                    0.0,
-                    0.0,
-                    false,
-                    0.3,
                     DamageProfile::for_skill(RAY).with_burn(),
-                );
+                ));
             }
         }
         if ray.remaining <= 0.0 {
@@ -437,38 +325,15 @@ fn tick(
         let origin = transform.translation;
         if mine.armed <= 0.0
             && enemies.iter().any(|(_, t, e)| {
-                e.hp > 0.0
-                    && (t.translation - origin).with_y(0.0).length_squared() <= 1.2_f32.powi(2)
+                e.hp > 0.0 && (t.translation - origin).with_y(0.0).length_squared() <= TREAD.powi(2)
             })
         {
-            schedule_typed_fixed_strike(
-                &mut commands,
+            commands.spawn(SkillStrike::at(
                 origin,
+                mine.radius,
                 mine.damage,
-                0.0,
-                mine.radius,
-                true,
-                mine.radius,
                 DamageProfile::for_skill(MINE).with_burn(),
-            );
-            commands.entity(entity).despawn();
-        }
-    }
-    for (entity, mut shard, mut transform) in &mut ice {
-        shard.remaining -= dt;
-        transform.translation =
-            shard.destination + Vec3::Y * (0.5 + shard.remaining.max(0.0) * 9.0);
-        if shard.remaining <= 0.0 {
-            schedule_typed_fixed_strike(
-                &mut commands,
-                shard.destination,
-                shard.damage,
-                0.0,
-                1.3 * rank_size(build.skills[14]),
-                true,
-                1.3 * rank_size(build.skills[14]),
-                DamageProfile::for_skill(14),
-            );
+            ));
             commands.entity(entity).despawn();
         }
     }
@@ -477,8 +342,8 @@ fn tick(
 fn falling_ice(
     mut commands: Commands,
     session: Res<GameSession>,
+    build: Res<PlayerBuild>,
     zones: Query<(&SkillZone, &Transform), Added<SkillZone>>,
-    art: Option<Res<Art>>,
 ) {
     if session.paused || session.finished {
         return;
@@ -488,24 +353,19 @@ fn falling_ice(
             continue;
         }
         for i in 0..5 {
-            let angle = i as f32 * std::f32::consts::TAU / 5.0;
-            let destination = transform.translation.with_y(0.0)
+            let angle = i as f32 * TAU / 5.0;
+            let place = transform.translation.with_y(0.0)
                 + Vec3::new(angle.cos(), 0.0, angle.sin()) * (zone.radius * 0.46);
-            let delay = 0.45 + i as f32 * 0.10;
-            let mut entity = commands.spawn((
-                Name::new("Falling ice damage shard"),
-                Ice {
-                    remaining: delay,
-                    destination,
-                    damage: zone.damage_per_pulse * 0.2,
-                },
-                Transform::from_translation(destination + Vec3::Y * (0.5 + delay * 9.0))
-                    .with_rotation(Quat::from_rotation_z(std::f32::consts::PI))
-                    .with_scale(Vec3::new(0.68, 1.9, 0.68)),
-            ));
-            if let Some(art) = &art {
-                entity.insert((Mesh3d(art.ice.clone()), MeshMaterial3d(art.frost.clone())));
-            }
+            commands.spawn(
+                SkillStrike::at(
+                    place,
+                    1.3 * rank_size(build.skills[14]),
+                    zone.damage_per_pulse * 0.2,
+                    DamageProfile::for_skill(14),
+                )
+                .after(0.45 + i as f32 * 0.10)
+                .seen(Seen::Ice),
+            );
         }
     }
 }
@@ -514,17 +374,15 @@ fn falling_ice(
 pub(crate) fn test_ray_order_pulse(world: &mut World) -> (usize, f32, f32) {
     use bevy::ecs::system::RunSystemOnce;
     let ray = world
-        .spawn((
-            Ray {
-                origin: Vec3::ZERO,
-                direction: Vec3::X,
-                remaining: 2.0,
-                pulse: 0.0,
-                width: 1.0,
-                damage: 100.0,
-            },
-            Transform::default(),
-        ))
+        .spawn(Ray {
+            origin: Vec3::ZERO,
+            direction: Vec3::X,
+            remaining: 2.0,
+            pulse: 0.0,
+            width: 1.0,
+            reach: 12.0,
+            damage: 100.0,
+        })
         .id();
     world.run_system_once(tick).unwrap();
     let count = world.query::<&SkillStrike>().iter(world).count();
@@ -567,11 +425,39 @@ mod tests {
         ));
     }
     #[test]
-    fn ray_transform_has_matching_center_and_length() {
-        let t = beam_transform(Vec3::ZERO, Vec3::X * 12.0, 0.3);
-        assert_eq!(t.translation, Vec3::new(6.0, 0.65, 0.0));
-        assert!((t.rotation * Vec3::Y - Vec3::X).length() < 0.001);
-        assert_eq!(t.scale.y, 12.0);
+    fn the_ray_goes_with_the_hero_and_sweeps_across_the_target() {
+        let mut app = test_app();
+        app.add_systems(PostUpdate, |rays: Query<&Ray>| {
+            for ray in &rays {
+                assert!((ray.course().length() - 1.0).abs() < 1e-4);
+            }
+        });
+        let at = |x: f32| Transform::from_xyz(x, 0.0, 0.0);
+        let hero = app.world_mut().spawn((Hero, at(0.0))).id();
+        let ray = Ray {
+            origin: Vec3::ZERO,
+            direction: Vec3::X,
+            remaining: 2.0,
+            pulse: 0.0,
+            width: 0.3,
+            reach: 12.0,
+            damage: 1.0,
+        };
+        assert!(ray.course().z > 0.0, "it starts on one side");
+        assert!(
+            Ray {
+                remaining: 0.0,
+                ..ray
+            }
+            .course()
+            .z < 0.0,
+            "and ends on the other"
+        );
+        let ray = app.world_mut().spawn(ray).id();
+        app.update();
+        app.world_mut().entity_mut(hero).insert(at(3.0));
+        app.update();
+        assert_eq!(app.world().get::<Ray>(ray).unwrap().origin, Vec3::X * 3.0);
     }
     fn test_app() -> App {
         let mut app = App::new();
@@ -680,17 +566,15 @@ mod tests {
         enemy(&mut app, 0.5, 100.0);
         let ray = app
             .world_mut()
-            .spawn((
-                Ray {
-                    origin: Vec3::ZERO,
-                    direction: Vec3::X,
-                    remaining: 2.0,
-                    pulse: 0.0,
-                    width: 3.0,
-                    damage: 17.0,
-                },
-                Transform::default(),
-            ))
+            .spawn(Ray {
+                origin: Vec3::ZERO,
+                direction: Vec3::X,
+                remaining: 2.0,
+                pulse: 0.0,
+                width: 3.0,
+                reach: 12.0,
+                damage: 17.0,
+            })
             .id();
         let mine = app
             .world_mut()
@@ -721,17 +605,15 @@ mod tests {
         let mut app = test_app();
         let hit = enemy(&mut app, 5.0, 100.0);
         let miss = enemy(&mut app, -5.0, 100.0);
-        app.world_mut().spawn((
-            Ray {
-                origin: Vec3::ZERO,
-                direction: Vec3::X,
-                remaining: 2.0,
-                pulse: 0.0,
-                width: 3.0,
-                damage: 17.0,
-            },
-            Transform::default(),
-        ));
+        app.world_mut().spawn(Ray {
+            origin: Vec3::ZERO,
+            direction: Vec3::X,
+            remaining: 2.0,
+            pulse: 0.0,
+            width: 3.0,
+            reach: 12.0,
+            damage: 17.0,
+        });
         app.update();
         let strikes: Vec<_> = app
             .world_mut()

@@ -1,6 +1,9 @@
 use super::*;
 use crate::game::summon_movement::{FormationSlot, advance, follow};
 
+/// How long before its blow lands an arm goes up.
+const RAISES: f32 = 0.42;
+
 // Count due contacts only after reaching the target; idle/travel cannot bank hits.
 fn due_contacts(
     timer: &mut f32,
@@ -24,111 +27,172 @@ fn due_contacts(
     count
 }
 
+/// Lifts the arm in time, so that the blow is seen to land when it counts.
+fn raise(figure: Option<&mut Figure>, until: f32, way: Vec3, which: usize) {
+    if let Some(figure) = figure
+        && until <= RAISES
+        && !figure.striking()
+    {
+        figure.strike(which, until.max(0.0), way.xz());
+    }
+}
+
+/// How somebody who was called goes after the enemy.
+struct Hunter {
+    speed: f32,
+    reach: f32,
+    /// Seconds between two blows.
+    interval: f32,
+}
+
+/// One frame of whoever hunts.
+struct Hunt<'a> {
+    at: &'a mut Transform,
+    slot: u64,
+    timer: &'a mut f32,
+    figure: Option<&'a mut Figure>,
+    target: Option<Vec3>,
+    delta: f32,
+    multiplier: f32,
+}
+
+impl Hunter {
+    /// Goes on and returns how many blows land on the way.
+    fn step(&self, hunt: Hunt) -> usize {
+        let ready = |timer: f32| {
+            // Idle time makes the weapon ready, but cannot bank attacks.
+            (timer - summon_attack_delta(hunt.delta, hunt.multiplier)).max(0.0)
+        };
+        let Some(target) = hunt.target else {
+            *hunt.timer = ready(*hunt.timer);
+            follow(hunt.at, hunt.slot, self.speed, hunt.delta);
+            return 0;
+        };
+        let way = (target - hunt.at.translation).with_y(0.0);
+        let travel = (way.length() - self.reach).max(0.0) / self.speed;
+        let blows = if advance(hunt.at, target, self.speed, self.reach, hunt.delta) {
+            due_contacts(
+                hunt.timer,
+                hunt.delta,
+                travel,
+                hunt.multiplier,
+                self.interval,
+            )
+        } else {
+            *hunt.timer = ready(*hunt.timer);
+            0
+        };
+        let until = (travel - hunt.delta).max(*hunt.timer / hunt.multiplier);
+        let which = (hunt.at.translation.x.abs() * 7.0) as usize + hunt.slot as usize;
+        raise(hunt.figure, until, way, which);
+        blows
+    }
+}
+
+/// Enemies who have come far enough to be fought.
+fn in_the_field<'a>(
+    enemies: impl Iterator<Item = (Entity, &'a Transform, &'a Enemy)>,
+) -> Vec<(Entity, Vec3)> {
+    enemies
+        .filter(|(_, at, enemy)| enemy.hp > 0.0 && at.translation.x <= ENTRANCE)
+        .map(|(entity, at, _)| (entity, at.translation))
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_skill_summons(
     mut commands: Commands,
     time: Res<Time>,
     session: Res<GameSession>,
     build: Res<PlayerBuild>,
     mut sentries: Query<
-        (Entity, &FormationSlot, &mut Transform, &mut BoneSentry),
+        (
+            &FormationSlot,
+            &mut Transform,
+            &mut BoneSentry,
+            Option<&mut Figure>,
+        ),
         (With<SkillSummon>, Without<SpiritHound>, Without<Enemy>),
     >,
     mut hounds: Query<
-        (Entity, &FormationSlot, &mut Transform, &mut SpiritHound),
+        (
+            Entity,
+            &FormationSlot,
+            &mut Transform,
+            &mut SpiritHound,
+            Option<&mut Figure>,
+        ),
         (With<SkillSummon>, Without<BoneSentry>, Without<Enemy>),
     >,
     enemies: Query<(Entity, &Transform, &Enemy), (Without<SkillSummon>, Without<OrbitBlade>)>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
     market_effects: Res<MarketEffects>,
 ) {
     if session.paused || session.finished {
         return;
     }
     let delta = time.delta_secs();
-    let attack_delta = summon_attack_delta(delta, market_effects.summon_attack_speed_multiplier());
-    let targets: Vec<(Entity, Vec3)> = enemies
-        .iter()
-        .filter(|(_, _, enemy)| enemy.hp > 0.0)
-        .map(|(entity, transform, _)| (entity, transform.translation))
-        .collect();
-    for (_, slot, mut transform, mut sentry) in &mut sentries {
-        let Some((target_entity, target)) = nearest_position(transform.translation, &targets)
-        else {
-            // Idle time makes the weapon ready, but cannot bank attacks.
-            sentry.attack_remaining = (sentry.attack_remaining - attack_delta).max(0.0);
-            follow(&mut transform, slot.0, 3.8, delta);
-            continue;
-        };
-        let reach = 1.1 * rank_size(build.skills[4]);
-        let travel_seconds =
-            ((target - transform.translation).with_y(0.0).length() - reach).max(0.0) / 3.8;
-        if !advance(&mut transform, target, 3.8, reach, delta) {
-            sentry.attack_remaining = (sentry.attack_remaining - attack_delta).max(0.0);
-            continue;
-        }
-        let contacts = due_contacts(
-            &mut sentry.attack_remaining,
+    let multiplier = market_effects.summon_attack_speed_multiplier();
+    let targets = in_the_field(enemies.iter());
+    let sentry_hunter = Hunter {
+        speed: 3.8,
+        reach: 1.1 * rank_size(build.skills[4]),
+        interval: 0.9,
+    };
+    for (slot, mut transform, mut sentry, mut figure) in &mut sentries {
+        let target = nearest_position(transform.translation, &targets);
+        let blows = sentry_hunter.step(Hunt {
+            at: &mut transform,
+            slot: slot.0,
+            timer: &mut sentry.attack_remaining,
+            figure: figure.as_deref_mut(),
+            target: target.map(|(_, at)| at),
             delta,
-            travel_seconds,
-            market_effects.summon_attack_speed_multiplier(),
-            0.9,
-        );
-        for _ in 0..contacts {
-            schedule_typed_strike(
-                &mut commands,
-                target_entity,
-                sentry.damage,
-                0.0,
-                0.05,
-                false,
-                0.72,
-                DamageProfile::for_skill(4),
-            );
+            multiplier,
+        });
+        if let Some((target, _)) = target {
+            for _ in 0..blows {
+                commands.spawn(SkillStrike::on(
+                    target,
+                    sentry.damage,
+                    DamageProfile::for_skill(4),
+                ));
+            }
         }
     }
 
-    for (entity, slot, mut transform, mut hound) in &mut hounds {
+    let hound_hunter = Hunter {
+        speed: 5.2,
+        reach: 1.1 * rank_size(build.skills[5]),
+        interval: 0.7,
+    };
+    for (entity, slot, mut transform, mut hound, mut figure) in &mut hounds {
         let active_delta = delta.min(hound.remaining.max(0.0));
         hound.remaining -= delta;
-        if active_delta <= 0.0 {
-            pools.retire_summon(&mut commands, entity);
-            continue;
-        }
-        let multiplier = market_effects.summon_attack_speed_multiplier();
-        let active_attack_delta = summon_attack_delta(active_delta, multiplier);
-        if let Some((target_entity, target)) = nearest_position(transform.translation, &targets) {
-            let reach = 1.1 * rank_size(build.skills[5]);
-            let travel_seconds =
-                ((target - transform.translation).with_y(0.0).length() - reach).max(0.0) / 5.2;
-            if advance(&mut transform, target, 5.2, reach, active_delta) {
-                let contacts = due_contacts(
-                    &mut hound.attack_remaining,
-                    active_delta,
-                    travel_seconds,
-                    multiplier,
-                    0.7,
-                );
-                for _ in 0..contacts {
-                    schedule_typed_strike(
-                        &mut commands,
-                        target_entity,
+        if active_delta > 0.0 {
+            let target = nearest_position(transform.translation, &targets);
+            let blows = hound_hunter.step(Hunt {
+                at: &mut transform,
+                slot: slot.0,
+                timer: &mut hound.attack_remaining,
+                figure: figure.as_deref_mut(),
+                target: target.map(|(_, at)| at),
+                delta: active_delta,
+                multiplier,
+            });
+            if let Some((target, _)) = target {
+                for _ in 0..blows {
+                    commands.spawn(SkillStrike::on(
+                        target,
                         hound.damage,
-                        0.0,
-                        0.05,
-                        false,
-                        0.48,
                         DamageProfile::for_skill(5),
-                    );
+                    ));
                 }
-            } else {
-                hound.attack_remaining = (hound.attack_remaining - active_attack_delta).max(0.0);
             }
-        } else {
-            hound.attack_remaining = (hound.attack_remaining - active_attack_delta).max(0.0);
-            follow(&mut transform, slot.0, 5.2, active_delta);
         }
         if hound.remaining <= 0.0 {
-            pools.retire_summon(&mut commands, entity);
+            let at = transform.translation;
+            leave(&mut commands, &mut field, entity, at, figure.as_deref());
         }
     }
 }
@@ -139,136 +203,134 @@ pub(super) fn update_rare_summons(
     time: Res<Time>,
     session: Res<GameSession>,
     build: Res<PlayerBuild>,
-    assets: Option<Res<GameAssets>>,
     mut runtime: ResMut<SkillRuntime>,
     mut tide_elementals: Query<
-        (Entity, &FormationSlot, &mut Transform, &mut TideElemental),
+        (
+            Entity,
+            &FormationSlot,
+            &mut Transform,
+            &mut TideElemental,
+            Option<&mut Figure>,
+        ),
         (With<SkillSummon>, Without<BoltTurret>, Without<Enemy>),
     >,
     mut bolt_turrets: Query<
-        (Entity, &Transform, &mut BoltTurret, Option<&mut Visibility>),
+        (
+            Entity,
+            &Transform,
+            &mut BoltTurret,
+            Option<&mut Figure>,
+            Option<&mut Visibility>,
+        ),
         (With<SkillSummon>, Without<TideElemental>, Without<Enemy>),
     >,
     enemies: Query<(Entity, &Transform, &Enemy), (Without<SkillSummon>, Without<Hero>)>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
     market_effects: Res<MarketEffects>,
 ) {
     if session.paused || session.finished {
         return;
     }
-    let Some(assets) = assets else {
-        return;
-    };
     let delta = time.delta_secs();
     let multiplier = market_effects.summon_attack_speed_multiplier();
-    let targets: Vec<(Entity, Vec3)> = enemies
-        .iter()
-        .filter(|(_, _, enemy)| enemy.hp > 0.0)
-        .map(|(entity, transform, _)| (entity, transform.translation))
-        .collect();
-    for (entity, slot, mut transform, mut elemental) in &mut tide_elementals {
+    let targets = in_the_field(enemies.iter());
+    let elemental_hunter = Hunter {
+        speed: 3.5,
+        reach: 6.0 * rank_size(build.skills[16]),
+        interval: 1.0,
+    };
+    for (entity, slot, mut transform, mut elemental, mut figure) in &mut tide_elementals {
         let active_delta = delta.min(elemental.remaining.max(0.0));
         elemental.remaining -= delta;
-        if active_delta <= 0.0 {
-            pools.retire_summon(&mut commands, entity);
-            continue;
-        }
-        let active_attack_delta = summon_attack_delta(active_delta, multiplier);
-        if let Some((target_entity, target)) = nearest_position(transform.translation, &targets) {
-            let reach = 6.0 * rank_size(build.skills[16]);
-            let travel_seconds =
-                ((target - transform.translation).with_y(0.0).length() - reach).max(0.0) / 3.5;
-            if advance(&mut transform, target, 3.5, reach, active_delta) {
-                let contacts = due_contacts(
-                    &mut elemental.attack_remaining,
-                    active_delta,
-                    travel_seconds,
-                    multiplier,
-                    1.0,
-                );
-                let direction = (target - transform.translation).normalize_or_zero();
-                for _ in 0..contacts {
-                    if spawn_typed_projectile(
+        if active_delta > 0.0 {
+            let target = nearest_position(transform.translation, &targets);
+            let shots = elemental_hunter.step(Hunt {
+                at: &mut transform,
+                slot: slot.0,
+                timer: &mut elemental.attack_remaining,
+                figure: figure.as_deref_mut(),
+                target: target.map(|(_, at)| at),
+                delta: active_delta,
+                multiplier,
+            });
+            if let Some((target, there)) = target {
+                let from = transform.translation;
+                let way = (there - from).with_y(0.0).normalize_or(Vec3::X);
+                for _ in 0..shots {
+                    shoot(
                         &mut commands,
-                        &assets,
-                        &mut pools,
-                        transform.translation + Vec3::Y * 0.65,
-                        direction,
-                        15.0,
-                        elemental.damage,
-                        0.46,
-                        0,
-                        1.8,
-                        0.76,
+                        from,
+                        muzzle(figure.as_deref(), from, way),
+                        Projectile {
+                            velocity: way * 15.0,
+                            damage: elemental.damage,
+                            radius: 0.46,
+                            remaining_hits: 0,
+                            lifetime: 1.8,
+                        },
                         DamageProfile::for_skill(16),
-                    ) {
-                        runtime.wet.insert(target_entity, 3.0);
-                    }
+                        Missile::new(Kind::Orb, DamageElement::Tide, 1.0),
+                    );
+                    runtime.wet.insert(target, 3.0);
                 }
-            } else {
-                elemental.attack_remaining =
-                    (elemental.attack_remaining - active_attack_delta).max(0.0);
             }
-        } else {
-            elemental.attack_remaining =
-                (elemental.attack_remaining - active_attack_delta).max(0.0);
-            follow(&mut transform, slot.0, 3.5, active_delta);
         }
         if elemental.remaining <= 0.0 {
-            pools.retire_summon(&mut commands, entity);
+            let at = transform.translation;
+            leave(&mut commands, &mut field, entity, at, figure.as_deref());
         }
     }
 
-    for (entity, transform, mut turret, visibility) in &mut bolt_turrets {
-        let gate_down = session.core_hp <= 0.0 || session.gate_revive_remaining > 0.0;
+    let gate_down = session.core_hp <= 0.0 || session.gate_revive_remaining > 0.0;
+    let reach = turret_reach(build.skills[17]);
+    for (entity, transform, mut turret, mut figure, visibility) in &mut bolt_turrets {
+        let at = transform.translation;
         if let Some(mut visibility) = visibility {
-            *visibility = if gate_down {
+            visibility.set_if_neq(if gate_down {
                 Visibility::Hidden
             } else {
-                Visibility::Visible
-            };
+                Visibility::Inherited
+            });
         }
         let active_delta = delta.min(turret.remaining.max(0.0));
         turret.remaining -= delta;
-        if active_delta <= 0.0 {
-            pools.retire_summon(&mut commands, entity);
-            continue;
-        }
         // Gate downtime consumes lifetime but freezes the weapon cooldown.
-        if !gate_down {
-            if let Some((_, target)) = targets
+        if active_delta > 0.0 && !gate_down {
+            let target = targets
                 .iter()
-                .copied()
-                .filter(|(_, position)| {
-                    (*position - transform.translation)
-                        .with_y(0.0)
-                        .length_squared()
-                        <= (8.0 * rank_size(build.skills[17])).powi(2)
-                })
-                .min_by(|left, right| left.1.x.total_cmp(&right.1.x))
-            {
-                let contacts = due_contacts(
+                .filter(|(_, there)| (*there - at).with_y(0.0).length() <= reach)
+                .min_by(|left, right| left.1.x.total_cmp(&right.1.x));
+            if let Some((_, there)) = target {
+                let shots = due_contacts(
                     &mut turret.attack_remaining,
                     active_delta,
                     0.0,
                     multiplier,
                     0.72,
                 );
-                for _ in 0..contacts {
-                    spawn_typed_projectile(
-                        &mut commands,
-                        &assets,
-                        &mut pools,
-                        transform.translation + Vec3::Y * 0.75,
-                        (target - transform.translation).normalize_or_zero(),
-                        21.0,
-                        turret.damage,
-                        0.43,
-                        1,
-                        1.7,
-                        0.72,
+                // from the tower down to the road
+                let from = at + Vec3::Y * 0.9;
+                let way = *there + Vec3::Y * LANE_HEIGHT - from;
+                raise(
+                    figure.as_deref_mut(),
+                    turret.attack_remaining / multiplier,
+                    way,
+                    0,
+                );
+                for _ in 0..shots {
+                    commands.spawn((
+                        Transform::from_translation(from).looking_to(way, Vec3::Y),
+                        Projectile {
+                            velocity: way.normalize_or(Vec3::X) * 21.0,
+                            damage: turret.damage.max(1.0),
+                            radius: 0.43,
+                            remaining_hits: 1,
+                            lifetime: way.length() / 21.0 + 0.05,
+                        },
                         DamageProfile::for_skill(17),
-                    );
+                        Missile::new(Kind::Arrow, DamageElement::Storm, 1.4)
+                            .leaving(muzzle(figure.as_deref(), at, way), from),
+                    ));
                 }
             } else {
                 turret.attack_remaining = (turret.attack_remaining
@@ -277,7 +339,7 @@ pub(super) fn update_rare_summons(
             }
         }
         if turret.remaining <= 0.0 {
-            pools.retire_summon(&mut commands, entity);
+            leave(&mut commands, &mut field, entity, at, figure.as_deref());
         }
     }
 }
@@ -288,10 +350,15 @@ pub(super) fn update_epic_summons(
     time: Res<Time>,
     session: Res<GameSession>,
     build: Res<PlayerBuild>,
-    assets: Option<Res<GameAssets>>,
     mut runtime: ResMut<SkillRuntime>,
     mut wyrms: Query<
-        (Entity, &FormationSlot, &mut Transform, &mut FrostWyrm),
+        (
+            Entity,
+            &FormationSlot,
+            &mut Transform,
+            &mut FrostWyrm,
+            Option<&mut Figure>,
+        ),
         (With<SkillSummon>, Without<AncestorColossus>, Without<Enemy>),
     >,
     mut colossi: Query<
@@ -300,6 +367,7 @@ pub(super) fn update_epic_summons(
             &FormationSlot,
             &mut Transform,
             &mut AncestorColossus,
+            Option<&mut Figure>,
         ),
         (With<SkillSummon>, Without<FrostWyrm>, Without<Enemy>),
     >,
@@ -314,209 +382,155 @@ pub(super) fn update_epic_summons(
         ),
         (Without<SkillSummon>, Without<Hero>),
     >,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
     market_effects: Res<MarketEffects>,
 ) {
     if session.paused || session.finished {
         return;
     }
-    let Some(assets) = assets else {
-        return;
-    };
     let delta = time.delta_secs();
     let multiplier = market_effects.summon_attack_speed_multiplier();
     let snapshots: Vec<TargetInfo> = enemies
         .iter()
-        .filter(|(_, _, enemy, _, _, _)| enemy.hp > 0.0)
+        .filter(|(_, at, enemy, _, _, _)| enemy.hp > 0.0 && at.translation.x <= ENTRANCE)
         .map(|(entity, transform, enemy, boss, trial, archive)| {
             target_info(entity, transform, enemy, boss, trial, archive)
         })
         .collect();
+    let targets: Vec<_> = snapshots
+        .iter()
+        .map(|target| (target.entity, target.position))
+        .collect();
 
-    for (entity, slot, mut transform, mut wyrm) in &mut wyrms {
+    let wyrm_size = rank_size(build.skills[26]);
+    let wyrm_hunter = Hunter {
+        speed: 4.2,
+        reach: 7.0 * wyrm_size,
+        interval: 1.15,
+    };
+    for (entity, slot, mut transform, mut wyrm, mut figure) in &mut wyrms {
         let active_delta = delta.min(wyrm.remaining.max(0.0));
         wyrm.remaining -= delta;
-        if active_delta <= 0.0 {
-            pools.retire_summon(&mut commands, entity);
-            continue;
-        }
-        let active_attack_delta = summon_attack_delta(active_delta, multiplier);
-        if let Some(target) = snapshots.iter().copied().min_by(|left, right| {
-            transform
-                .translation
-                .distance_squared(left.position)
-                .total_cmp(&transform.translation.distance_squared(right.position))
-        }) {
-            let reach = 7.0 * rank_size(build.skills[26]);
-            let travel_seconds = ((target.position - transform.translation)
-                .with_y(0.0)
-                .length()
-                - reach)
-                .max(0.0)
-                / 4.2;
-            if advance(&mut transform, target.position, 4.2, reach, active_delta) {
-                let contacts = due_contacts(
-                    &mut wyrm.attack_remaining,
-                    active_delta,
-                    travel_seconds,
-                    multiplier,
-                    1.15,
-                );
-                let direction = (target.position - transform.translation).normalize_or_zero();
-                for _ in 0..contacts {
-                    if spawn_typed_projectile(
+        if active_delta > 0.0 {
+            let target = nearest_position(transform.translation, &targets);
+            let shots = wyrm_hunter.step(Hunt {
+                at: &mut transform,
+                slot: slot.0,
+                timer: &mut wyrm.attack_remaining,
+                figure: figure.as_deref_mut(),
+                target: target.map(|(_, at)| at),
+                delta: active_delta,
+                multiplier,
+            });
+            if let Some((_, there)) = target {
+                let from = transform.translation;
+                let way = (there - from).with_y(0.0).normalize_or(Vec3::X);
+                for _ in 0..shots {
+                    shoot(
                         &mut commands,
-                        &assets,
-                        &mut pools,
-                        transform.translation + Vec3::Y * 0.7,
-                        direction,
-                        17.0,
-                        wyrm.damage,
-                        0.62,
-                        3,
-                        2.0,
-                        1.05,
+                        from,
+                        muzzle(figure.as_deref(), from, way),
+                        Projectile {
+                            velocity: way * 17.0,
+                            damage: wyrm.damage,
+                            radius: 0.62,
+                            remaining_hits: 3,
+                            lifetime: 2.0,
+                        },
                         DamageProfile::for_skill(26),
-                    ) {
-                        for hit in line_targets(
-                            transform.translation,
-                            direction,
-                            &snapshots,
-                            14.0 * rank_size(build.skills[26]),
-                            0.9 * rank_size(build.skills[26]),
-                            4,
-                        ) {
-                            let count = wyrm.frost_hits.entry(hit.entity).or_default();
-                            *count += 1;
-                            if *count >= 3 {
-                                *count = 0;
-                                apply_control(&mut runtime, hit, 1.8, 1.2, 0.0);
-                            }
+                        Missile::new(Kind::Shard, DamageElement::Frost, 1.9),
+                    );
+                    for hit in
+                        line_targets(from, way, &snapshots, 14.0 * wyrm_size, 0.9 * wyrm_size, 4)
+                    {
+                        let count = wyrm.frost_hits.entry(hit.entity).or_default();
+                        *count += 1;
+                        if *count >= 3 {
+                            *count = 0;
+                            apply_control(&mut runtime, hit, 1.8, 1.2, 0.0);
                         }
                     }
                 }
-            } else {
-                wyrm.attack_remaining = (wyrm.attack_remaining - active_attack_delta).max(0.0);
             }
-        } else {
-            wyrm.attack_remaining = (wyrm.attack_remaining - active_attack_delta).max(0.0);
-            follow(&mut transform, slot.0, 4.2, active_delta);
+            wyrm.frost_hits
+                .retain(|target, _| enemies.contains(*target));
         }
-        wyrm.frost_hits
-            .retain(|target, _| enemies.contains(*target));
         if wyrm.remaining <= 0.0 {
-            pools.retire_summon(&mut commands, entity);
+            let at = transform.translation;
+            leave(&mut commands, &mut field, entity, at, figure.as_deref());
         }
     }
 
-    for (entity, slot, mut transform, mut colossus) in &mut colossi {
+    let colossus_hunter = Hunter {
+        speed: 3.0,
+        reach: 2.6 * rank_size(build.skills[27]),
+        interval: 3.0,
+    };
+    for (entity, slot, mut transform, mut colossus, mut figure) in &mut colossi {
         let active_delta = delta.min(colossus.remaining.max(0.0));
         colossus.remaining -= delta;
-        if active_delta <= 0.0 {
-            pools.retire_summon(&mut commands, entity);
-            continue;
-        }
-        if let Some(target) = snapshots.iter().min_by(|a, b| {
-            transform
-                .translation
-                .distance_squared(a.position)
-                .total_cmp(&transform.translation.distance_squared(b.position))
-        }) {
-            let reach = 2.6 * rank_size(build.skills[27]);
-            let travel_seconds = ((target.position - transform.translation)
-                .with_y(0.0)
-                .length()
-                - reach)
-                .max(0.0)
-                / 3.0;
-            let in_reach = advance(&mut transform, target.position, 3.0, reach, active_delta);
+        if active_delta > 0.0 {
+            let target = nearest_position(transform.translation, &targets);
+            let slams = colossus_hunter.step(Hunt {
+                at: &mut transform,
+                slot: slot.0,
+                timer: &mut colossus.slam_remaining,
+                figure: figure.as_deref_mut(),
+                target: target.map(|(_, at)| at),
+                delta: active_delta,
+                multiplier,
+            });
             let center = transform.translation;
             for (enemy_entity, mut enemy_transform, enemy, boss, trial, archive) in &mut enemies {
-                if enemy.hp <= 0.0 {
-                    continue;
-                }
                 let distance = center.distance(enemy_transform.translation);
-                if distance > skill_effect_radius(27, build.skills[27]).unwrap() {
+                if enemy.hp <= 0.0 || distance > skill_effect_radius(27, build.skills[27]).unwrap()
+                {
                     continue;
                 }
-                let target =
-                    target_info(enemy_entity, &enemy_transform, enemy, boss, trial, archive);
-                let pull_scale = forced_movement_scale(enemy.elite, boss.is_some());
                 if distance > 1.55 {
+                    let pull_scale = forced_movement_scale(enemy.elite, boss.is_some());
                     let to_center = center - enemy_transform.translation;
                     enemy_transform.translation += to_center.normalize_or_zero()
-                        * (2.4 * pull_scale * active_delta).min((distance - 1.55).max(0.0));
+                        * (2.4 * pull_scale * active_delta).min(distance - 1.55);
                 } else {
+                    let target =
+                        target_info(enemy_entity, &enemy_transform, enemy, boss, trial, archive);
                     apply_control(&mut runtime, target, 0.0, 0.0, 0.16);
                 }
             }
-            let contacts = if in_reach {
-                due_contacts(
-                    &mut colossus.slam_remaining,
-                    active_delta,
-                    travel_seconds,
-                    multiplier,
-                    3.0,
-                )
-            } else {
-                colossus.slam_remaining = (colossus.slam_remaining
-                    - summon_attack_delta(active_delta, multiplier))
-                .max(0.0);
-                0
-            };
-            for _ in 0..contacts {
-                schedule_typed_fixed_strike(
-                    &mut commands,
+            for _ in 0..slams {
+                commands.spawn(SkillStrike::at(
                     center,
+                    COLOSSUS_SLAM,
                     colossus.damage,
-                    0.0,
-                    3.1,
-                    true,
-                    3.25 * rank_size(build.skills[27]),
                     DamageProfile::for_skill(27),
-                );
+                ));
             }
-        } else {
-            colossus.slam_remaining =
-                (colossus.slam_remaining - summon_attack_delta(active_delta, multiplier)).max(0.0);
-            follow(&mut transform, slot.0, 3.0, active_delta);
         }
         if colossus.remaining <= 0.0 {
-            pools.retire_summon(&mut commands, entity);
+            let at = transform.translation;
+            leave(&mut commands, &mut field, entity, at, figure.as_deref());
         }
     }
 }
 
+/// Everybody this close to the colossus feels its fists.
+const COLOSSUS_SLAM: f32 = 3.1;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::{fx::Fx, roster::Roster};
     use bevy::ecs::system::RunSystemOnce;
     pub(super) fn app() -> App {
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<GameSession>()
-            .init_resource::<CombatPools>()
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .init_resource::<MarketEffects>()
             .init_resource::<SkillRuntime>()
             .init_resource::<PlayerBuild>();
-        app.insert_resource(GameAssets {
-            hero_scenes: default(),
-            enemy_scenes: default(),
-            boss_scenes: default(),
-            adventure_scenes: default(),
-            summon_scenes: default(),
-            projectile_mesh: default(),
-            spirit_mesh: default(),
-            spirit_material: default(),
-            fx_mesh: default(),
-            enemy_material: default(),
-            enemy_materials: default(),
-            elite_material: default(),
-            boss_materials: default(),
-            hero_materials: default(),
-            projectile_material: default(),
-            storm_material: default(),
-        });
         app.world_mut().spawn((Hero, Transform::default()));
         app
     }
@@ -549,33 +563,25 @@ mod tests {
             let mut app = app();
             let entities = app
                 .world_mut()
-                .run_system_once(
-                    move |mut commands: Commands, mut pools: ResMut<CombatPools>| {
-                        let mut entities = Vec::new();
-                        for _ in 0..3 {
-                            for _ in 0..dummy_count {
-                                commands.spawn_empty();
-                            }
-                            let entity = pools
-                                .rent_scene_summon(
-                                    &mut commands,
-                                    SummonVisual::BoneSentry,
-                                    Handle::default(),
-                                    Transform::from_xyz(-12.0, 0.5, 0.0),
-                                )
-                                .unwrap();
-                            commands.entity(entity).insert((
-                                SkillSummon,
-                                BoneSentry {
-                                    attack_remaining: 0.0,
-                                    damage: 20.0,
-                                },
-                            ));
-                            entities.push(entity);
+                .run_system_once(move |mut commands: Commands, mut field: Field| {
+                    let mut entities = Vec::new();
+                    for _ in 0..3 {
+                        for _ in 0..dummy_count {
+                            commands.spawn_empty();
                         }
-                        entities
-                    },
-                )
+                        let at = Vec3::new(-12.0, 0.5, 0.0);
+                        let entity = call(&mut commands, &mut field, 4, 1, at).unwrap();
+                        commands.entity(entity).insert((
+                            SkillSummon,
+                            BoneSentry {
+                                attack_remaining: 0.0,
+                                damage: 20.0,
+                            },
+                        ));
+                        entities.push(entity);
+                    }
+                    entities
+                })
                 .unwrap();
             tick(&mut app, 30.0);
             app.world_mut()
@@ -665,7 +671,7 @@ mod tests {
         );
         assert_eq!(
             app.world().get::<Visibility>(tower),
-            Some(&Visibility::Visible)
+            Some(&Visibility::Inherited)
         );
     }
     #[test]

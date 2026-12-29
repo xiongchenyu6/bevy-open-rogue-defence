@@ -1,25 +1,42 @@
 //! Optional wild leaders own distinct skills and never advance campaign checkpoints.
+use super::bonds::DamageElement;
 use super::bosses::{BossAction, BossActionStage};
 use super::combat::{CombatSet, EnemyArmor, EnemyBreachDamage};
-use super::pooling::{CombatPools, EnemySceneKey};
+use super::content::ENEMIES;
+use super::figures::{Figure, cast};
+use super::fx::{DUST, Fx, Pool, Show};
+use super::road_collision::PARAPET;
+use super::roster::{Field, Rank};
 use super::{
-    Core, DraftState, Enemy, EnemyAttackCue, EnemyAttackKind, GameAssets, GameSession, Hero,
-    HeroVitals, RecruitmentProgress,
+    Core, DraftState, Enemy, EnemyAttackCue, EnemyAttackKind, GameSession, Hero, HeroVitals,
+    RecruitmentProgress,
 };
 use bevy::prelude::*;
 
 pub const ADVENTURE_OFFER_TIMES: [f32; 3] = [180.0, 480.0, 780.0];
+/// The lairs on the far side of the road, a little higher than it.
 pub const ADVENTURE_SITES: [Vec3; 3] = [
-    Vec3::new(-3.0, 0.0, -9.0),
-    Vec3::new(5.0, 0.0, 9.0),
-    Vec3::new(8.0, 0.0, -9.0),
+    Vec3::new(2.2, 0.88, -8.9),
+    Vec3::new(7.3, 0.88, -8.9),
+    Vec3::new(12.4, 0.88, -8.9),
 ];
-pub const ADVENTURE_LEADER_HEIGHT: f32 = 2.7;
+/// Where a leader comes down when it leaps over the parapet.
 pub const ADVENTURE_LANDING_SITES: [Vec3; 3] = [
-    Vec3::new(-3.0, 0.0, -3.5),
-    Vec3::new(5.0, 0.0, 3.5),
-    Vec3::new(8.0, 0.0, -3.5),
+    Vec3::new(2.2, 0.0, -3.0),
+    Vec3::new(7.0, 0.0, -3.0),
+    Vec3::new(10.0, 0.0, -3.0),
 ];
+/// The light of each leader, linear.
+pub(crate) const ADVENTURE_COLOURS: [Vec3; 3] = [
+    Vec3::new(1.0, 0.34, 0.05),
+    Vec3::new(0.24, 0.74, 1.0),
+    Vec3::new(0.52, 0.90, 0.10),
+];
+
+pub(crate) fn leader_look(index: usize) -> &'static cast::Look {
+    cast::look(["embermaw", "tidehorn", "plaguejaw"][index.min(2)])
+}
+
 pub const CAMP_ARRIVAL_SECONDS: f32 = 1.0;
 pub const ADVENTURE_GUARD_VISUALS: [usize; 3] = [0, 3, 9];
 pub const ADVENTURE_BATTLE_SECONDS: f32 = 90.0;
@@ -218,7 +235,6 @@ fn tick_adventure_skills(
     controls: Res<super::skills::SkillRuntime>,
     session: Res<GameSession>,
     hero: Query<&Transform, With<Hero>>,
-    gate: Query<&Transform, With<Core>>,
     mut leaders: Query<(
         Entity,
         &EncounterBoss,
@@ -227,6 +243,7 @@ fn tick_adventure_skills(
         &mut AdventureSkillClock,
     )>,
     mut phase: MessageWriter<AdventurePhaseCue>,
+    mut cues: MessageWriter<EnemyAttackCue>,
 ) {
     if session.paused || session.finished || session.save_active {
         return;
@@ -250,15 +267,7 @@ fn tick_adventure_skills(
                 origin: transform.translation,
             });
         }
-        let mut target = hero.translation;
-        if let Some(gate) = gate.iter().next()
-            && session.core_hp > 0.0
-            && session.gate_revive_remaining <= 0.0
-            && target.x < gate.translation.x
-            && transform.translation.x >= gate.translation.x
-        {
-            target.x = gate.translation.x + 1.9;
-        }
+        let target = hero.translation;
         // Both original clocks keep running through committed actions. A due
         // skill waits for the current recovery instead of replacing it.
         for cooldown in &mut clock.cooldowns {
@@ -293,7 +302,7 @@ fn tick_adventure_skills(
             * if clock.enraged { 0.75 } else { 1.0 };
         clock.winding_up = true;
         clock.action_target = target;
-        spawn_adventure_dangers(
+        let warning = spawn_adventure_dangers(
             &mut commands,
             owner,
             boss.index,
@@ -303,6 +312,17 @@ fn tick_adventure_skills(
             enemy.damage,
             clock.enraged,
         );
+        cues.write(EnemyAttackCue {
+            source: owner,
+            origin: transform.translation,
+            target,
+            kind: if boss.index == 0 && kind == 0 {
+                EnemyAttackKind::Slash
+            } else {
+                EnemyAttackKind::Burst
+            },
+            contact: warning,
+        });
     }
 }
 fn spawn_adventure_dangers(
@@ -314,7 +334,7 @@ fn spawn_adventure_dangers(
     target: Vec3,
     attack: f32,
     enraged: bool,
-) {
+) -> f32 {
     let size = if enraged { 1.2 } else { 1.0 };
     let power = if enraged { 1.35 } else { 1.0 };
     let (shape, warning, active, ratio, physical, freeze, count) = match (index, kind) {
@@ -378,7 +398,7 @@ fn spawn_adventure_dangers(
             0.0,
             1,
         ),
-        _ => return,
+        _ => unreachable!("three leaders with two skills each"),
     };
     commands.entity(owner).insert(BossAction {
         stage: BossActionStage::Windup,
@@ -399,8 +419,6 @@ fn spawn_adventure_dangers(
         };
         commands.spawn((
             Name::new("Adventure skill danger"),
-            Transform::default(),
-            Visibility::default(),
             AdventureDanger {
                 owner,
                 index,
@@ -424,6 +442,7 @@ fn spawn_adventure_dangers(
             },
         ));
     }
+    warning
 }
 fn adventure_contains(danger: &AdventureDanger, point: Vec3) -> bool {
     match danger.shape {
@@ -461,7 +480,6 @@ fn tick_adventure_dangers(
     controls: Res<super::skills::SkillRuntime>,
     mut dangers: Query<(Entity, &mut AdventureDanger)>,
     mut impacts: MessageWriter<AdventureImpactCue>,
-    mut attack_cues: MessageWriter<EnemyAttackCue>,
 ) {
     for (entity, mut danger) in &mut dangers {
         if session.finished
@@ -495,27 +513,17 @@ fn tick_adventure_dangers(
                 });
                 continue;
             }
-            if let Ok((_, Some(mut clock))) = leaders.get_mut(danger.owner) {
-                if clock.winding_up {
-                    clock.winding_up = false;
-                    clock.recovery_remaining = adventure_recovery(danger.index);
-                    commands.entity(danger.owner).insert(BossAction {
-                        stage: BossActionStage::Recovery,
-                        remaining: clock.recovery_remaining,
-                        duration: clock.recovery_remaining,
-                        target: clock.action_target,
-                    });
-                    attack_cues.write(EnemyAttackCue {
-                        source: danger.owner,
-                        origin: danger.origin,
-                        target: clock.action_target,
-                        kind: if danger.index == 0 && danger.kind == 0 {
-                            EnemyAttackKind::Slash
-                        } else {
-                            EnemyAttackKind::Burst
-                        },
-                    });
-                }
+            if let Ok((_, Some(mut clock))) = leaders.get_mut(danger.owner)
+                && clock.winding_up
+            {
+                clock.winding_up = false;
+                clock.recovery_remaining = adventure_recovery(danger.index);
+                commands.entity(danger.owner).insert(BossAction {
+                    stage: BossActionStage::Recovery,
+                    remaining: clock.recovery_remaining,
+                    duration: clock.recovery_remaining,
+                    target: clock.action_target,
+                });
             }
             danger.active = true;
             danger.remaining_secs = danger.active_secs;
@@ -549,12 +557,6 @@ fn tick_adventure_dangers(
             if !danger.hit_hero
                 && let Some(hero) = hero.iter().next()
                 && adventure_contains(&danger, hero.translation)
-                && !gate_protects_adventure_hero(
-                    &session,
-                    gate.iter().next(),
-                    danger.origin,
-                    hero.translation,
-                )
             {
                 let dealt = vitals.take_magical_damage(danger.damage);
                 if dealt > 0.0 {
@@ -569,7 +571,7 @@ fn tick_adventure_dangers(
                 let distance = (gate.translation.x - danger.origin.x) / direction.x;
                 if direction.x.abs() > 0.001 && distance >= 0.0 {
                     let point = danger.origin + direction * distance;
-                    if point.z.abs() <= 5.65 && adventure_contains(&danger, point) {
+                    if point.z.abs() <= PARAPET && adventure_contains(&danger, point) {
                         session.core_hp = (session.core_hp - danger.damage).max(0.0);
                         danger.hit_gate = true;
                     }
@@ -587,7 +589,8 @@ fn tick_adventure_dangers(
                         AdventureDangerShape::Circle { .. } => danger.target,
                         _ => danger.origin,
                     };
-                    let point = Vec3::new(gate.translation.x, 0.0, center.z.clamp(-5.65, 5.65));
+                    let point =
+                        Vec3::new(gate.translation.x, 0.0, center.z.clamp(-PARAPET, PARAPET));
                     if adventure_contains(&danger, point) {
                         session.core_hp = (session.core_hp - danger.damage).max(0.0);
                         if danger.active_secs < 0.5 {
@@ -599,12 +602,6 @@ fn tick_adventure_dangers(
                     && vitals.alive
                     && !danger.hit_hero
                     && adventure_contains(&danger, hero.translation)
-                    && !gate_protects_adventure_hero(
-                        &session,
-                        gate.iter().next(),
-                        danger.origin,
-                        hero.translation,
-                    )
                 {
                     let dealt = if danger.physical {
                         vitals.take_physical_damage(danger.damage)
@@ -625,22 +622,6 @@ fn tick_adventure_dangers(
         }
     }
 }
-fn gate_protects_adventure_hero(
-    session: &GameSession,
-    gate: Option<&Transform>,
-    origin: Vec3,
-    hero: Vec3,
-) -> bool {
-    session.core_hp > 0.0
-        && session.gate_revive_remaining <= 0.0
-        && gate.is_some_and(|gate| {
-            origin.x >= gate.translation.x
-                && hero.x < gate.translation.x
-                && hero.z.abs() <= 5.65
-                && origin.z.abs() <= 5.65
-        })
-}
-
 /// No Enemy component exists in flight, so all real damage/targeting ignores arrivals.
 #[derive(Component)]
 pub struct CampArrival {
@@ -658,12 +639,18 @@ fn advance_arrivals(
     mut commands: Commands,
     time: Res<Time>,
     session: Res<GameSession>,
-    mut arrivals: Query<(Entity, &mut Transform, &mut CampArrival)>,
+    mut fx: ResMut<Fx>,
+    mut arrivals: Query<(
+        Entity,
+        &mut Transform,
+        &mut CampArrival,
+        Option<&mut Figure>,
+    )>,
 ) {
     if session.paused || session.finished || session.save_active {
         return;
     }
-    for (entity, mut transform, mut arrival) in &mut arrivals {
+    for (entity, mut transform, mut arrival, figure) in &mut arrivals {
         arrival.remaining_secs = (arrival.remaining_secs - time.delta_secs()).max(0.0);
         transform.translation = arrival_position(
             arrival.start,
@@ -673,6 +660,19 @@ fn advance_arrivals(
         if arrival.remaining_secs <= 0.0 {
             if let Some(enemy) = arrival.enemy.take() {
                 commands.entity(entity).insert(enemy);
+            }
+            let weight = if arrival.leader { 2.6 } else { 0.9 };
+            fx.ring_of_dust(arrival.end, weight, DUST);
+            fx.rubble(
+                arrival.end,
+                Vec3::Y,
+                (weight * 4.0) as usize,
+                0.2,
+                Vec3::new(0.46, 0.38, 0.30),
+            );
+            if let Some(mut figure) = figure.filter(|_| arrival.leader) {
+                let roar = figure.look.cast;
+                figure.play(roar);
             }
             if arrival.leader {
                 commands
@@ -694,6 +694,8 @@ pub struct AdventureBossState {
     pub completed: u8,
     pub unlocked: u8,
     pub resolved: u8,
+    /// Whose leaders left their lair to fight, whatever came of it.
+    pub(crate) fought: u8,
     boss_defeated: bool,
     pub active_index: u8,
 }
@@ -723,7 +725,8 @@ impl Plugin for EncounterBossesPlugin {
                 )
                     .chain()
                     .after(CombatSet),
-            );
+            )
+            .add_systems(PostUpdate, show_adventure_dangers.in_set(Show));
     }
 }
 fn can_offer(session: &GameSession) -> bool {
@@ -741,7 +744,7 @@ fn tick_adventure(
     guards: Query<(Entity, &EncounterGuard, Option<&Enemy>)>,
     arrivals: Query<(), With<CampArrival>>,
     mut requests: MessageReader<AdventureCampRequest>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
 ) {
     let incoming: Vec<u8> = requests.read().map(|request| request.0).collect();
     for (index, due) in ADVENTURE_OFFER_TIMES.iter().enumerate() {
@@ -761,11 +764,11 @@ fn tick_adventure(
         } else if session.finished
             || (!state.boss_defeated && bosses.get(active).is_err() && !arrivals.contains(active))
         {
-            pools.retire_enemy(&mut commands, active);
+            field.roster.dismiss(&mut commands, active);
             cleanup_battle(&mut commands, active, &dangers);
             for (entity, guard, _) in &guards {
                 if guard.owner == active {
-                    pools.retire_enemy(&mut commands, entity);
+                    field.roster.dismiss(&mut commands, entity);
                 }
             }
             state.active = None;
@@ -776,10 +779,10 @@ fn tick_adventure(
                 cleanup_battle(&mut commands, active, &dangers);
                 for (entity, guard, _) in &guards {
                     if guard.owner == active {
-                        pools.retire_enemy(&mut commands, entity);
+                        field.roster.dismiss(&mut commands, entity);
                     }
                 }
-                pools.retire_enemy(&mut commands, active);
+                field.roster.dismiss(&mut commands, active);
                 state.active = None;
                 state.revision += 1;
             }
@@ -808,8 +811,7 @@ fn choose_adventure(
     mut choices: MessageReader<AdventureBossChoice>,
     mut state: ResMut<AdventureBossState>,
     mut session: ResMut<GameSession>,
-    assets: Option<Res<GameAssets>>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
 ) {
     for choice in choices.read() {
         let Some(index) = state.pending else {
@@ -829,52 +831,28 @@ fn choose_adventure(
             AdventureBossChoice::TakeReward => {
                 session.gold = session.gold.saturating_add(def.small_gold);
                 session.wood = session.wood.saturating_add(def.small_wood);
+                let lair = ADVENTURE_SITES[usize::from(index)];
+                field.fx.loot(lair, def.small_gold, 0, false);
             }
             AdventureBossChoice::Fight => {
-                let Some(assets) = assets.as_deref() else {
-                    continue;
-                };
                 let site = ADVENTURE_SITES[usize::from(index)];
                 let landing = ADVENTURE_LANDING_SITES[usize::from(index)];
-                // Rent all four roots together: exhausted pools leave the offer intact.
-                let transforms = [
-                    Transform::from_translation(site)
-                        .with_scale(Vec3::splat(ADVENTURE_LEADER_HEIGHT)),
-                    Transform::from_translation(site + Vec3::new(1.8, 0.0, -1.3))
-                        .with_scale(Vec3::splat(0.55)),
-                    Transform::from_translation(site + Vec3::new(1.8, 0.0, 0.0))
-                        .with_scale(Vec3::splat(0.55)),
-                    Transform::from_translation(site + Vec3::new(1.8, 0.0, 1.3))
-                        .with_scale(Vec3::splat(0.55)),
-                ];
-                let actors: Vec<_> = transforms
-                    .iter()
-                    .enumerate()
-                    .map(|(unit, transform)| {
-                        if unit == 0 {
-                            (
-                                EnemySceneKey::Adventure(index),
-                                assets.adventure_scenes[usize::from(index)].clone(),
-                                *transform,
-                            )
-                        } else {
-                            (
-                                EnemySceneKey::BossSummon(ADVENTURE_GUARD_VISUALS[unit - 1] as u8),
-                                assets.enemy_scenes[ADVENTURE_GUARD_VISUALS[unit - 1]].clone(),
-                                transform.with_scale(Vec3::splat(0.9 + (unit - 1) as f32 * 0.05)),
-                            )
-                        }
-                    })
-                    .collect();
-                let Some(entities) = pools.rent_enemy_scene_batch(&mut commands, &actors) else {
+                let mut bodies = vec![(leader_look(usize::from(index)), 1.0, site)];
+                for (unit, kind) in ADVENTURE_GUARD_VISUALS.into_iter().enumerate() {
+                    let aside = Vec3::new(1.8, 0.0, unit as f32 * 1.3 - 1.3);
+                    bodies.push((cast::look(ENEMIES[kind].look), 1.0, site + aside));
+                }
+                // All four or none: without room the offer stays.
+                let Some(entities) = field.roster.admit(&mut commands, Rank::Special, &bodies)
+                else {
                     continue;
                 };
                 let entity = entities[0];
                 for (unit, guard) in entities.iter().enumerate().skip(1) {
                     commands.entity(*guard).insert((
                         CampArrival {
-                            start: transforms[unit].translation,
-                            end: landing + transforms[unit].translation - site,
+                            start: bodies[unit].2,
+                            end: landing + (bodies[unit].2 - site).with_y(0.0),
                             remaining_secs: CAMP_ARRIVAL_SECONDS,
                             leader: false,
                             enemy: Some(Enemy {
@@ -892,7 +870,6 @@ fn choose_adventure(
                         EncounterGuard { owner: entity },
                         CampCombatant { center: landing },
                         EnemyArmor(0.0),
-                        Name::new("Adventure camp guard"),
                     ));
                 }
                 commands.entity(entity).insert((
@@ -921,6 +898,7 @@ fn choose_adventure(
                 ));
                 state.active = Some(entity);
                 state.active_index = index;
+                state.fought |= 1 << index;
                 state.boss_defeated = false;
                 state.remaining_secs = ADVENTURE_BATTLE_SECONDS;
             }
@@ -939,6 +917,94 @@ fn cleanup_battle(
     for (entity, danger) in dangers {
         if danger.owner == boss {
             commands.entity(entity).try_despawn();
+        }
+    }
+}
+/// What the leaders' skills look like: red ground first, then what breaks loose, then what stays.
+fn show_adventure_dangers(
+    time: Res<Time>,
+    session: Res<GameSession>,
+    mut fx: ResMut<Fx>,
+    mut impacts: MessageReader<AdventureImpactCue>,
+    dangers: Query<&AdventureDanger>,
+) {
+    let dt = if session.paused {
+        0.0
+    } else {
+        time.delta_secs()
+    };
+    for cue in impacts.read() {
+        let colour = ADVENTURE_COLOURS[usize::from(cue.index.min(2))];
+        let element = [
+            DamageElement::Flame,
+            DamageElement::Frost,
+            DamageElement::Physical,
+        ][usize::from(cue.index.min(2))];
+        match cue.shape {
+            AdventureDangerShape::Circle { radius } => {
+                if cue.index == 0 {
+                    // it falls from the sky
+                    let high = cue.target + Vec3::new(3.0, 8.0, -2.0);
+                    fx.ray(high, cue.target, 0.5, colour, 0.22);
+                }
+                fx.blast(cue.target, radius, element);
+                fx.flare(cue.target + Vec3::Y, radius * 2.0, colour * 1.6, 0.4);
+            }
+            AdventureDangerShape::Cone { range, half_angle } => {
+                let along = (cue.target - cue.origin)
+                    .with_y(0.0)
+                    .normalize_or(Vec3::NEG_X);
+                let turns = half_angle / std::f32::consts::PI;
+                for (i, high) in [0.5, 0.95, 1.4].into_iter().enumerate() {
+                    let reach = range * (0.7 + 0.15 * i as f32);
+                    fx.slash(
+                        cue.origin + Vec3::Y * high,
+                        along,
+                        reach,
+                        turns,
+                        colour,
+                        0.34,
+                    );
+                }
+                for i in 0..6 {
+                    let turn = (i as f32 / 5.0 * 2.0 - 1.0) * half_angle;
+                    let way = Quat::from_rotation_y(turn) * along;
+                    let far = range * fx.between(0.45, 0.9);
+                    fx.flame(cue.origin + way * far, 1.1, colour, 0.6);
+                }
+            }
+            AdventureDangerShape::Wave { .. } => fx.splash(cue.origin, 2.0, colour),
+        }
+    }
+    for danger in &dangers {
+        let colour = ADVENTURE_COLOURS[usize::from(danger.index.min(2))];
+        let along = danger.direction;
+        if !danger.active {
+            let filled = 1.0 - danger.remaining_secs / danger.warning_secs;
+            match danger.shape {
+                AdventureDangerShape::Circle { radius } => {
+                    fx.warn(danger.target, radius, filled);
+                }
+                AdventureDangerShape::Cone { range, half_angle } => {
+                    fx.warn_cone(danger.origin, along, range, half_angle, filled);
+                }
+                AdventureDangerShape::Wave { half_width, length } => {
+                    let to = danger.origin + along * length;
+                    fx.warn_strip(danger.origin, to, half_width, filled);
+                }
+            }
+            continue;
+        }
+        match danger.shape {
+            AdventureDangerShape::Wave { half_width, .. } => {
+                let front = danger.wave_origin + along * danger.distance;
+                fx.surge(front, along, half_width, colour, time.elapsed_secs(), dt);
+            }
+            AdventureDangerShape::Circle { radius } if danger.active_secs > 0.5 => {
+                let left = (danger.remaining_secs / 0.4).min(1.0);
+                fx.pool(danger.target, radius, Pool::Poison, colour, left, dt);
+            }
+            _ => {}
         }
     }
 }
@@ -982,12 +1048,9 @@ pub(crate) fn award_victory(world: &mut World, entity: Entity) {
         .map_or(ADVENTURE_LANDING_SITES[usize::from(index)], |t| {
             t.translation
         });
-    world.spawn(super::reward_feedback::RewardReceipt {
-        position,
-        gold: def.reward_gold,
-        xp: rewarded_xp,
-        important: true,
-    });
+    if let Some(mut fx) = world.get_resource_mut::<Fx>() {
+        fx.loot(position, def.reward_gold, rewarded_xp, true);
+    }
     if let Some(mut relics) = world.get_resource_mut::<super::BasicRelics>() {
         relics.grant(index);
     }
@@ -1019,7 +1082,7 @@ pub(crate) fn reset_run(world: &mut World) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::BossEnemy;
+    use super::super::{BossEnemy, roster::Roster};
     use super::*;
     fn test_app() -> App {
         let mut app = App::new();
@@ -1027,7 +1090,8 @@ mod tests {
             .init_resource::<GameSession>()
             .init_resource::<RecruitmentProgress>()
             .init_resource::<super::super::BasicRelics>()
-            .init_resource::<CombatPools>()
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .init_resource::<AdventureBossState>()
             .init_resource::<super::super::skills::SkillRuntime>()
             .add_message::<AdventureCampRequest>()
@@ -1140,9 +1204,19 @@ mod tests {
         }
     }
     #[test]
-    fn failed_fight_rental_keeps_choice_and_small_reward_pays_once() {
+    fn without_room_the_choice_stays_and_the_small_reward_pays_once() {
+        use bevy::ecs::system::RunSystemOnce;
         let mut app = test_app();
         app.add_systems(Update, choose_adventure);
+        app.world_mut()
+            .run_system_once(|mut commands: Commands, mut field: Field| {
+                let crowd = vec![(cast::look("rift_sapper"), 1.0, Vec3::ZERO); 158];
+                field
+                    .roster
+                    .admit(&mut commands, Rank::Horde, &crowd)
+                    .unwrap();
+            })
+            .unwrap();
         app.world_mut().resource_mut::<AdventureBossState>().pending = Some(0);
         app.world_mut().resource_mut::<GameSession>().paused = true;
         app.world_mut().write_message(AdventureBossChoice::Fight);
@@ -1255,7 +1329,7 @@ mod tests {
         app.world_mut().resource_mut::<GameSession>().paused = false;
         app.world_mut().run_system_once(advance_arrivals).unwrap();
         let midpoint = app.world().get::<Transform>(actor).unwrap().translation;
-        assert!((midpoint.y - 2.8).abs() < 0.001);
+        assert!((midpoint.y - (start.y + end.y) * 0.5 - 2.8).abs() < 0.001);
         assert!((midpoint.z - (start.z + end.z) * 0.5).abs() < 0.001);
         assert!(app.world().get::<Enemy>(actor).is_none());
         assert!(app.world().get::<BossEnemy>(actor).is_none());
@@ -1270,16 +1344,24 @@ mod tests {
         assert!(app.world().get::<AdventureSkillClock>(actor).is_some());
     }
     #[test]
-    fn all_camps_have_three_different_wild_guards_and_a_separate_leader_model() {
+    fn every_leader_is_bigger_than_its_three_different_guards_and_leaps_onto_the_road() {
         assert_eq!(
             std::collections::BTreeSet::from(ADVENTURE_GUARD_VISUALS).len(),
             3
         );
-        assert_eq!(ADVENTURE_LEADER_HEIGHT, 2.7);
+        for index in 0..3 {
+            for guard in ADVENTURE_GUARD_VISUALS {
+                let guard = cast::look(ENEMIES[guard].look);
+                assert!(leader_look(index).tall > guard.tall);
+            }
+        }
         for (site, landing) in ADVENTURE_SITES.iter().zip(ADVENTURE_LANDING_SITES) {
-            assert!(site.z.abs() > 5.65);
-            assert!(landing.z.abs() < 5.65);
-            assert_eq!(site.x, landing.x);
+            assert!(site.z.abs() > PARAPET);
+            assert!(landing.z.abs() < PARAPET);
+            assert!(
+                landing.x <= crate::game::road_collision::HERO_MAX_X,
+                "the hero can get there"
+            );
         }
     }
     fn skill_test_enemy(hp: f32) -> Enemy {

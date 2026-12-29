@@ -210,7 +210,7 @@ class BuildWrapperTests(unittest.TestCase):
             (root / 'src/main.rs').write_text('fn main() {}')
             (root / 'web/index.html').write_text('<html>original</html>')
             (root / 'web/sw.js').write_text('const MANIFEST = /* BUILD_MANIFEST */ null;')
-            (root / 'assets/fonts/rogue_commander_ui.ttf').write_bytes(b'font')
+            (root / 'assets/fonts/text.ttf').write_bytes(b'font')
             (root / 'assets/fonts/OFL.txt').write_text('license')
             (root / 'assets/data/campaign.json').write_text('{"damage":1}')
             commands = {

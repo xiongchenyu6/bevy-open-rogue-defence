@@ -1,5 +1,6 @@
-//! Real zone outputs and pooled banner repairs across finite lifetime steps.
+//! Real zone outputs and banner repairs across finite lifetime steps.
 use super::*;
+use crate::game::fx::Fx;
 use bevy::ecs::system::RunSystemOnce;
 use std::time::Duration;
 
@@ -10,8 +11,9 @@ fn fixture() -> App {
         .init_resource::<PlayerBuild>()
         .init_resource::<HeroVitals>()
         .init_resource::<SelectedHero>()
-        .init_resource::<CombatPools>()
-        .init_resource::<SkillRuntime>();
+        .init_resource::<Fx>()
+        .init_resource::<SkillRuntime>()
+        .add_plugins(crate::game::roster::plugin);
     app.world_mut().resource_mut::<PlayerBuild>().skills[21] = 1;
     {
         let mut session = app.world_mut().resource_mut::<GameSession>();
@@ -70,31 +72,21 @@ fn zone(app: &mut App, kind: ZoneKind, remaining: f32, cooldown: f32) -> Entity 
 
 fn banner(app: &mut App, remaining: f32, cooldown: f32) -> Entity {
     app.world_mut()
-        .run_system_once(
-            move |mut commands: Commands, mut pools: ResMut<CombatPools>| {
-                let entity = pools
-                    .rent_mesh_summon(
-                        &mut commands,
-                        SummonVisual::OathBanner,
-                        Handle::default(),
-                        Handle::default(),
-                        Transform::default(),
-                    )
-                    .unwrap();
-                commands.entity(entity).insert((
-                    SkillSummon,
-                    OathBanner {
-                        remaining,
-                        repair_remaining: cooldown,
-                        damage_reduction: 0.22,
-                        applied: false,
-                        armor_bonus: 0.0,
-                        attack_speed_bonus: 0.0,
-                    },
-                ));
-                entity
-            },
-        )
+        .run_system_once(move |mut commands: Commands, mut field: Field| {
+            let entity = call(&mut commands, &mut field, 21, 1, Vec3::ZERO).unwrap();
+            commands.entity(entity).insert((
+                SkillSummon,
+                OathBanner {
+                    remaining,
+                    repair_remaining: cooldown,
+                    damage_reduction: 0.22,
+                    applied: false,
+                    armor_bonus: 0.0,
+                    attack_speed_bonus: 0.0,
+                },
+            ));
+            entity
+        })
         .unwrap()
 }
 
@@ -148,12 +140,7 @@ fn expiry_outputs_are_independent_of_frame_size() {
             );
 
             assert!(app.world().get::<SkillZone>(zone_entity).is_none());
-            assert!(app.world().get::<OathBanner>(banner_entity).is_none());
-            assert!(app.world().get::<PlayerSummon>(banner_entity).is_none());
-            assert_eq!(
-                app.world().get::<Visibility>(banner_entity),
-                Some(&Visibility::Hidden)
-            );
+            assert!(app.world().get_entity(banner_entity).is_err());
             assert!(
                 (app.world().resource::<PlayerBuild>().attacks_per_second - base_speed).abs()
                     < 0.0001

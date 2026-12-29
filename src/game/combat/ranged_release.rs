@@ -1,4 +1,4 @@
-//! Narrow native Ember/Storm launch candidates; no fusion or melee timing changes.
+//! A shot leaves the weapon when the arm is there, not when the attack is decided.
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -12,66 +12,62 @@ pub(super) struct NativeShot {
     pub bounces: u8,
 }
 
-pub(super) fn release_phase(kind: HeroKind) -> Option<f32> {
+/// When the weapon lets go, as a share of the time from one attack to the next.
+pub(super) fn release_phase(kind: HeroKind) -> f32 {
     match kind {
-        // Authored clip phases (tools/measure_weapon_socket.py): the crossbow
-        // starts its recoil at 0.25 and the staff reaches full extension at 0.33.
-        HeroKind::EmberRanger => Some(0.25),
-        HeroKind::StormSavant => Some(0.33),
-        _ => None,
+        HeroKind::EmberRanger => 0.25,
+        HeroKind::StormSavant => 0.33,
+        _ => 0.30,
     }
 }
 
+/// Height at which the rules move shots. They are drawn at the height of the weapon.
+pub(crate) const LANE_HEIGHT: f32 = 0.25;
+
 #[derive(Component)]
-pub(super) struct PendingRangedShot {
+pub(crate) struct PendingRangedShot {
     hero: Entity,
     shot: NativeShot,
     remaining: f32,
     new: bool,
-    /// The volley's first shot owns its single release cue.
-    cue: bool,
 }
+
 impl PendingRangedShot {
-    pub(super) fn new(hero: Entity, shot: NativeShot, remaining: f32, cue: bool) -> Self {
+    pub(super) fn new(hero: Entity, shot: NativeShot, remaining: f32) -> Self {
         Self {
             hero,
             shot,
             remaining,
             new: true,
-            cue,
+        }
+    }
+
+    pub(crate) fn blow(&self) -> super::super::deeds::Blow {
+        super::super::deeds::Blow {
+            contact: self.remaining.max(0.0),
+            direction: self.shot.direction,
         }
     }
 }
 
-/// Single factory for the existing native projectile path (all native profiles).
-/// This function never commits an attack, rolls RNG, or performs target selection.
+/// Lets a shot fly. This never commits an attack, rolls RNG, or selects a target.
 pub(super) fn emit(
     commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
-    art: Option<&BasicAttackArt>,
     origin: Vec3,
+    figure: Option<&Figure>,
     shot: NativeShot,
-    first_travel: Option<f32>,
-    muzzle: Option<attack_vfx::MuzzleOffset>,
-) -> Option<Entity> {
-    let (mesh, material) = art
-        .map(|art| art.projectile_at_level(shot.kind, shot.level))
-        .unwrap_or_else(|| {
-            (
-                assets.projectile_mesh.clone(),
-                assets.projectile_material.clone(),
-            )
-        });
-    let entity = pools.rent_projectile(
-        commands,
-        mesh,
-        material,
-        Transform::from_translation(origin + Vec3::Y * attack_vfx::PROJECTILE_LANE_HEIGHT)
-            .looking_to(shot.direction, Vec3::Y)
-            .with_scale(Vec3::splat(
-                basic_attacks::basic_attack_visual_tier(shot.level).projectile_scale,
-            )),
+    first_travel: f32,
+) -> Entity {
+    let lane = origin + Vec3::Y * LANE_HEIGHT;
+    let muzzle = missiles::muzzle(figure, origin, shot.direction);
+    let profile = if basic_attacks::weapon(shot.kind) == basic_attacks::BasicWeapon::Crossbow {
+        DamageProfile::PHYSICAL_ATTACK.as_arrow()
+    } else {
+        DamageProfile::PHYSICAL_ATTACK
+    };
+    let grown = 1.0 + 0.015 * shot.level.min(30) as f32;
+    let mut entity = commands.spawn((
+        Transform::from_translation(lane).looking_to(shot.direction, Vec3::Y),
         Projectile {
             velocity: shot.direction * shot.speed,
             damage: shot.damage,
@@ -79,34 +75,16 @@ pub(super) fn emit(
             remaining_hits: shot.pierce,
             lifetime: 1.4,
         },
-    )?;
-    let profile = if basic_attacks::weapon(shot.kind) == basic_attacks::BasicWeapon::Crossbow {
-        DamageProfile::PHYSICAL_ATTACK.as_arrow()
-    } else {
-        DamageProfile::PHYSICAL_ATTACK
-    };
-    commands
-        .entity(entity)
-        .insert((profile, WeaponFlight::new(shot.kind)));
-    if basic_attacks::basic_attack_visual_tier(shot.level).index < 2 {
-        commands
-            .entity(entity)
-            .insert(super::super::skill_lighting::NoGroundProjection);
-    }
+        profile,
+        missiles::of_class(shot.kind)
+            .grown(grown)
+            .leaving(muzzle, lane),
+        ProjectileFirstFrameTravel(first_travel),
+    ));
     if shot.bounces > 0 {
-        commands
-            .entity(entity)
-            .insert(basic_attacks::Ricochet::new(shot.bounces));
+        entity.insert(basic_attacks::Ricochet::new(shot.bounces));
     }
-    if let Some(muzzle) = muzzle {
-        commands.entity(entity).insert(muzzle);
-    }
-    if let Some(seconds) = first_travel {
-        commands
-            .entity(entity)
-            .insert(ProjectileFirstFrameTravel(seconds));
-    }
-    Some(entity)
+    entity.id()
 }
 
 pub(super) fn release_pending(
@@ -115,11 +93,8 @@ pub(super) fn release_pending(
     session: Res<GameSession>,
     vitals: Res<HeroVitals>,
     controls: Res<SkillRuntime>,
-    assets: Option<Res<GameAssets>>,
-    art: Option<Res<BasicAttackArt>>,
-    mut pools: ResMut<CombatPools>,
-    mut cues: Option<ResMut<WeaponCues>>,
-    heroes: Query<&Transform, With<Hero>>,
+    mut fx: ResMut<Fx>,
+    heroes: Query<(&Transform, Option<&Figure>), With<Hero>>,
     mut shots: Query<(Entity, &mut PendingRangedShot)>,
 ) {
     for (entity, mut pending) in &mut shots {
@@ -144,40 +119,22 @@ pub(super) fn release_pending(
         if pending.remaining > 0.0 {
             continue;
         }
-        let Some(assets) = assets.as_deref() else {
-            commands.entity(entity).despawn();
-            continue;
-        };
-        let Ok(hero) = heroes.get(pending.hero) else {
+        let Ok((hero, figure)) = heroes.get(pending.hero) else {
             continue;
         };
         // Only the portion after release travels, including a catch-up launch
         // already due within this update.
         let travel = (-pending.remaining).clamp(0.0, time.delta_secs().max(0.0));
-        let muzzle = attack_vfx::MuzzleOffset::at_release(pending.shot.kind, hero);
-        if pending.cue
-            && let Some(cues) = cues.as_deref_mut()
-        {
-            // The release flash belongs to the frame and place the shot leaves the weapon.
-            cues.release(
-                pending.shot.kind,
-                hero.translation
-                    + Vec3::Y * attack_vfx::PROJECTILE_LANE_HEIGHT
-                    + muzzle.map_or(Vec3::ZERO, |muzzle| muzzle.current()),
-                pending.shot.direction,
-            );
-        }
-        let _ = emit(
-            &mut commands,
-            &mut pools,
-            assets,
-            art.as_deref(),
-            hero.translation,
-            pending.shot,
-            Some(travel),
+        let shot = pending.shot;
+        emit(&mut commands, hero.translation, figure, shot, travel);
+        let muzzle = missiles::muzzle(figure, hero.translation, shot.direction);
+        fx.flash(
             muzzle,
+            shot.direction,
+            0.55,
+            missiles::of_class(shot.kind).colour(),
+            0.9,
         );
-        // Current pool always leases either a visible or logic-only carrier.
         commands.entity(entity).despawn();
     }
 }

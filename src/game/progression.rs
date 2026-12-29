@@ -92,34 +92,6 @@ const FIRST_FREE_BOND_AT: f32 = 12.0;
 const FIRST_AUTO_BOND_AT: f32 = 18.0;
 const EPIC_SKILL_UNLOCK_AT: f32 = 12.0 * 60.0;
 const FREE_SKILL_LEVELS: [u32; 5] = [5, 10, 15, 20, 25];
-/// Controlled native layout probe using the same renderer and real localized catalog.
-#[cfg(any(debug_assertions, feature = "dev-tools"))]
-pub fn capture_open_draft(world: &mut World, choices: Vec<DraftChoice>) {
-    use bevy::ecs::system::RunSystemOnce;
-    world
-        .run_system_once(
-            move |mut commands: Commands,
-                  mut draft: ResMut<DraftState>,
-                  mut session: ResMut<GameSession>,
-                  mut economy: ResMut<SkillEconomy>,
-                  language: Res<GameLanguage>| {
-                if let Some(root) = draft.root.take() {
-                    commands.entity(root).despawn();
-                }
-                draft.choices = choices.clone();
-                economy.pending_payment = Some(SkillDrawPayment::Free);
-                session.paused = true;
-                spawn_draft_ui(
-                    &mut commands,
-                    &mut draft,
-                    DraftKind::Skill,
-                    session.skill_rerolls,
-                    *language,
-                );
-            },
-        )
-        .unwrap();
-}
 
 #[cfg(test)]
 #[path = "progression/draft_touch_tests.rs"]

@@ -1,11 +1,15 @@
 //! Presentation-only readiness: installed explicitly by the windowed entry point.
 //! Recruitment owns its pause; this gate never changes the session pause flag.
-use super::{GameAssets, GameLanguage, HeroKind, HeroVisual, RunSeed, SelectedHero};
+use super::{GameLanguage, HeroKind, RunSeed, SelectedHero};
 use bevy::{
     asset::{LoadState, RecursiveDependencyLoadState, UntypedAssetId},
     prelude::*,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+/// Files without which no battle may begin, by who needs them.
+#[derive(Resource, Default)]
+pub struct Needed(pub HashMap<&'static str, Vec<UntypedHandle>>);
 
 #[derive(Resource, Default)]
 pub struct AssetReadiness {
@@ -38,6 +42,7 @@ pub struct AssetReadinessPlugin;
 impl Plugin for AssetReadinessPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AssetReadiness>()
+            .init_resource::<Needed>()
             .add_systems(
                 PreUpdate,
                 (track_failures, retry, inspect)
@@ -136,7 +141,7 @@ fn failed(server: &AssetServer, id: UntypedAssetId) -> bool {
 }
 fn inspect(
     server: Res<AssetServer>,
-    assets: Option<Res<GameAssets>>,
+    needed: Res<Needed>,
     art: Option<Res<super::hero::draft::DraftArt>>,
     market_art: Option<Res<super::market::MarketArt>>,
     audio: Option<Res<super::audio::GameAudio>>,
@@ -144,7 +149,6 @@ fn inspect(
     seed: Res<RunSeed>,
     selected: Res<SelectedHero>,
     buttons: Query<&super::hero::HeroChoiceButton>,
-    environment: Query<(&WorldAssetRoot, Option<&Visibility>), Without<HeroVisual>>,
     mut gate: ResMut<AssetReadiness>,
 ) {
     let mut heroes: Vec<_> = buttons.iter().map(|button| button.kind()).collect();
@@ -159,23 +163,12 @@ fn inspect(
             super::hero::initial_offer_kinds(seed.0)
         };
     }
-    let (Some(assets), Some(art), Some(font)) = (assets, art, font) else {
+    let (Some(art), Some(font)) = (art, font) else {
         gate.ready = false;
         return;
     };
-    let mut ids = HashSet::new();
-    // Any hero, summon or boss may appear during this expedition. Preparing only
-    // recruitment cards would allow later encounters to start with missing art.
-    for scene in assets
-        .hero_scenes
-        .iter()
-        .chain(&assets.enemy_scenes)
-        .chain(&assets.boss_scenes)
-        .chain(&assets.adventure_scenes)
-        .chain(&assets.summon_scenes)
-    {
-        ids.insert(scene.id().untyped());
-    }
+    // Anybody may appear during the expedition, so everybody has to be there.
+    let mut ids: HashSet<_> = needed.0.values().flatten().map(|file| file.id()).collect();
     for portrait in &art.portraits {
         ids.insert(portrait.id().untyped());
     }
@@ -191,12 +184,7 @@ fn inspect(
         gate.ready = false;
         return;
     }
-    ids.insert(font.0.id().untyped());
-    for (root, visibility) in &environment {
-        if visibility != Some(&Visibility::Hidden) {
-            ids.insert(root.0.id().untyped());
-        }
-    }
+    ids.extend([&font.text, &font.title].map(|face| face.id().untyped()));
     gate.heroes = heroes;
     gate.required = ids.into_iter().collect();
     gate.total = gate.required.len();
@@ -237,7 +225,7 @@ fn draw(
     }
     let font_ready = font
         .as_ref()
-        .is_some_and(|font| server.is_loaded_with_dependencies(font.0.id()));
+        .is_some_and(|font| server.is_loaded_with_dependencies(font.text.id()));
     let signature = (
         gate.loaded,
         gate.total,
@@ -332,7 +320,7 @@ fn loading_text(
         ..default()
     };
     if ready && let Some(font) = font {
-        text_font.font = font.0.clone().into();
+        text_font.font = font.text.clone().into();
     }
     parent.spawn((
         LoadingFallback,

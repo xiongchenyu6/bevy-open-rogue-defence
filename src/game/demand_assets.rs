@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn menu_assets_are_available_without_releasing_combat_reads() {
         for path in [
-            "fonts/rogue_commander_ui.ttf",
+            "fonts/text.ttf",
             "ui/icons/castle.png",
             "ui/controls/settings.png",
             "data/campaign.json",

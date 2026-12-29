@@ -1,19 +1,16 @@
 use super::*;
 
-/// Absolute root scale: pooled summons and live upgrades share the same baseline.
-/// Larger creatures grow less so their silhouettes remain readable in a crowd.
-pub(super) fn summon_scale(skill: usize, rank: u8) -> Vec3 {
-    let (base, growth) = match skill {
-        4 => (Vec3::splat(0.7), 0.20),
-        5 => (Vec3::splat(0.82), 0.13),
-        16 | 17 => (Vec3::splat(0.82), 0.15),
-        21 => (Vec3::new(0.32, 1.9, 0.32), 0.12),
-        26 => (Vec3::splat(0.9), 0.12),
-        27 => (Vec3::splat(0.92), 0.15),
-        29 => (Vec3::splat(0.78), 0.13),
-        _ => return Vec3::ONE,
+/// How big somebody is who was called at this rank; 1 at rank one, which is the size of his look.
+/// The larger ones grow less so that a crowd stays readable.
+pub(crate) fn summon_size(skill: usize, rank: u8) -> f32 {
+    let growth = match skill {
+        4 => 0.20,
+        5 | 29 => 0.13,
+        16 | 17 | 27 => 0.15,
+        21 | 26 => 0.12,
+        _ => return 1.0,
     };
-    base * (1.0 + f32::from(rank.clamp(1, 5) - 1) * growth)
+    1.0 + f32::from(rank.clamp(1, 5) - 1) * growth
 }
 
 // Fixed defense formation keeps the growing skeletons clear of the starting hero.
@@ -33,7 +30,7 @@ pub(super) fn update_summon_growth(
     runtime: Res<SkillRuntime>,
     mut summons: Query<
         (
-            &mut Transform,
+            &mut Figure,
             Option<&mut BoneSentry>,
             Option<&SpiritHound>,
             Option<&TideElemental>,
@@ -50,7 +47,7 @@ pub(super) fn update_summon_growth(
         return;
     }
     let blend = 1.0 - (-8.0 * time.delta_secs()).exp();
-    for (mut transform, bone, hound, tide, turret, banner, wyrm, colossus) in &mut summons {
+    for (mut figure, bone, hound, tide, turret, banner, wyrm, colossus) in &mut summons {
         let skill = if let Some(mut bone) = bone {
             let rank = build.skills[4];
             if rank > 0 {
@@ -82,8 +79,8 @@ pub(super) fn update_summon_growth(
         } else {
             1.2 + f32::from(tier) * 0.25
         };
-        let target = summon_scale(skill, build.skills[skill]) * growth;
-        transform.scale = transform.scale.lerp(target, blend);
+        let tall = figure.look.tall * summon_size(skill, build.skills[skill]) * growth;
+        figure.tall += (tall - figure.tall) * blend;
     }
 }
 
@@ -97,6 +94,12 @@ mod tests {
             .resource_mut::<Time>()
             .advance_by(Duration::from_secs_f32(0.1));
         app.update();
+    }
+
+    fn figure(name: &str, size: f32) -> Figure {
+        let mut figure = Figure::new(cast::look(name));
+        figure.tall *= size;
+        figure
     }
 
     #[test]
@@ -122,7 +125,7 @@ mod tests {
                     attack_remaining: 0.73,
                     damage: 24.0,
                 },
-                Transform::from_scale(summon_scale(4, 1)),
+                figure("bone_sentry", 1.0),
             ))
             .id();
         // Published formula: base 18 + 11 per rank + 25% inherited summon power.
@@ -171,37 +174,39 @@ mod tests {
                     attack_remaining: 0.0,
                     damage: 1.0,
                 },
-                Transform::from_translation(location).with_scale(summon_scale(4, 1)),
+                Transform::from_translation(location),
+                figure("bone_sentry", 1.0),
             ))
             .id();
+        let size = |app: &App| {
+            let figure = app.world().get::<Figure>(entity).unwrap();
+            figure.tall / figure.look.tall
+        };
         app.world_mut().resource_mut::<PlayerBuild>().skills[4] = 5;
         advance(&mut app);
-        let scale = app.world().get::<Transform>(entity).unwrap().scale.x;
-        assert!(scale > 0.7 && scale < 1.26);
+        assert!(size(&app) > 1.0 && size(&app) < 1.8);
         for _ in 0..30 {
             advance(&mut app);
         }
-        let transform = app.world().get::<Transform>(entity).unwrap();
-        assert!((transform.scale.x - 1.26).abs() < 0.0001);
-        assert_eq!(transform.translation, location);
+        assert!((size(&app) - 1.8).abs() < 0.0001);
+        assert_eq!(
+            app.world().get::<Transform>(entity).unwrap().translation,
+            location
+        );
         app.world_mut().resource_mut::<GameSession>().paused = true;
         app.world_mut().resource_mut::<PlayerBuild>().skills[4] = 1;
         advance(&mut app);
-        assert!((app.world().get::<Transform>(entity).unwrap().scale.x - 1.26).abs() < 0.0001);
+        assert!((size(&app) - 1.8).abs() < 0.0001);
     }
 
     #[test]
     fn each_summon_grows_at_every_rank_and_fate_uses_its_own_skill() {
         for skill in [4, 5, 16, 17, 21, 26, 27, 29] {
             for rank in 2..=5 {
-                assert!(
-                    summon_scale(skill, rank)
-                        .cmpgt(summon_scale(skill, rank - 1))
-                        .all()
-                );
+                assert!(summon_size(skill, rank) > summon_size(skill, rank - 1));
             }
-            assert_eq!(summon_scale(skill, 0), summon_scale(skill, 1));
-            assert_eq!(summon_scale(skill, 255), summon_scale(skill, 5));
+            assert_eq!(summon_size(skill, 0), 1.0);
+            assert_eq!(summon_size(skill, 255), summon_size(skill, 5));
         }
         let mut app = App::new();
         app.init_resource::<Time>()
@@ -222,30 +227,13 @@ mod tests {
                     attack_remaining: 0.0,
                     damage: 1.0,
                 },
-                Transform::from_scale(summon_scale(29, 5)),
+                figure("spirit_hound", summon_size(29, 5)),
             ))
             .id();
+        let grown = app.world().get::<Figure>(entity).unwrap().tall;
         for _ in 0..10 {
             advance(&mut app);
         }
-        assert_eq!(
-            app.world().get::<Transform>(entity).unwrap().scale,
-            summon_scale(29, 5)
-        );
-        // A recycled hound overwrites its source and absolute transform on rent.
-        app.world_mut().entity_mut(entity).insert((
-            SpiritHound {
-                source_skill: 5,
-                remaining: 10.0,
-                attack_remaining: 0.0,
-                damage: 1.0,
-            },
-            Transform::from_scale(summon_scale(5, 1)),
-        ));
-        advance(&mut app);
-        assert_eq!(
-            app.world().get::<Transform>(entity).unwrap().scale,
-            summon_scale(5, 1)
-        );
+        assert_eq!(app.world().get::<Figure>(entity).unwrap().tall, grown);
     }
 }

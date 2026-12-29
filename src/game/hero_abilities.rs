@@ -6,17 +6,17 @@ use super::bonds::{DamageClass, DamageElement, DamageProfile, summon_cap};
 use super::combat::CombatSet;
 use super::combat::EliteAffix;
 use super::content::HEROES;
+use super::fx::{Film, Fx, Mote, Shape, Show, hot};
 use super::market::MarketEffects;
-use super::pooling::{CombatPools, SummonVisual};
-use super::ultimate_vfx::{UltimateCues, UltimatePhase};
+use super::missiles;
+use super::roster::Field;
 use super::{
-    ActiveSkill, BossEnemy, Core, Enemy, GameAssets, GameSession, Hero, HeroIdentity, HeroKind,
-    HeroVitals, ImpactFx, MoveIntent, PlayerBuild, PlayerSummon, Projectile, SelectedHero,
+    ActiveSkill, BossEnemy, Core, Enemy, GameSession, Hero, HeroIdentity, HeroKind, HeroVitals,
+    MoveIntent, PlayerBuild, Projectile, SelectedHero,
 };
 
-#[cfg(any(debug_assertions, feature = "dev-tools"))]
-pub mod capture;
-#[path = "hero_abilities/ultimates.rs"]
+mod show;
+pub(crate) use show::UltimateCues;
 mod ultimates;
 #[cfg(test)]
 use ultimates::automatic_ultimate_useful;
@@ -29,6 +29,7 @@ impl Plugin for HeroAbilitiesPlugin {
         app.init_resource::<HeroAbilityRuntime>()
             .init_resource::<HeroAttackSpeedModifier>()
             .init_resource::<BasicAttackCounter>()
+            .init_resource::<UltimateCues>()
             .add_systems(PostStartup, attach_default_identity)
             .add_systems(PreUpdate, tick_inherited_cooldowns)
             .add_systems(
@@ -56,7 +57,8 @@ impl Plugin for HeroAbilitiesPlugin {
                     observe_ultimate_cast,
                 )
                     .chain(),
-            );
+            )
+            .add_systems(PostUpdate, show_spirits.in_set(Show));
     }
 }
 
@@ -381,13 +383,12 @@ fn observe_basic_attack_passives(
     selected: Res<SelectedHero>,
     vitals: Res<HeroVitals>,
     attacks: Res<BasicAttackCounter>,
-    assets: Option<Res<GameAssets>>,
     build: Res<PlayerBuild>,
     mut attack_speed: ResMut<HeroAttackSpeedModifier>,
     hero: Query<&Transform, With<Hero>>,
     enemies: Query<(&Transform, Option<&BossEnemy>), With<Enemy>>,
     mut runtime: ResMut<HeroAbilityRuntime>,
-    mut pools: ResMut<CombatPools>,
+    mut fx: ResMut<Fx>,
 ) {
     let basic_attacks = attacks.0.wrapping_sub(runtime.last_basic_attacks);
     runtime.last_basic_attacks = attacks.0;
@@ -404,17 +405,9 @@ fn observe_basic_attack_passives(
                 runtime.ember_decay_timer = 0.0;
                 attack_speed.0 = ember_attack_speed_multiplier(runtime.ember_stacks);
                 if ember_stack_feedback(vitals.level, previous_stacks, runtime.ember_stacks)
-                    && let (Some(assets), Ok(hero)) = (assets.as_deref(), hero.single())
+                    && let Ok(hero) = hero.single()
                 {
-                    spawn_ability_fx(
-                        &mut commands,
-                        &mut pools,
-                        assets,
-                        HeroKind::EmberRanger,
-                        hero.translation,
-                        0.7 + runtime.ember_stacks as f32 * 0.04,
-                        0.18,
-                    );
+                    show::sign(&mut fx, kind, hero.translation);
                 }
             }
             HeroKind::VoidReaper => {
@@ -422,8 +415,7 @@ fn observe_basic_attack_passives(
                 runtime.void_attack_signals = runtime.void_attack_signals.saturating_add(gained);
                 while runtime.void_attack_signals >= 5 {
                     runtime.void_attack_signals -= 5;
-                    let (Some(assets), Ok(hero), Some(target)) = (
-                        assets.as_deref(),
+                    let (Ok(hero), Some(target)) = (
                         hero.single(),
                         preferred_target(hero.single().ok(), &enemies),
                     ) else {
@@ -431,8 +423,6 @@ fn observe_basic_attack_passives(
                     };
                     spawn_projectile_fan(
                         &mut commands,
-                        &mut pools,
-                        assets,
                         HeroKind::VoidReaper,
                         hero.translation,
                         target,
@@ -451,7 +441,6 @@ fn observe_projectile_passives(
     mut commands: Commands,
     selected: Res<SelectedHero>,
     vitals: Res<HeroVitals>,
-    assets: Option<Res<GameAssets>>,
     build: Res<PlayerBuild>,
     hero: Query<&Transform, With<Hero>>,
     enemies: Query<(&Transform, Option<&BossEnemy>), With<Enemy>>,
@@ -460,7 +449,7 @@ fn observe_projectile_passives(
         (Added<Projectile>, Without<AbilityGenerated>),
     >,
     mut runtime: ResMut<HeroAbilityRuntime>,
-    mut pools: ResMut<CombatPools>,
+    mut fx: ResMut<Fx>,
 ) {
     if !vitals.can_act() {
         return;
@@ -487,8 +476,7 @@ fn observe_projectile_passives(
                 if due == 0 {
                     continue;
                 }
-                let (Some(assets), Ok(hero), Some(target)) = (
-                    assets.as_deref(),
+                let (Ok(hero), Some(target)) = (
                     hero.single(),
                     preferred_target(hero.single().ok(), &enemies),
                 ) else {
@@ -497,8 +485,6 @@ fn observe_projectile_passives(
                 for _ in 0..due {
                     spawn_projectile_fan(
                         &mut commands,
-                        &mut pools,
-                        assets,
                         HeroKind::StormSavant,
                         hero.translation,
                         target,
@@ -506,15 +492,7 @@ fn observe_projectile_passives(
                         build.attack_damage * 0.4,
                         &build,
                     );
-                    spawn_ability_fx(
-                        &mut commands,
-                        &mut pools,
-                        assets,
-                        HeroKind::StormSavant,
-                        target,
-                        1.4,
-                        0.26,
-                    );
+                    show::sign(&mut fx, kind, target);
                 }
             }
             HeroKind::FrostOracle => {
@@ -525,17 +503,13 @@ fn observe_projectile_passives(
                 if due == 0 {
                     continue;
                 }
-                let (Some(assets), Some(target)) = (
-                    assets.as_deref(),
-                    preferred_target(hero.single().ok(), &enemies),
-                ) else {
+                let Some(target) = preferred_target(hero.single().ok(), &enemies) else {
                     continue;
                 };
                 for _ in 0..due {
                     spawn_damage_zone(
                         &mut commands,
-                        &mut pools,
-                        assets,
+                        &mut fx,
                         HeroKind::FrostOracle,
                         target,
                         build.attack_damage * 0.55,
@@ -553,17 +527,15 @@ fn maintain_passive_state(
     time: Res<Time>,
     selected: Res<SelectedHero>,
     mut vitals: ResMut<HeroVitals>,
-    assets: Option<Res<GameAssets>>,
     intent: Res<MoveIntent>,
     mut session: ResMut<GameSession>,
     mut attack_speed: ResMut<HeroAttackSpeedModifier>,
     hero: Query<&Transform, With<Hero>>,
     core: Query<&Transform, (With<Core>, Without<Hero>)>,
     passive_spirits: Query<Entity, With<PassiveSpirit>>,
-    player_summons: Query<(), With<PlayerSummon>>,
     market_effects: Res<MarketEffects>,
     mut runtime: ResMut<HeroAbilityRuntime>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
 ) {
     let gained = session.total_kills.saturating_sub(runtime.last_total_kills);
     for kind in runtime.kinds(selected.kind) {
@@ -613,37 +585,26 @@ fn maintain_passive_state(
                     .is_some_and(|(hero, core)| hero.translation.distance(core.translation) <= 8.0);
                 if in_guard_range && loss > 0.0 {
                     session.heal_gate(stone_guard_refund(loss) * ability_scale);
-                }
-                if in_guard_range && runtime.passive_timer[kind.index()] <= 0.0 {
-                    if let (Some(assets), Ok(core)) = (assets.as_deref(), core.single()) {
-                        spawn_ability_fx(
-                            &mut commands,
-                            &mut pools,
-                            assets,
-                            HeroKind::StoneWarden,
-                            core.translation,
-                            2.3,
-                            0.38,
-                        );
+                    // shown now and then, or it would never stop
+                    if runtime.passive_timer[kind.index()] <= 0.0
+                        && let Ok(core) = core.single()
+                    {
+                        show::sign(&mut field.fx, kind, core.translation);
+                        runtime.passive_timer[kind.index()] = 2.4;
                     }
-                    runtime.passive_timer[kind.index()] = 2.4;
                 }
             }
             HeroKind::SpiritKeeper => {
                 if passive_spirits.is_empty()
                     && player_summon_slots(
-                        player_summons
-                            .iter()
-                            .count()
-                            .max(pools.summon_active_count()),
+                        field.roster.summons(),
                         market_effects.summon_cap_bonus(),
                     ) > 0
-                    && let (Some(assets), Ok(hero)) = (assets.as_deref(), hero.single())
+                    && let Ok(hero) = hero.single()
                 {
                     spawn_spirit(
                         &mut commands,
-                        &mut pools,
-                        assets,
+                        &mut field,
                         hero.translation,
                         0.0,
                         1.35,
@@ -660,16 +621,8 @@ fn maintain_passive_state(
                         .gold
                         .saturating_add((18.0 * ability_scale).round() as u32);
                     session.wood = session.wood.saturating_add((ability_scale).ceil() as u32);
-                    if let (Some(assets), Ok(hero)) = (assets.as_deref(), hero.single()) {
-                        spawn_ability_fx(
-                            &mut commands,
-                            &mut pools,
-                            assets,
-                            HeroKind::StarWagerer,
-                            hero.translation,
-                            1.5,
-                            0.3,
-                        );
+                    if let Ok(hero) = hero.single() {
+                        show::sign(&mut field.fx, kind, hero.translation);
                     }
                 }
             }
@@ -679,16 +632,8 @@ fn maintain_passive_state(
                     vitals.health = (vitals.health
                         + iron_berserker_kill_heal(vitals.max_health) * ability_scale)
                         .min(vitals.max_health);
-                    if let (Some(assets), Ok(hero)) = (assets.as_deref(), hero.single()) {
-                        spawn_ability_fx(
-                            &mut commands,
-                            &mut pools,
-                            assets,
-                            HeroKind::IronBerserker,
-                            hero.translation,
-                            1.8,
-                            0.32,
-                        );
+                    if let Ok(hero) = hero.single() {
+                        show::sign(&mut field.fx, kind, hero.translation);
                     }
                 }
             }
@@ -709,16 +654,8 @@ fn maintain_passive_state(
                 if runtime.passive_timer[kind.index()] >= 6.0 {
                     session.heal_gate(12.0 * ability_scale);
                     runtime.passive_timer[kind.index()] -= 6.0;
-                    if let (Some(assets), Ok(core)) = (assets.as_deref(), core.single()) {
-                        spawn_ability_fx(
-                            &mut commands,
-                            &mut pools,
-                            assets,
-                            HeroKind::GroveArtificer,
-                            core.translation,
-                            2.0,
-                            0.38,
-                        );
+                    if let Ok(core) = core.single() {
+                        show::sign(&mut field.fx, kind, core.translation);
                     }
                 }
             }
@@ -726,16 +663,8 @@ fn maintain_passive_state(
                 while runtime.hero_kill_progress[kind.index()] >= 10 {
                     runtime.hero_kill_progress[kind.index()] -= 10;
                     session.heal_gate(24.0 * ability_scale);
-                    if let (Some(assets), Ok(core)) = (assets.as_deref(), core.single()) {
-                        spawn_ability_fx(
-                            &mut commands,
-                            &mut pools,
-                            assets,
-                            HeroKind::SolarVanguard,
-                            core.translation,
-                            2.2,
-                            0.4,
-                        );
+                    if let Ok(core) = core.single() {
+                        show::sign(&mut field.fx, kind, core.translation);
                     }
                 }
             }
@@ -755,7 +684,6 @@ fn tick_tide_passive(
     vitals: Res<HeroVitals>,
     session: Res<GameSession>,
     build: Res<PlayerBuild>,
-    assets: Option<Res<GameAssets>>,
     hero: Query<&Transform, With<Hero>>,
     mut enemies: ParamSet<(
         Query<(Entity, &Transform), With<Enemy>>,
@@ -771,7 +699,7 @@ fn tick_tide_passive(
         >,
     )>,
     mut runtime: ResMut<HeroAbilityRuntime>,
-    mut pools: ResMut<CombatPools>,
+    mut fx: ResMut<Fx>,
 ) {
     if !runtime.has(selected.kind, HeroKind::TideWalker)
         || session.paused
@@ -815,30 +743,17 @@ fn tick_tide_passive(
             if boss.is_some() { 1.0 } else { 1.2 },
         ));
         commands.entity(target).remove::<WetMark>();
-        if let Some(assets) = assets.as_deref() {
-            spawn_damage_zone(
-                &mut commands,
-                &mut pools,
-                assets,
-                HeroKind::TideWalker,
-                position,
-                build.attack_damage * 0.55,
-                2.1,
-            );
-        }
+        spawn_damage_zone(
+            &mut commands,
+            &mut fx,
+            HeroKind::TideWalker,
+            position,
+            build.attack_damage * 0.55,
+            2.1,
+        );
     } else {
         commands.entity(target).insert(WetMark { remaining: 6.0 });
-        if let Some(assets) = assets.as_deref() {
-            spawn_ability_fx(
-                &mut commands,
-                &mut pools,
-                assets,
-                HeroKind::TideWalker,
-                position,
-                1.4,
-                0.3,
-            );
-        }
+        show::sign(&mut fx, HeroKind::TideWalker, position);
     }
 }
 
@@ -846,13 +761,13 @@ fn cleanup_spirit_summons(
     mut commands: Commands,
     session: Res<GameSession>,
     spirits: Query<Entity, With<SpiritOrbit>>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
 ) {
     if !session.finished {
         return;
     }
     for entity in &spirits {
-        pools.retire_summon(&mut commands, entity);
+        field.roster.dismiss(&mut commands, entity);
     }
 }
 
@@ -861,7 +776,6 @@ fn update_spirit_companions(
     time: Res<Time>,
     session: Res<GameSession>,
     build: Res<PlayerBuild>,
-    assets: Option<Res<GameAssets>>,
     enemies: Query<(&Enemy, &Transform, Option<&EliteAffix>), Without<SpiritOrbit>>,
     mut spirits: Query<
         (
@@ -872,27 +786,24 @@ fn update_spirit_companions(
         ),
         Without<Hero>,
     >,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
 ) {
     if session.paused || session.finished {
         return;
     }
-    let Some(assets) = assets.as_deref() else {
-        return;
-    };
 
     for (entity, mut transform, mut spirit, slot) in &mut spirits {
         if let Some(remaining) = &mut spirit.remaining {
             *remaining -= time.delta_secs();
             if *remaining <= 0.0 {
-                pools.retire_summon(&mut commands, entity);
+                field.roster.dismiss(&mut commands, entity);
                 continue;
             }
         }
         spirit.angle = (spirit.angle + time.delta_secs() * 1.7) % std::f32::consts::TAU;
         // Float vertically, but pursuit owns horizontal movement. The old
         // orbital radius now sets a readable ranged engagement distance.
-        transform.translation.y = 0.75 + (spirit.angle * 2.).sin() * 0.16;
+        transform.translation.y = 1.25 + (spirit.angle * 2.).sin() * 0.16;
         spirit.shot_timer = (spirit.shot_timer - time.delta_secs()).max(0.);
         let target = enemies
             .iter()
@@ -923,8 +834,6 @@ fn update_spirit_companions(
         {
             spawn_projectile_fan(
                 &mut commands,
-                &mut pools,
-                assets,
                 HeroKind::SpiritKeeper,
                 transform.translation,
                 target,
@@ -960,11 +869,8 @@ fn preferred_target(
         .map(|(position, _, _)| position)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn spawn_projectile_fan(
     commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
     kind: HeroKind,
     origin: Vec3,
     target: Vec3,
@@ -973,131 +879,72 @@ fn spawn_projectile_fan(
     build: &PlayerBuild,
 ) {
     let damage = scaled_hero_ability_damage(kind, damage);
-    let direction = (target - origin).normalize_or_zero();
-    for shot in 0..count.max(1) {
-        let offset = shot as f32 - (count.max(1) as f32 - 1.0) * 0.5;
-        let shot_direction = Quat::from_rotation_y(offset * 0.115) * direction;
-        let soul = kind == HeroKind::SpiritKeeper;
-        let Some(entity) = pools.rent_projectile(
-            commands,
-            if soul {
-                assets.spirit_mesh.clone()
-            } else {
-                assets.projectile_mesh.clone()
-            },
-            if soul {
-                assets.spirit_material.clone()
-            } else {
-                assets.hero_materials[kind.index()].clone()
-            },
-            Transform::from_translation(origin + Vec3::Y * 0.35)
-                .with_rotation(if soul && shot_direction.length_squared() > 0.5 {
-                    Quat::from_rotation_arc(Vec3::NEG_Z, shot_direction)
-                } else {
-                    Quat::IDENTITY
-                })
-                .with_scale(Vec3::splat(if soul {
-                    0.24
-                } else if count > 1 {
-                    0.9
-                } else {
-                    1.25
-                })),
+    let direction = (target - origin).with_y(0.0).normalize_or_zero();
+    let count = count.max(1);
+    // spirits shoot from where they float, everybody else from the hand
+    let lane = origin.with_y(0.35);
+    let muzzle = lane.with_y(origin.y.max(1.2)) + direction * 0.5;
+    for shot in 0..count {
+        let offset = shot as f32 - (count as f32 - 1.0) * 0.5;
+        let way = Quat::from_rotation_y(offset * 0.115) * direction;
+        commands.spawn((
+            Transform::from_translation(lane).looking_to(way, Vec3::Y),
             Projectile {
-                velocity: shot_direction * build.projectile_speed * 1.05,
+                velocity: way * build.projectile_speed * 1.05,
                 damage,
                 radius: 0.55,
                 remaining_hits: build.pierce,
                 lifetime: 2.0,
             },
-        ) else {
-            break;
-        };
-        commands
-            .entity(entity)
-            .insert((AbilityGenerated, ability_damage_profile(kind)));
-        if soul {
-            commands
-                .entity(entity)
-                .insert(super::skill_lighting::NoGroundProjection);
-        }
+            missiles::of_class(kind)
+                .grown(if count > 1 { 0.8 } else { 1.0 })
+                .leaving(muzzle, lane),
+            AbilityGenerated,
+            ability_damage_profile(kind),
+        ));
     }
 }
 
 fn spawn_damage_zone(
     commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
+    fx: &mut Fx,
     kind: HeroKind,
     center: Vec3,
     damage: f32,
     radius: f32,
 ) {
-    spawn_ultimate_zone(commands, pools, assets, kind, center, damage, radius);
-    spawn_ability_fx(commands, pools, assets, kind, center, radius, 0.38);
+    spawn_ultimate_zone(commands, kind, center, damage, radius);
+    show::burst(fx, kind, center, radius);
 }
 
 fn spawn_ultimate_zone(
     commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
     kind: HeroKind,
     center: Vec3,
     damage: f32,
     radius: f32,
 ) {
-    let damage = scaled_hero_ability_damage(kind, damage);
-    let Some(entity) = pools.rent_projectile(
-        commands,
-        assets.projectile_mesh.clone(),
-        assets.hero_materials[kind.index()].clone(),
-        Transform::from_translation(center + Vec3::Y * 0.18).with_scale(Vec3::splat(0.35)),
+    commands.spawn((
+        Transform::from_translation(center + Vec3::Y * 0.18),
         Projectile {
             velocity: Vec3::ZERO,
-            damage,
+            damage: scaled_hero_ability_damage(kind, damage),
             radius,
             remaining_hits: u8::MAX,
             lifetime: 0.05,
         },
-    ) else {
-        return;
-    };
-    commands
-        .entity(entity)
-        .insert((AbilityGenerated, ability_damage_profile(kind)));
+        AbilityGenerated,
+        ability_damage_profile(kind),
+    ));
 }
 
 fn scaled_hero_ability_damage(kind: HeroKind, damage: f32) -> f32 {
     damage * HEROES[kind.index()].rarity.hero_ability_multiplier()
 }
 
-fn spawn_ability_fx(
-    commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
-    kind: HeroKind,
-    center: Vec3,
-    radius: f32,
-    lifetime: f32,
-) {
-    pools.rent_impact_fx(
-        commands,
-        assets.fx_mesh.clone(),
-        assets.hero_materials[kind.index()].clone(),
-        Transform::from_xyz(center.x, 0.2, center.z).with_scale(Vec3::splat(0.18)),
-        ImpactFx {
-            lifetime,
-            start_scale: 0.18,
-            end_scale: radius,
-        },
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
 fn spawn_spirit(
     commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
+    field: &mut Field,
     origin: Vec3,
     angle: f32,
     radius: f32,
@@ -1105,28 +952,14 @@ fn spawn_spirit(
     damage_multiplier: f32,
     passive: bool,
 ) -> Option<Entity> {
-    let entity = pools.rent_mesh_summon(
-        commands,
-        SummonVisual::SpiritOrbit,
-        assets.spirit_mesh.clone(),
-        assets.spirit_material.clone(),
-        Transform::from_translation(
-            origin.with_x(origin.x.max(crate::game::resources::GATE_POSITION.x + 2.8))
-                + Vec3::Y * 0.75
-                + if passive {
-                    Vec3::ZERO
-                } else {
-                    Vec3::new(angle.cos(), 0., angle.sin()) * 0.9
-                },
-        )
-        .with_rotation(Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::X))
-        .with_scale(Vec3::splat(0.95)),
-    )?;
-    commands.entity(entity).insert((
-        Name::new("Spirit companion"),
-        bevy::light::NotShadowCaster,
-        super::skill_lighting::NoGroundProjection,
-    ));
+    let out = if passive {
+        Vec3::ZERO
+    } else {
+        Vec3::new(angle.cos(), 0., angle.sin()) * 0.9
+    };
+    let front = crate::game::resources::GATE_POSITION.x + 2.8;
+    let at = origin.with_x(origin.x.max(front)).with_y(1.25) + out;
+    let entity = field.roster.call(commands, at)?;
     commands.entity(entity).insert(SpiritOrbit {
         angle,
         radius,
@@ -1138,6 +971,39 @@ fn spawn_spirit(
         commands.entity(entity).insert(PassiveSpirit);
     }
     Some(entity)
+}
+
+/// A spirit is a small flame of light with a tail of wisps.
+fn show_spirits(
+    time: Res<Time>,
+    session: Res<GameSession>,
+    mut fx: ResMut<Fx>,
+    mut stage: Option<ResMut<super::stage::Stage>>,
+    spirits: Query<&Transform, With<SpiritOrbit>>,
+) {
+    let colour = super::hero::colour(HeroKind::SpiritKeeper);
+    for spirit in &spirits {
+        let at = spirit.translation;
+        if let Some(stage) = stage.as_deref_mut() {
+            stage.lamp(at, 2.4, colour * 0.6);
+        }
+        for (size, tone, hard) in [(0.55, hot(colour), 0.1), (0.22, Vec3::splat(1.8), 0.7)] {
+            fx.show(
+                Mote::new(Shape::Glow, at, size)
+                    .colour(tone)
+                    .how([hard, 0.0, 0.0, 0.0])
+                    .front(0.8),
+            );
+        }
+        if !session.paused && fx.unit() < time.delta_secs() * 5.0 {
+            fx.add(
+                Mote::film(Film::Wisp, at - Vec3::Y * 0.75, 0.55, 0.8)
+                    .colour(colour)
+                    .alpha(0.6)
+                    .fade(0.15, 0.4),
+            );
+        }
+    }
 }
 
 const fn player_summon_slots(existing: usize, equipment_bonus: u8) -> usize {
@@ -1214,6 +1080,7 @@ pub(crate) fn reset_run(world: &mut World) {
     world.insert_resource(HeroAbilityRuntime::default());
     world.insert_resource(BasicAttackCounter::default());
     world.insert_resource(HeroAttackSpeedModifier::default());
+    world.insert_resource(UltimateCues::default());
 }
 
 #[cfg(test)]
@@ -1229,29 +1096,9 @@ mod tests {
 
     use std::collections::HashSet;
 
+    use super::super::{PlayerSummon, roster::Roster};
     use super::*;
     use crate::game::content::HEROES;
-
-    fn test_game_assets() -> GameAssets {
-        GameAssets {
-            hero_scenes: std::array::from_fn(|_| Handle::default()),
-            enemy_scenes: std::array::from_fn(|_| Handle::default()),
-            boss_scenes: std::array::from_fn(|_| Handle::default()),
-            adventure_scenes: default(),
-            summon_scenes: std::array::from_fn(|_| Handle::default()),
-            projectile_mesh: Handle::default(),
-            spirit_mesh: default(),
-            spirit_material: default(),
-            fx_mesh: Handle::default(),
-            enemy_material: Handle::default(),
-            enemy_materials: std::array::from_fn(|_| Handle::default()),
-            elite_material: Handle::default(),
-            boss_materials: std::array::from_fn(|_| Handle::default()),
-            hero_materials: std::array::from_fn(|_| Handle::default()),
-            projectile_material: Handle::default(),
-            storm_material: Handle::default(),
-        }
-    }
 
     fn auto_test_app(kind: HeroKind) -> App {
         let mut app = App::new();
@@ -1262,13 +1109,13 @@ mod tests {
             .init_resource::<ActiveSkill>()
             .init_resource::<PlayerBuild>()
             .init_resource::<MarketEffects>()
-            .init_resource::<CombatPools>()
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .insert_resource(GameSession {
                 paused: false,
                 ..default()
             })
             .insert_resource(SelectedHero { kind, locked: true })
-            .insert_resource(test_game_assets())
             .add_systems(Update, observe_ultimate_cast);
         app.world_mut().spawn((Hero, Transform::default()));
         app.world_mut().spawn((
@@ -1298,73 +1145,35 @@ mod tests {
             .init_resource::<GameSession>()
             .init_resource::<HeroVitals>()
             .init_resource::<PlayerBuild>()
-            .init_resource::<CombatPools>()
-            .insert_resource(test_game_assets())
+            .init_resource::<Fx>()
+            .add_plugins(crate::game::roster::plugin)
             .add_systems(Update, update_spirit_companions);
-        let mut meshes = Assets::<Mesh>::default();
-        let projectile = meshes.add(Sphere::new(0.16));
-        let companion = meshes.add(super::super::spirit_art::companion_mesh());
-        let mut materials = Assets::<StandardMaterial>::default();
-        let cloth = materials.add(super::super::spirit_art::companion_material());
-        {
-            let mut assets = app.world_mut().resource_mut::<GameAssets>();
-            assets.projectile_mesh = projectile;
-            assets.spirit_mesh = companion;
-            assets.spirit_material = cloth;
-        }
-        app.insert_resource(meshes).insert_resource(materials);
         let hero = app.world_mut().spawn((Hero, Transform::default())).id();
         let spirit = app
             .world_mut()
-            .run_system_once(
-                move |mut commands: Commands,
-                      mut pools: ResMut<CombatPools>,
-                      assets: Res<GameAssets>| {
-                    spawn_spirit(
-                        &mut commands,
-                        &mut pools,
-                        &assets,
-                        Vec3::ZERO,
-                        0.,
-                        1.35,
-                        remaining,
-                        1.1,
-                        true,
-                    )
-                    .unwrap()
-                },
-            )
+            .run_system_once(move |mut commands: Commands, mut field: Field| {
+                spawn_spirit(
+                    &mut commands,
+                    &mut field,
+                    Vec3::ZERO,
+                    0.,
+                    1.35,
+                    remaining,
+                    1.1,
+                    true,
+                )
+                .unwrap()
+            })
             .unwrap();
         (app, hero, spirit)
     }
     #[test]
-    fn spirit_companions_use_their_own_mesh_material_and_no_solid_shadow() {
+    fn a_spirit_is_a_summon_that_floats_at_the_height_of_a_chest() {
         let (app, _, spirit) = companion_test_app(None);
-        let assets = app.world().resource::<GameAssets>();
-        let mesh = &app.world().get::<Mesh3d>(spirit).unwrap().0;
-        assert_eq!(mesh, &assets.spirit_mesh);
-        assert_ne!(mesh, &assets.projectile_mesh);
-        assert!(
-            app.world()
-                .get::<super::super::skill_lighting::NoGroundProjection>(spirit)
-                .is_some()
-        );
-        assert_eq!(
-            app.world()
-                .get::<MeshMaterial3d<StandardMaterial>>(spirit)
-                .unwrap()
-                .0,
-            assets.spirit_material
-        );
-        assert!(
-            app.world()
-                .get::<bevy::light::NotShadowCaster>(spirit)
-                .is_some()
-        );
-        assert_eq!(
-            app.world().get::<Transform>(spirit).unwrap().scale,
-            Vec3::splat(0.95)
-        );
+        assert_eq!(app.world().resource::<Roster>().summons(), 1);
+        assert!(app.world().get::<PlayerSummon>(spirit).is_some());
+        let height = app.world().get::<Transform>(spirit).unwrap().translation.y;
+        assert!((1.0..1.6).contains(&height));
     }
     fn companion_enemy(app: &mut App, position: Vec3) -> Entity {
         app.world_mut()
@@ -1468,7 +1277,7 @@ mod tests {
         app.update();
         assert!(
             app.world().get::<SpiritOrbit>(spirit).is_none(),
-            "expired summon returns to its pool"
+            "its time is over"
         );
     }
 
@@ -1698,16 +1507,13 @@ mod tests {
 
     #[test]
     fn automatic_cast_does_not_spend_cooldown_when_blocked() {
-        for blocker in 0..6 {
+        for blocker in 0..5 {
             let mut app = auto_test_app(HeroKind::StormSavant);
             match blocker {
                 0 => app.world_mut().resource_mut::<GameSession>().paused = true,
                 1 => app.world_mut().resource_mut::<GameSession>().finished = true,
                 2 => app.world_mut().resource_mut::<HeroVitals>().alive = false,
                 3 => app.world_mut().resource_mut::<SelectedHero>().locked = false,
-                4 => {
-                    app.world_mut().remove_resource::<GameAssets>();
-                }
                 _ => {
                     let entities: Vec<_> = app
                         .world_mut()
@@ -1909,9 +1715,9 @@ mod tests {
             .init_resource::<HeroAbilityRuntime>()
             .insert_resource(HeroVitals::for_hero(kind, 1))
             .init_resource::<PlayerBuild>()
-            .init_resource::<CombatPools>()
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .insert_resource(SelectedHero { kind, locked: true })
-            .insert_resource(test_game_assets())
             .add_systems(PostUpdate, observe_projectile_passives);
         app.world_mut().spawn((Hero, Transform::default()));
         app.world_mut().spawn((
@@ -1966,8 +1772,7 @@ mod tests {
             add_spell_signals(&mut app, count);
             app.update();
         }
-        // No collision/expiry system runs: these are cumulative actual outputs
-        // of the production passive and production CombatPools spawn helpers.
+        // No collision/expiry system runs: these are all the outputs so far.
         generated_spell_outputs(&mut app)
     }
 
@@ -1998,7 +1803,7 @@ mod tests {
     #[test]
     fn spell_signal_storm_large_batch_does_not_truncate_at_u8() {
         // One second, same 300 external spell events. Only the input signal
-        // entities are synthetic; all fifty outputs use the production pool.
+        // entities are synthetic; all fifty outputs come from the real passive.
         let mut split_batches = vec![6; 50];
         split_batches.resize(60, 0);
         let mut batch_frames = vec![0; 10];

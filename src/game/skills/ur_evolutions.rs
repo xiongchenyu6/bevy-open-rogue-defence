@@ -1,16 +1,14 @@
 //! Exclusive UR specializations. Every offensive branch uses ordinary typed strikes.
 use super::*;
 use crate::game::{
+    HERO_RESPAWN_POSITION,
     hero_abilities::BasicAttackCounter,
+    roster::CALLED,
     skill_evolution::{SkillEvolution, UrEvolutionPath},
 };
-#[derive(Message, Clone, Copy)]
-pub struct UrBranchCue {
-    pub skill: usize,
-    pub path: UrEvolutionPath,
-    pub origin: Vec3,
-    pub target: Vec3,
-}
+
+/// Where somebody is hit, seen from the feet.
+const CHEST: Vec3 = Vec3::new(0.0, 1.1, 0.0);
 #[derive(Resource, Default)]
 struct BranchClock {
     remaining: [f32; 4],
@@ -18,15 +16,11 @@ struct BranchClock {
     attack_progress: u8,
 }
 pub(super) fn install(app: &mut App) {
-    app.add_message::<UrBranchCue>()
-        .init_resource::<BranchClock>()
+    app.init_resource::<BranchClock>()
         .add_systems(Update, activate.after(cast_learned_skills));
 }
 pub(super) fn reset_run(world: &mut World) {
     world.insert_resource(BranchClock::default());
-    if let Some(mut cues) = world.get_resource_mut::<Messages<UrBranchCue>>() {
-        cues.clear();
-    }
 }
 fn ready(clock: &mut f32, delta: f32, period: f32) -> bool {
     *clock = (*clock - delta).max(0.0);
@@ -51,8 +45,7 @@ struct State<'w> {
     evolution: Res<'w, SkillEvolution>,
     clock: ResMut<'w, BranchClock>,
     runtime: ResMut<'w, SkillRuntime>,
-    pools: ResMut<'w, CombatPools>,
-    assets: Option<Res<'w, GameAssets>>,
+    field: Field<'w>,
     attacks: Res<'w, BasicAttackCounter>,
     market: Res<'w, MarketEffects>,
 }
@@ -60,7 +53,6 @@ struct State<'w> {
 fn activate(
     mut commands: Commands,
     state: State,
-    mut cues: MessageWriter<UrBranchCue>,
     hero: Query<&Transform, (With<Hero>, Without<Enemy>, Without<SkillSummon>)>,
     mut enemies: Query<
         (
@@ -74,9 +66,15 @@ fn activate(
         (Without<Hero>, Without<SkillSummon>),
     >,
     summons: Query<&Transform, (With<SkillSummon>, Without<Enemy>, Without<Hero>)>,
-    mut wyrms: Query<(Entity, &Transform, &mut FrostWyrm), (Without<Enemy>, Without<Hero>)>,
+    mut wyrms: Query<
+        (Entity, &Transform, &mut FrostWyrm, Option<&Figure>),
+        (Without<Enemy>, Without<Hero>),
+    >,
     colossi: Query<&Transform, (With<AncestorColossus>, Without<Enemy>, Without<Hero>)>,
-    hounds: Query<(Entity, &SpiritHound)>,
+    hounds: Query<
+        (Entity, &Transform, &SpiritHound, Option<&Figure>),
+        (Without<Enemy>, Without<Hero>),
+    >,
 ) {
     let State {
         time,
@@ -86,8 +84,7 @@ fn activate(
         evolution,
         mut clock,
         mut runtime,
-        mut pools,
-        assets,
+        mut field,
         attacks,
         market,
     } = state;
@@ -99,7 +96,7 @@ fn activate(
     };
     let mut targets: Vec<_> = enemies
         .iter()
-        .filter(|(_, _, enemy, _, _, _)| enemy.hp > 0.0)
+        .filter(|(_, at, enemy, _, _, _)| enemy.hp > 0.0 && at.translation.x <= ENTRANCE)
         .map(|(entity, t, e, b, trial, a)| target_info(entity, t, e, b, trial, a))
         .collect();
     targets.sort_by(|a, b| {
@@ -134,17 +131,21 @@ fn activate(
         };
         // Eternal twins remain bounded even when the base skill recasts a third dragon.
         if index == 26 && branch == UrEvolutionPath::Sustain {
-            for (n, (entity, _, mut wyrm)) in wyrms.iter_mut().enumerate() {
+            for (n, (entity, at, mut wyrm, figure)) in wyrms.iter_mut().enumerate() {
                 if n >= 2 {
-                    pools.retire_summon(&mut commands, entity);
+                    leave(&mut commands, &mut field, entity, at.translation, figure);
                 } else {
                     wyrm.remaining = wyrm.remaining.max(21.0);
                 }
             }
         }
         if index == 29 && branch == UrEvolutionPath::Surge {
-            for (entity, _) in hounds.iter().filter(|(_, h)| h.source_skill == 29).skip(4) {
-                pools.retire_summon(&mut commands, entity);
+            for (entity, at, _, figure) in hounds
+                .iter()
+                .filter(|(_, _, hound, _)| hound.source_skill == 29)
+                .skip(4)
+            {
+                leave(&mut commands, &mut field, entity, at.translation, figure);
             }
         }
         let mut attack_echoes = 0;
@@ -160,17 +161,9 @@ fn activate(
         } else if !ready(&mut clock.remaining[index - 26], delta, period) {
             continue;
         }
-        let mut emit = |origin: Vec3, target: Vec3| {
-            cues.write(UrBranchCue {
-                skill: index,
-                path: branch,
-                origin,
-                target,
-            });
-        };
         match (index, branch) {
             (26, UrEvolutionPath::Surge) => {
-                let Some((_, dragon, _)) = wyrms.iter().next() else {
+                let Some((_, dragon, _, _)) = wyrms.iter().next() else {
                     continue;
                 };
                 for target in targets
@@ -178,78 +171,50 @@ fn activate(
                     .filter(|t| t.position.distance(dragon.translation) <= 12.0)
                     .take(6)
                 {
-                    emit(dragon.translation, target.position);
-                    strike(&mut commands, *target, summon_power * 0.9, 26, 0.7);
+                    let (from, to) = (dragon.translation, target.position);
+                    show::ascend(&mut field.fx, from, to, DamageElement::Frost, 0.3);
+                    commands.spawn(strike(*target, summon_power * 0.9, 26));
                     apply_control(&mut runtime, *target, 2.0, 0.0, 0.0);
                 }
             }
             (26, UrEvolutionPath::Control) => {
-                let Some((_, dragon, _)) = wyrms.iter().next() else {
+                let Some((_, dragon, _, _)) = wyrms.iter().next() else {
                     continue;
                 };
-                emit(dragon.translation, primary.position);
-                strike(&mut commands, primary, summon_power * 1.4, 26, 1.1);
+                let (from, to) = (dragon.translation, primary.position);
+                show::ascend(&mut field.fx, from, to, DamageElement::Frost, 0.55);
+                commands.spawn(strike(primary, summon_power * 1.4, 26));
                 apply_control(&mut runtime, primary, 0.0, 1.5, 0.0);
             }
             (26, UrEvolutionPath::Sustain) => {
-                if let Some(assets) = assets.as_deref() {
-                    let existing = wyrms.iter().count();
-                    let mut budget = SummonBudget::from_existing(
-                        summons.iter().count(),
-                        market.summon_cap_bonus(),
-                    );
-                    for n in existing..2 {
-                        if !budget.take() {
-                            break;
-                        }
-                        if let Some(entity) = pools.rent_scene_summon(
-                            &mut commands,
-                            SummonVisual::FrostWyrm,
-                            assets.summon_scenes[4].clone(),
-                            Transform::from_translation(
-                                hero.translation.with_x(
-                                    hero.translation
-                                        .x
-                                        .max(super::super::resources::GATE_POSITION.x + 2.3),
-                                ) + Vec3::new(0.0, 0.0, n as f32 * 2.0 - 1.0),
-                            )
-                            .with_scale(growth::summon_scale(26, 5)),
-                        ) {
-                            emit(
-                                hero.translation,
-                                hero.translation.with_x(
-                                    hero.translation
-                                        .x
-                                        .max(super::super::resources::GATE_POSITION.x + 2.3),
-                                ) + Vec3::new(0.0, 0.0, n as f32 * 2.0 - 1.0),
-                            );
-                            commands.entity(entity).insert((
-                                Name::new("UR eternal frost twin"),
-                                SkillSummon,
-                                FrostWyrm {
-                                    remaining: 21.0,
-                                    attack_remaining: 0.2,
-                                    damage: scaled_skill_damage(26, 5, &build, &vitals, &runtime),
-                                    frost_hits: HashMap::new(),
-                                },
-                            ));
-                        }
+                let existing = wyrms.iter().count();
+                let mut budget =
+                    SummonBudget::from_existing(summons.iter().count(), market.summon_cap_bonus());
+                for n in existing..2 {
+                    let at = hero.translation + Vec3::Z * (n as f32 * 2.0 - 1.0);
+                    if budget.take()
+                        && let Some(entity) = call(&mut commands, &mut field, 26, 5, at)
+                    {
+                        commands.entity(entity).insert((
+                            SkillSummon,
+                            FrostWyrm {
+                                remaining: 21.0,
+                                attack_remaining: 0.2,
+                                damage: scaled_skill_damage(26, 5, &build, &vitals, &runtime),
+                                frost_hits: HashMap::new(),
+                            },
+                        ));
                     }
                 }
             }
             (27, UrEvolutionPath::Surge) => {
                 if let Some(colossus) = colossi.iter().next() {
-                    emit(colossus.translation, colossus.translation);
-                    schedule_typed_fixed_strike(
-                        &mut commands,
+                    commands.spawn(SkillStrike::at(
                         colossus.translation,
+                        5.5,
                         summon_power * 1.8,
-                        0.0,
-                        5.5,
-                        true,
-                        5.5,
                         DamageProfile::for_skill(27),
-                    );
+                    ));
                 }
             }
             (27, UrEvolutionPath::Control) => {
@@ -267,15 +232,22 @@ fn activate(
                                 * forced_movement_scale(enemy.elite, boss.is_some());
                             transform.translation += shift.normalize_or_zero() * amount;
                         }
-                        emit(colossus.translation, target.position);
+                        let (from, to) = (target.position + CHEST, colossus.translation + CHEST);
+                        field.fx.ray(from, to, 0.16, CALLED, 0.35);
                         apply_control(&mut runtime, *target, 1.0, 0.0, 0.35);
-                        strike(&mut commands, *target, summon_power * 0.3, 27, 0.5);
+                        commands.spawn(strike(*target, summon_power * 0.3, 27));
                     }
                 }
             }
             (27, UrEvolutionPath::Sustain) => {
                 if let Some(colossus) = colossi.iter().next() {
-                    emit(colossus.translation, hero.translation);
+                    for at in [
+                        colossus.translation,
+                        hero.translation,
+                        HERO_RESPAWN_POSITION,
+                    ] {
+                        field.fx.mend(at, 1.0, 6);
+                    }
                     let heal = vitals.max_health * 0.02;
                     vitals.heal(heal);
                     let repair = session.core_max_hp * 0.02;
@@ -284,31 +256,24 @@ fn activate(
             }
             (28, UrEvolutionPath::Surge) => {
                 for _ in 0..attack_echoes {
-                    emit(hero.translation, primary.position);
-                    schedule_typed_strike(
-                        &mut commands,
+                    commands.spawn(SkillStrike::on(
                         primary.entity,
                         build.attack_damage * 0.7,
-                        0.0,
-                        0.5,
-                        false,
-                        1.2,
-                        DamageProfile::new(DamageElement::Physical, DamageClass::Attack),
-                    );
+                        DamageProfile::PHYSICAL_ATTACK,
+                    ));
                 }
+                let way = primary.position - hero.translation;
+                let at = primary.position + CHEST;
+                field
+                    .fx
+                    .slash(at, way, 1.5, 0.8, Vec3::new(1.0, 0.7, 0.2), 0.26);
             }
             (28, UrEvolutionPath::Control) => {
                 for (n, target) in targets.iter().take(4).enumerate() {
-                    emit(hero.translation, target.position);
-                    schedule_typed_strike(
-                        &mut commands,
-                        target.entity,
-                        spell * 0.7,
-                        n as f32 * 0.08,
-                        0.4,
-                        false,
-                        0.8,
-                        spell_profile(28),
+                    commands.spawn(
+                        SkillStrike::on(target.entity, spell * 0.7, spell_profile(28))
+                            .after(n as f32 * 0.08)
+                            .seen(Seen::Arc(hero.translation + CHEST)),
                     );
                 }
             }
@@ -323,57 +288,30 @@ fn activate(
                                 .total_cmp(&b.position.distance_squared(position.translation))
                         })
                     {
-                        emit(position.translation, target.position);
-                        schedule_typed_strike(
-                            &mut commands,
-                            target.entity,
-                            summon_power * 0.65,
-                            0.0,
-                            0.5,
-                            false,
-                            1.0,
-                            DamageProfile::new(DamageElement::Arcane, DamageClass::Summon),
+                        commands.spawn(
+                            SkillStrike::on(
+                                target.entity,
+                                summon_power * 0.65,
+                                DamageProfile::new(DamageElement::Arcane, DamageClass::Summon),
+                            )
+                            .seen(Seen::Arc(position.translation + CHEST)),
                         );
                     }
                 }
             }
             (29, UrEvolutionPath::Surge) => {
-                let Some(assets) = assets.as_deref() else {
-                    continue;
-                };
                 let existing = hounds
                     .iter()
-                    .filter(|(_, hound)| hound.source_skill == 29)
+                    .filter(|(_, _, hound, _)| hound.source_skill == 29)
                     .count();
                 let mut budget =
                     SummonBudget::from_existing(summons.iter().count(), market.summon_cap_bonus());
                 for n in 0..2.min(4usize.saturating_sub(existing)) {
-                    if !budget.take() {
-                        break;
-                    }
-                    if let Some(entity) = pools.rent_scene_summon(
-                        &mut commands,
-                        SummonVisual::SpiritHound,
-                        assets.summon_scenes[1].clone(),
-                        Transform::from_translation(
-                            hero.translation.with_x(
-                                hero.translation
-                                    .x
-                                    .max(super::super::resources::GATE_POSITION.x + 2.3),
-                            ) + Vec3::new(0.0, 0.0, n as f32),
-                        )
-                        .with_scale(growth::summon_scale(29, 5)),
-                    ) {
-                        emit(
-                            hero.translation,
-                            hero.translation.with_x(
-                                hero.translation
-                                    .x
-                                    .max(super::super::resources::GATE_POSITION.x + 2.3),
-                            ) + Vec3::new(0.0, 0.0, n as f32),
-                        );
+                    let at = hero.translation + Vec3::Z * n as f32;
+                    if budget.take()
+                        && let Some(entity) = call(&mut commands, &mut field, 29, 5, at)
+                    {
                         commands.entity(entity).insert((
-                            Name::new("UR fate hunting spirit"),
                             SkillSummon,
                             SpiritHound {
                                 source_skill: 29,
@@ -387,13 +325,12 @@ fn activate(
             }
             (29, UrEvolutionPath::Control) => {
                 for target in targets.iter().take(6) {
-                    emit(hero.translation, target.position);
-                    strike(&mut commands, *target, spell * 1.8, 29, 1.2);
+                    commands.spawn(strike(*target, spell * 1.8, 29).seen(Seen::Sky));
                     apply_control(&mut runtime, *target, 0.0, 0.0, 1.0);
                 }
             }
             (29, UrEvolutionPath::Sustain) => {
-                emit(hero.translation, hero.translation);
+                field.fx.coins(hero.translation, 8);
                 session.gold = session.gold.saturating_add(20);
                 session.wood = session.wood.saturating_add(4);
             }
@@ -406,25 +343,18 @@ fn spell_profile(index: usize) -> DamageProfile {
     profile.class = DamageClass::Spell;
     profile
 }
-fn strike(commands: &mut Commands, target: TargetInfo, damage: f32, index: usize, fx: f32) {
-    schedule_typed_strike(
-        commands,
-        target.entity,
-        damage,
-        0.0,
-        0.4,
-        false,
-        fx,
-        if index == 29 {
-            spell_profile(index)
-        } else {
-            DamageProfile::for_skill(index)
-        },
-    );
+fn strike(target: TargetInfo, damage: f32, index: usize) -> SkillStrike {
+    let profile = if index == 29 {
+        spell_profile(index)
+    } else {
+        DamageProfile::for_skill(index)
+    };
+    SkillStrike::on(target.entity, damage, profile)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::{fx::Fx, roster::Roster};
     #[test]
     fn specialization_requires_mastery_and_an_explicit_choice() {
         let mut e = SkillEvolution::default();
@@ -452,7 +382,7 @@ mod tests {
     }
     fn test_app(index: usize, branch: UrEvolutionPath) -> (App, Entity) {
         let mut app = App::new();
-        app.add_message::<UrBranchCue>();
+
         app.init_resource::<Time>()
             .init_resource::<GameSession>()
             .init_resource::<PlayerBuild>()
@@ -460,7 +390,8 @@ mod tests {
             .init_resource::<SkillEvolution>()
             .init_resource::<BranchClock>()
             .init_resource::<SkillRuntime>()
-            .init_resource::<CombatPools>()
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .init_resource::<BasicAttackCounter>()
             .init_resource::<MarketEffects>();
         app.world_mut().resource_mut::<PlayerBuild>().skills[index] = 5;
@@ -559,21 +490,15 @@ mod tests {
     }
     #[test]
     fn martial_wheel_preserves_eight_attacks_split_or_batched_in_update() {
-        fn observe(totals: &[u64]) -> (usize, usize) {
+        fn observe(totals: &[u64]) -> usize {
             let (mut app, enemy) = test_app(28, UrEvolutionPath::Surge);
             app.world_mut().resource_mut::<PlayerBuild>().attack_damage = 100.0;
             // Exercise the production Update producer with its real counter
             // input. This is not an auto_attack or damage-resolution fixture.
             app.add_systems(Update, activate);
-            let mut cues = Vec::new();
             for &total in totals {
                 app.world_mut().resource_mut::<BasicAttackCounter>().0 = total;
                 app.update();
-                cues.extend(
-                    app.world_mut()
-                        .resource_mut::<Messages<UrBranchCue>>()
-                        .drain(),
-                );
             }
             let before_idle = app
                 .world_mut()
@@ -589,33 +514,23 @@ mod tests {
                 before_idle,
                 "unchanged attack counter must not generate another echo",
             );
-            assert_eq!(app.world().resource::<Messages<UrBranchCue>>().len(), 0);
+
             for strike in app.world_mut().query::<&SkillStrike>().iter(app.world()) {
                 assert_eq!(strike.target, enemy);
                 assert_eq!(strike.damage, 70.0);
                 assert_eq!(strike.delay, 0.0);
-                assert_eq!(strike.radius, 0.5);
+
                 assert!(!strike.area);
                 assert_eq!(strike.profile, DamageProfile::PHYSICAL_ATTACK);
             }
-            for cue in &cues {
-                assert_eq!(cue.skill, 28);
-                assert_eq!(cue.path, UrEvolutionPath::Surge);
-                assert_eq!(cue.origin, Vec3::ZERO);
-                assert_eq!(cue.target, Vec3::new(3.0, 0.0, 0.0));
-            }
-            (before_idle, cues.len())
+            before_idle
         }
         let split = observe(&[4, 8]);
         let batched = observe(&[8]);
-        assert_eq!(
-            split,
-            (2, 2),
-            "four plus four attacks must produce two real echoes/cues"
-        );
+        assert_eq!(split, 2, "four plus four attacks must produce two echoes");
         assert_eq!(
             batched, split,
-            "batching eight actual counter increments must preserve both echoes/cues"
+            "batching eight actual counter increments must preserve both echoes"
         );
     }
     fn summon_entity(app: &mut App, index: usize) -> Entity {
@@ -638,26 +553,6 @@ mod tests {
             });
         }
         entity
-    }
-    fn add_assets(app: &mut App) {
-        app.insert_resource(GameAssets {
-            hero_scenes: default(),
-            enemy_scenes: default(),
-            boss_scenes: default(),
-            adventure_scenes: default(),
-            summon_scenes: default(),
-            projectile_mesh: default(),
-            spirit_mesh: default(),
-            spirit_material: default(),
-            fx_mesh: default(),
-            enemy_material: default(),
-            enemy_materials: default(),
-            elite_material: default(),
-            boss_materials: default(),
-            hero_materials: default(),
-            projectile_material: default(),
-            storm_material: default(),
-        });
     }
     #[test]
     fn frost_branches_emit_distinct_actual_damage_and_controls() {
@@ -752,7 +647,7 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
         for (index, branch) in [(26, UrEvolutionPath::Sustain), (29, UrEvolutionPath::Surge)] {
             let (mut app, _) = test_app(index, branch);
-            add_assets(&mut app);
+
             app.world_mut().run_system_once(activate).unwrap();
             assert_eq!(
                 app.world_mut()

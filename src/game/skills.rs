@@ -8,13 +8,18 @@ use bevy::prelude::*;
 
 use super::archive::ArchiveEcho;
 use super::bonds::{BondSet, DamageClass, DamageElement, DamageProfile, summon_cap};
-use super::combat::{AttackVolleyRuntime, CombatSet, SurvivalSet};
+use super::combat::{
+    AttackVolleyRuntime, CombatSet, ENTRANCE, LANE_HEIGHT, SurvivalSet,
+    restrict_projectile_to_target, strike_at,
+};
 use super::content::{SKILLS, Tag};
+use super::figures::{Figure, cast};
 use super::market::MarketEffects;
-use super::pooling::{CombatPools, SummonVisual};
+use super::missiles::{Kind, Missile, muzzle};
+use super::roster::Field;
 use super::{
-    BossEnemy, Enemy, GameAssets, GameSession, Hero, HeroVitals, ImpactFx, PlayerBuild,
-    PlayerSummon, Projectile, RunRng, SelectedHero, SkillId, TrialEnemy,
+    BossEnemy, Enemy, GameSession, Hero, HeroVitals, PlayerBuild, PlayerSummon, Projectile, RunRng,
+    SelectedHero, SkillId, TrialEnemy,
 };
 
 #[path = "skills/evolution_mechanics.rs"]
@@ -28,12 +33,10 @@ mod growth;
 pub(crate) use glacier_order_test_support::test_glacier_order_pulse;
 #[path = "skills/infection.rs"]
 pub(crate) mod infection;
-#[path = "skills/orbit_art.rs"]
-mod orbit_art;
-#[path = "skills/presentation.rs"]
-mod presentation;
 #[path = "skills/reference_skills.rs"]
 mod reference_skills;
+#[path = "skills/show.rs"]
+mod show;
 #[path = "skills/ur_evolutions.rs"]
 pub(crate) mod ur_evolutions;
 
@@ -43,20 +46,20 @@ use summons::{update_epic_summons, update_rare_summons, update_skill_summons};
 
 #[path = "skills/tidal_wave.rs"]
 pub(crate) mod tidal_wave;
-#[path = "skills/tidal_wave_vfx.rs"]
-mod tidal_wave_vfx;
 
 const BURN_TICK_SECONDS: f32 = 0.5;
+/// How fast the ground breaks open, and how far to both sides.
+const QUAKE_SPEED: f32 = 22.0;
+const QUAKE_ANGLE: f32 = 36.0_f32.to_radians();
 const MARKET_ECHO_DAMAGE_SCALE: f32 = 0.45;
+const ECHO: Vec3 = Vec3::new(0.80, 0.86, 1.0);
 
 pub struct SkillsPlugin;
 
 impl Plugin for SkillsPlugin {
     fn build(&self, app: &mut App) {
-        presentation::install(app);
+        show::install(app);
         tidal_wave::install(app);
-        tidal_wave_vfx::install(app);
-        orbit_art::install(app);
         evolution_mechanics::install(app);
         ur_evolutions::install(app);
         reference_skills::install(app);
@@ -80,7 +83,6 @@ impl Plugin for SkillsPlugin {
                     update_blood_wheels,
                     update_orbit_blades,
                     resolve_skill_strikes,
-                    animate_skill_visuals,
                 )
                     .chain()
                     .before(BondSet)
@@ -121,7 +123,8 @@ pub(crate) struct SkillRuntime {
     spell_cast_count: u64,
     last_spell: Option<SpellRecord>,
     triune: TriuneState,
-    last_hero_position: Vec3,
+    /// Where spells leave the hero.
+    hand: Vec3,
     spell_power_multiplier: f32,
     summon_inherit_multiplier: f32,
     market_echo_chance: f32,
@@ -144,7 +147,7 @@ impl Default for SkillRuntime {
             spell_cast_count: 0,
             last_spell: None,
             triune: TriuneState::default(),
-            last_hero_position: Vec3::new(-8.2, 0.0, 0.0),
+            hand: Vec3::ZERO,
             spell_power_multiplier: 1.0,
             summon_inherit_multiplier: 1.0,
             market_echo_chance: 0.0,
@@ -259,29 +262,94 @@ struct ControlState {
     stunned_remaining: f32,
 }
 
+/// A blow of a spell or of somebody who was called, on its way.
 #[derive(Component)]
-struct SkillStrike {
+pub(crate) struct SkillStrike {
     target: Entity,
-    fixed_position: Option<Vec3>,
+    /// Where it lands. It follows its target for as long as there is one.
+    place: Option<Vec3>,
     delay: f32,
+    /// The whole delay.
+    flight: f32,
     damage: f32,
     radius: f32,
+    /// Everybody within the radius is hit, not the target alone.
     area: bool,
-    fx_scale: f32,
     transmute_rewards: Vec<TransmuteReward>,
     profile: DamageProfile,
+    seen: Seen,
+}
+
+/// How a strike comes down, for the eye.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Seen {
+    /// The hit itself is enough.
+    Plain,
+    /// Lightning jumps over from there.
+    Arc(Vec3),
+    /// Lightning out of the sky.
+    Sky,
+    /// A star falls for as long as the strike waits.
+    Star,
+    /// A burning stone falls.
+    Meteor,
+    /// An icicle falls.
+    Ice,
+    /// The blade that hung over its head drops.
+    Blade,
+}
+
+impl SkillStrike {
+    /// One blow for one enemy.
+    fn on(target: Entity, damage: f32, profile: DamageProfile) -> Self {
+        Self {
+            target,
+            place: None,
+            delay: 0.0,
+            flight: 0.0,
+            damage,
+            radius: 0.05,
+            area: false,
+            transmute_rewards: Vec::new(),
+            profile,
+            seen: Seen::Plain,
+        }
+    }
+
+    /// Everybody within `radius` of a place.
+    pub(crate) fn at(place: Vec3, radius: f32, damage: f32, profile: DamageProfile) -> Self {
+        Self {
+            place: Some(place),
+            ..Self::on(Entity::PLACEHOLDER, damage, profile).around(radius)
+        }
+    }
+
+    /// Everybody around the target too.
+    fn around(self, radius: f32) -> Self {
+        Self {
+            radius,
+            area: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn after(self, delay: f32) -> Self {
+        Self {
+            delay,
+            flight: delay,
+            ..self
+        }
+    }
+
+    pub(crate) fn seen(self, seen: Seen) -> Self {
+        Self { seen, ..self }
+    }
 }
 
 #[derive(Component)]
 struct MarketEchoRequest {
     record: SpellRecord,
     chance: f32,
-}
-
-#[derive(Component)]
-struct SkillVisualBolt {
-    velocity: Vec3,
-    lifetime: f32,
 }
 
 #[derive(Component)]
@@ -347,6 +415,24 @@ enum ZoneKind {
     VortexColumn,
 }
 
+impl ZoneKind {
+    /// Seconds from the cast to the end.
+    const fn lasts(self) -> f32 {
+        match self {
+            Self::StormMatrix | Self::VortexColumn => 4.0,
+            Self::GlacierCore => 5.0,
+        }
+    }
+
+    const fn skill(self) -> usize {
+        match self {
+            Self::StormMatrix => 12,
+            Self::GlacierCore => 14,
+            Self::VortexColumn => 15,
+        }
+    }
+}
+
 #[derive(Component)]
 pub(crate) struct SkillZone {
     kind: ZoneKind,
@@ -356,18 +442,6 @@ pub(crate) struct SkillZone {
     radius: f32,
     glacier_hits: HashMap<Entity, u8>,
     profile: DamageProfile,
-}
-
-impl SkillZone {
-    pub(crate) fn lighting_radius(&self) -> f32 {
-        self.radius
-    }
-    pub(crate) fn lighting_profile(&self) -> &DamageProfile {
-        &self.profile
-    }
-    pub(crate) fn uses_authored_ground_material(&self) -> bool {
-        self.kind == ZoneKind::VortexColumn
-    }
 }
 
 #[derive(Component)]
@@ -383,6 +457,8 @@ struct ExecutionBrand {
 pub(crate) struct HomingSword {
     target: Entity,
     damage: f32,
+    /// From how far it hits.
+    reach: f32,
     speed: f32,
     remaining: f32,
     profile: DamageProfile,
@@ -392,6 +468,8 @@ pub(crate) struct HomingSword {
 pub(crate) struct BloodWheel {
     origin: Vec3,
     direction: Vec3,
+    /// Its radius.
+    reach: f32,
     speed: f32,
     max_distance: f32,
     traveled: f32,
@@ -407,6 +485,7 @@ pub(crate) struct BloodWheel {
 #[derive(Component)]
 struct TransmuteKillWatch {
     target: Entity,
+    place: Vec3,
     expected_lethal: bool,
     chance: f32,
     reward: u32,
@@ -415,6 +494,7 @@ struct TransmuteKillWatch {
 #[derive(Debug, Clone, Copy)]
 struct TransmuteReward {
     target: Entity,
+    place: Vec3,
     expected_lethal: bool,
     chance: f32,
     reward: u32,
@@ -596,16 +676,11 @@ pub(super) fn tick_skill_runtime(
             burn.tick_remaining += BURN_TICK_SECONDS;
         }
         if due_damage > 0.0 {
-            schedule_typed_strike(
-                &mut commands,
+            commands.spawn(SkillStrike::on(
                 entity,
                 due_damage,
-                0.0,
-                0.05,
-                false,
-                0.38,
                 DamageProfile::new(DamageElement::Flame, DamageClass::Reaction).as_burn_tick(),
-            );
+            ));
         }
         if burn.remaining <= 0.0 {
             expired_burns.push(entity);
@@ -651,36 +726,26 @@ fn update_triune_engine(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The hero lies where he fell, and there he stands up again.
 fn intercept_ember_rebirth(
     mut commands: Commands,
     session: Res<GameSession>,
     build: Res<PlayerBuild>,
     mut vitals: ResMut<HeroVitals>,
     mut runtime: ResMut<SkillRuntime>,
-    mut hero: Query<(&mut Transform, &mut Visibility), With<Hero>>,
+    heroes: Query<&Transform, With<Hero>>,
 ) {
-    if session.paused || session.finished {
+    if session.paused || session.finished || vitals.alive && vitals.health > 0.0 {
         return;
     }
-    let Ok((mut transform, mut visibility)) = hero.single_mut() else {
+    let Ok(hero) = heroes.single() else {
         return;
     };
-    if vitals.alive && vitals.health > 0.0 {
-        runtime.last_hero_position = transform.translation;
-        return;
-    }
     let rank = build.skills[25];
     if !ember_rebirth_ready(rank, runtime.cooldowns[25], vitals.health) {
         return;
     }
-    let had_settled_death = !vitals.alive;
-    let position = if had_settled_death {
-        runtime.last_hero_position
-    } else {
-        transform.translation
-    };
-    if had_settled_death {
+    if !vitals.alive {
         vitals.deaths = vitals.deaths.saturating_sub(1);
     }
     vitals.alive = true;
@@ -689,20 +754,13 @@ fn intercept_ember_rebirth(
     vitals.invulnerable_remaining = vitals
         .invulnerable_remaining
         .max(0.8 * skill_utility_multiplier(25));
-    transform.translation = position;
-    *visibility = Visibility::Visible;
     runtime.cooldowns[25] = skill_cooldown(25);
-    let damage = scaled_skill_damage(25, rank, &build, &vitals, &runtime);
-    schedule_typed_fixed_strike(
-        &mut commands,
-        position,
-        damage,
-        0.0,
+    commands.spawn(SkillStrike::at(
+        hero.translation,
         skill_effect_radius(25, rank).unwrap(),
-        true,
-        skill_effect_radius(25, rank).unwrap(),
+        scaled_skill_damage(25, rank, &build, &vitals, &runtime),
         DamageProfile::for_skill(25),
-    );
+    ));
 }
 
 fn sync_orbit_blades(
@@ -710,8 +768,6 @@ fn sync_orbit_blades(
     session: Res<GameSession>,
     build: Res<PlayerBuild>,
     vitals: Res<HeroVitals>,
-    art: Option<Res<orbit_art::OrbitArt>>,
-    hero: Query<&Transform, With<Hero>>,
     blades: Query<(Entity, &OrbitBlade)>,
     evolution: Option<Res<super::skill_evolution::SkillEvolution>>,
 ) {
@@ -733,26 +789,9 @@ fn sync_orbit_blades(
             occupied[blade.slot as usize] = true;
         }
     }
-    if desired == 0 {
-        return;
-    }
-    let Some(art) = art else {
-        return;
-    };
-    let Ok(hero) = hero.single() else {
-        return;
-    };
-    for slot in 0..desired {
-        if occupied[slot as usize] {
-            continue;
-        }
-        orbit_art::spawn(
-            &mut commands,
-            &art,
-            hero.translation + Vec3::Y * 0.48,
-            rank,
-            slot,
-        );
+    for slot in (0..desired).filter(|slot| !occupied[*slot as usize]) {
+        // `update_orbit_blades` puts it on the circle in the same frame
+        commands.spawn((OrbitBlade { slot }, Transform::default()));
     }
 }
 
@@ -768,14 +807,14 @@ fn update_oath_banners(
     mut build: ResMut<PlayerBuild>,
     mut vitals: ResMut<HeroVitals>,
     selected: Res<SelectedHero>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
     mut banners: Query<(Entity, &mut OathBanner)>,
 ) {
     if session.finished || selected.is_changed() || build.skills[21] == 0 {
         for (entity, mut banner) in &mut banners {
             retire_oath_banner(
                 &mut commands,
-                &mut pools,
+                &mut field,
                 entity,
                 &mut banner,
                 &mut build,
@@ -798,13 +837,14 @@ fn update_oath_banners(
             banner.repair_remaining -= active_delta;
             while banner.repair_remaining <= 0.0 {
                 session.heal_gate(skill_utility_multiplier(21));
+                field.fx.mend(super::HERO_RESPAWN_POSITION, 0.9, 3);
                 banner.repair_remaining += 1.0;
             }
         }
         if banner.remaining <= 0.0 {
             retire_oath_banner(
                 &mut commands,
-                &mut pools,
+                &mut field,
                 entity,
                 &mut banner,
                 &mut build,
@@ -816,14 +856,14 @@ fn update_oath_banners(
 
 fn retire_oath_banner(
     commands: &mut Commands,
-    pools: &mut CombatPools,
+    field: &mut Field,
     entity: Entity,
     banner: &mut OathBanner,
     build: &mut PlayerBuild,
     vitals: &mut HeroVitals,
 ) -> bool {
     remove_banner_bonuses(banner, build, vitals);
-    pools.retire_summon(commands, entity)
+    field.roster.dismiss(commands, entity)
 }
 
 fn cleanup_skill_summons(
@@ -844,7 +884,7 @@ fn cleanup_skill_summons(
         With<SkillSummon>,
     >,
     mut runtime: ResMut<SkillRuntime>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
 ) {
     for (entity, bone, hound, tide, turret, wyrm, colossus) in &summons {
         let skill = if bone.is_some() {
@@ -869,7 +909,7 @@ fn cleanup_skill_summons(
             continue;
         }
         runtime.tide_repairs.remove(&entity);
-        pools.retire_summon(&mut commands, entity);
+        field.roster.dismiss(&mut commands, entity);
     }
 }
 
@@ -909,8 +949,7 @@ pub(crate) fn test_storm_matrix_order_pulse(
     world
         .run_system_once(
             move |mut commands: Commands,
-                  assets: Res<GameAssets>,
-                  mut pools: ResMut<CombatPools>,
+                  mut field: Field,
                   build: Res<PlayerBuild>,
                   vitals: Res<HeroVitals>,
                   mut runtime: ResMut<SkillRuntime>,
@@ -935,8 +974,7 @@ pub(crate) fn test_storm_matrix_order_pulse(
                 let mut budget = SummonBudget::from_existing(0, 0);
                 cast_rare_skills(
                     &mut commands,
-                    &assets,
-                    &mut pools,
+                    &mut field,
                     &build,
                     &vitals,
                     Vec3::ZERO,
@@ -979,16 +1017,8 @@ pub(crate) fn test_resolve_typed_strike(world: &mut World, target: Entity, area:
     use bevy::ecs::system::RunSystemOnce;
     world
         .run_system_once(move |mut commands: Commands| {
-            schedule_typed_strike(
-                &mut commands,
-                target,
-                100.0,
-                0.0,
-                0.05,
-                area,
-                0.5,
-                DamageProfile::for_skill(0),
-            );
+            let strike = SkillStrike::on(target, 100.0, DamageProfile::for_skill(0));
+            commands.spawn(if area { strike.around(0.05) } else { strike });
         })
         .unwrap();
     world.run_system_once(resolve_skill_strikes).unwrap();
@@ -1002,7 +1032,7 @@ fn update_spell_zones(
     build: Res<PlayerBuild>,
     vitals: Res<HeroVitals>,
     mut runtime: ResMut<SkillRuntime>,
-    mut zones: Query<(Entity, &mut SkillZone, &mut Transform), (Without<Enemy>, Without<Hero>)>,
+    mut zones: Query<(Entity, &mut SkillZone, &Transform), (Without<Enemy>, Without<Hero>)>,
     mut enemies: Query<
         (
             Entity,
@@ -1019,7 +1049,7 @@ fn update_spell_zones(
         return;
     }
     let delta = time.delta_secs();
-    for (zone_entity, mut zone, mut zone_transform) in &mut zones {
+    for (zone_entity, mut zone, zone_transform) in &mut zones {
         let active_delta = delta.min(zone.remaining.max(0.0));
         zone.remaining -= delta;
         if active_delta <= 0.0 && zone.remaining <= 0.0 {
@@ -1027,7 +1057,6 @@ fn update_spell_zones(
             continue;
         }
         zone.pulse_remaining -= active_delta;
-        zone_transform.rotate_y(active_delta * 1.6);
         let interval = zone_pulse_interval(zone.kind);
         let mut pulses = 0_u8;
         while zone.pulse_remaining <= 0.0 {
@@ -1065,19 +1094,14 @@ fn update_spell_zones(
 
         for _ in 0..pulses {
             for target in &affected {
-                schedule_typed_strike(
-                    &mut commands,
-                    target.entity,
-                    zone.damage_per_pulse,
-                    0.0,
-                    0.05,
-                    false,
-                    match zone.kind {
-                        ZoneKind::StormMatrix => 0.7,
-                        ZoneKind::GlacierCore => 0.62,
-                        ZoneKind::VortexColumn => 0.55,
-                    },
-                    zone.profile,
+                commands.spawn(
+                    SkillStrike::on(target.entity, zone.damage_per_pulse, zone.profile).seen(
+                        if zone.kind == ZoneKind::StormMatrix {
+                            Seen::Arc(center + show::CLOUD)
+                        } else {
+                            Seen::Plain
+                        },
+                    ),
                 );
                 if zone.kind == ZoneKind::GlacierCore {
                     let hits = zone.glacier_hits.entry(target.entity).or_default();
@@ -1122,15 +1146,13 @@ fn update_execution_brands(
             continue;
         };
         if execution_ready(enemy.hp, enemy.max_hp, brand.threshold) {
-            schedule_typed_strike(
-                &mut commands,
-                brand.target,
-                enemy.max_hp * 50.0,
-                0.0,
-                0.05,
-                false,
-                1.25,
-                DamageProfile::for_skill(18),
+            commands.spawn(
+                SkillStrike::on(
+                    brand.target,
+                    enemy.max_hp * 50.0,
+                    DamageProfile::for_skill(18),
+                )
+                .seen(Seen::Blade),
             );
             commands.entity(entity).despawn();
         } else if brand.remaining <= 0.0 {
@@ -1171,21 +1193,11 @@ fn update_homing_swords(
         };
         sword.target = target_entity;
         let offset = target_position - transform.translation;
-        if offset.length() <= 0.55 * (transform.scale.x / 0.62) {
-            schedule_typed_strike(
-                &mut commands,
-                target_entity,
-                sword.damage,
-                0.0,
-                0.05,
-                false,
-                0.58,
-                sword.profile,
-            );
+        if offset.length() <= sword.reach {
+            commands.spawn(SkillStrike::on(target_entity, sword.damage, sword.profile));
             commands.entity(entity).despawn();
         } else {
             transform.translation += offset.normalize_or_zero() * sword.speed * delta;
-            transform.rotate_y(delta * 12.0);
         }
     }
 }
@@ -1216,13 +1228,12 @@ fn update_blood_wheels(
                 wheel.returning = true;
             }
         }
-        transform.rotate_z(delta * 10.0);
         for (enemy_entity, enemy_transform, enemy) in &enemies {
             if enemy.hp <= 0.0
                 || transform
                     .translation
                     .distance_squared(enemy_transform.translation)
-                    > (0.82 * transform.scale.x / 1.15).powi(2)
+                    > wheel.reach.powi(2)
             {
                 continue;
             }
@@ -1234,20 +1245,15 @@ fn update_blood_wheels(
             if !first_leg_hit {
                 continue;
             }
-            schedule_typed_strike(
-                &mut commands,
+            commands.spawn(SkillStrike::on(
                 enemy_entity,
                 wheel.damage,
-                0.0,
-                0.05,
-                false,
-                0.72,
                 if leg_returning {
                     wheel.return_profile
                 } else {
                     wheel.outbound_profile
                 },
-            );
+            ));
             if leg_returning {
                 add_burn(
                     &mut runtime.burns,
@@ -1268,12 +1274,14 @@ fn resolve_transmute_kills(
     mut commands: Commands,
     mut session: ResMut<GameSession>,
     mut rng: ResMut<RunRng>,
+    mut field: Field,
     watches: Query<(Entity, &TransmuteKillWatch)>,
     enemies: Query<(), With<Enemy>>,
 ) {
     for (entity, watch) in &watches {
         if watch.expected_lethal && !enemies.contains(watch.target) && rng.unit() < watch.chance {
             session.gold = session.gold.saturating_add(watch.reward.max(1));
+            field.fx.coins(watch.place, 4);
         }
         commands.entity(entity).despawn();
     }
@@ -1313,8 +1321,6 @@ fn update_orbit_blades(
         } * rank_size(rank);
         transform.translation =
             hero.translation + Vec3::new(angle.cos() * radius, 0.48, angle.sin() * radius);
-        transform.rotation = Quat::from_rotation_y(session.elapsed * 11.0 + blade.slot as f32);
-        transform.scale = Vec3::splat(orbit_art::scale(rank));
         let mut contacts = Vec::new();
         for (enemy_entity, enemy_transform, enemy) in &enemies {
             if enemy.hp <= 0.0
@@ -1345,16 +1351,11 @@ fn update_orbit_blades(
         });
         for (enemy_entity, _) in contacts {
             runtime.orbit_hit_cooldowns.insert(enemy_entity, 1.0);
-            schedule_typed_strike(
-                &mut commands,
+            commands.spawn(SkillStrike::on(
                 enemy_entity,
                 damage,
-                0.0,
-                0.05,
-                false,
-                0.52,
                 DamageProfile::for_skill(6),
-            );
+            ));
         }
     }
 }
@@ -1363,98 +1364,50 @@ fn resolve_skill_strikes(
     mut commands: Commands,
     time: Res<Time>,
     session: Res<GameSession>,
-    assets: Option<Res<GameAssets>>,
     mut strikes: Query<(Entity, &mut SkillStrike)>,
     targets: Query<&Transform, With<Enemy>>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
 ) {
     if session.paused || session.finished {
         return;
     }
-    let Some(assets) = assets else {
-        return;
-    };
     for (entity, mut strike) in &mut strikes {
         strike.delay -= time.delta_secs();
+        let target = targets.get(strike.target).map(|at| at.translation).ok();
+        if target.is_some() {
+            strike.place = target;
+        }
+        // what was meant for one alone goes with him; stars and stones fall where he stood
+        let Some(place) = strike.place.filter(|_| strike.area || target.is_some()) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
         if strike.delay > 0.0 {
             continue;
         }
-        let position = if let Some(position) = strike.fixed_position {
-            position
-        } else {
-            let Ok(target) = targets.get(strike.target) else {
-                commands.entity(entity).despawn();
-                continue;
-            };
-            target.translation
-        };
-        let Some(projectile_entity) = pools.rent_projectile(
+        let hits = if strike.area { u8::MAX } else { 0 };
+        let blow = strike_at(
             &mut commands,
-            assets.projectile_mesh.clone(),
-            assets.projectile_material.clone(),
-            Transform::from_translation(position + Vec3::Y * 0.18)
-                .with_scale(Vec3::splat(if strike.area { 0.8 } else { 0.32 })),
-            Projectile {
-                velocity: Vec3::ZERO,
-                damage: strike.damage.max(1.0),
-                radius: strike.radius,
-                remaining_hits: if strike.area { u8::MAX } else { 0 },
-                lifetime: 0.12,
-            },
-        ) else {
-            continue;
-        };
-        commands.entity(projectile_entity).insert(strike.profile);
+            place,
+            strike.damage.max(1.0),
+            strike.radius,
+            hits,
+            strike.profile,
+        );
         if !strike.area {
-            super::combat::restrict_projectile_to_target(
-                &mut commands,
-                projectile_entity,
-                strike.target,
-            );
+            restrict_projectile_to_target(&mut commands, blow, strike.target);
         }
         for reward in &strike.transmute_rewards {
             commands.spawn(TransmuteKillWatch {
                 target: reward.target,
+                place: reward.place,
                 expected_lethal: reward.expected_lethal,
                 chance: reward.chance,
                 reward: reward.reward,
             });
         }
-        if let Some(impact) = pools.rent_impact_fx(
-            &mut commands,
-            assets.fx_mesh.clone(),
-            assets.storm_material.clone(),
-            Transform::from_xyz(position.x, 0.16, position.z).with_scale(Vec3::splat(0.12)),
-            ImpactFx {
-                lifetime: 0.24,
-                start_scale: 0.12,
-                end_scale: strike.fx_scale,
-            },
-        ) {
-            commands
-                .entity(impact)
-                .insert(super::skill_lighting::GroundLightProfile(strike.profile));
-        }
+        show::land(&mut field.fx, &strike, place);
         commands.entity(entity).despawn();
-    }
-}
-
-fn animate_skill_visuals(
-    mut commands: Commands,
-    time: Res<Time>,
-    session: Res<GameSession>,
-    mut bolts: Query<(Entity, &mut SkillVisualBolt, &mut Transform)>,
-) {
-    if session.paused {
-        return;
-    }
-    for (entity, mut bolt, mut transform) in &mut bolts {
-        transform.translation += bolt.velocity * time.delta_secs();
-        transform.rotate_y(time.delta_secs() * 9.0);
-        bolt.lifetime -= time.delta_secs();
-        if bolt.lifetime <= 0.0 {
-            commands.entity(entity).despawn();
-        }
     }
 }
 
@@ -1465,9 +1418,8 @@ fn cast_learned_skills(
     build: Res<PlayerBuild>,
     mut vitals: ResMut<HeroVitals>,
     mut rng: ResMut<RunRng>,
-    assets: Option<Res<GameAssets>>,
     attack_volleys: Res<AttackVolleyRuntime>,
-    hero_query: Query<&Transform, With<Hero>>,
+    hero_query: Query<(&Transform, Option<&Figure>), With<Hero>>,
     enemy_query: Query<(
         Entity,
         &Transform,
@@ -1479,16 +1431,13 @@ fn cast_learned_skills(
     sentries: Query<(), With<BoneSentry>>,
     summons: Query<(), With<PlayerSummon>>,
     mut runtime: ResMut<SkillRuntime>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
     market_effects: Res<MarketEffects>,
 ) {
     if session.paused || session.finished || !vitals.can_act() {
         return;
     }
-    let Some(assets) = assets else {
-        return;
-    };
-    let Ok(hero) = hero_query.single() else {
+    let Ok((hero, figure)) = hero_query.single() else {
         return;
     };
     let origin = hero.translation;
@@ -1496,6 +1445,7 @@ fn cast_learned_skills(
         .iter()
         .filter(|(_, transform, enemy, _, _, _)| {
             enemy.hp > 0.0
+                && transform.translation.x <= ENTRANCE
                 && origin.distance_squared(transform.translation)
                     <= (build.attack_range + 5.0).powi(2)
         })
@@ -1511,6 +1461,8 @@ fn cast_learned_skills(
         })
     });
     let primary = targets.first().copied();
+    let way = primary.map_or(Vec3::X, |target| target.position - origin);
+    runtime.hand = muzzle(figure, origin, way);
     let mut summon_budget =
         SummonBudget::from_existing(summons.iter().count(), market_effects.summon_cap_bonus());
 
@@ -1519,16 +1471,7 @@ fn cast_learned_skills(
         attack_volleys.resolved_this_frame,
         |runtime| {
             if let Some(target) = primary {
-                cast_attack_procs(
-                    &mut commands,
-                    &assets,
-                    &mut pools,
-                    &build,
-                    &vitals,
-                    origin,
-                    target,
-                    runtime,
-                );
+                cast_attack_procs(&mut commands, &build, &vitals, origin, target, runtime);
             }
         },
     );
@@ -1536,19 +1479,16 @@ fn cast_learned_skills(
     if let Some(target) = primary {
         cast_arc_chain(
             &mut commands,
-            &assets,
-            &mut pools,
+            &mut field,
             &build,
             &vitals,
-            origin,
             target,
             &targets,
             &mut runtime,
         );
         cast_frost_lance(
             &mut commands,
-            &assets,
-            &mut pools,
+            &mut field,
             &build,
             &vitals,
             origin,
@@ -1558,8 +1498,7 @@ fn cast_learned_skills(
         );
         cast_tidal_fan(
             &mut commands,
-            &assets,
-            &mut pools,
+            &mut field,
             &build,
             &vitals,
             origin,
@@ -1569,19 +1508,16 @@ fn cast_learned_skills(
         );
         cast_arcane_star(
             &mut commands,
-            &assets,
-            &mut pools,
+            &mut field,
             &build,
             &vitals,
-            origin,
             target,
             &targets,
             &mut runtime,
         );
         cast_ground_pulse(
             &mut commands,
-            &assets,
-            &mut pools,
+            &mut field,
             &build,
             &vitals,
             origin,
@@ -1593,8 +1529,7 @@ fn cast_learned_skills(
 
     cast_bone_sentry(
         &mut commands,
-        &assets,
-        &mut pools,
+        &mut field,
         &build,
         &vitals,
         origin,
@@ -1604,8 +1539,7 @@ fn cast_learned_skills(
     );
     cast_spirit_hounds(
         &mut commands,
-        &assets,
-        &mut pools,
+        &mut field,
         &build,
         &vitals,
         origin,
@@ -1614,8 +1548,7 @@ fn cast_learned_skills(
     );
     cast_cinder_aura(
         &mut commands,
-        &assets,
-        &mut pools,
+        &mut field,
         &build,
         &vitals,
         origin,
@@ -1626,8 +1559,7 @@ fn cast_learned_skills(
     if let Some(target) = primary {
         cast_rare_skills(
             &mut commands,
-            &assets,
-            &mut pools,
+            &mut field,
             &build,
             &vitals,
             origin,
@@ -1638,8 +1570,7 @@ fn cast_learned_skills(
         );
         cast_epic_skills(
             &mut commands,
-            &assets,
-            &mut pools,
+            &mut field,
             &mut session,
             &build,
             &mut vitals,
@@ -1667,8 +1598,6 @@ fn apply_resolved_attack_volleys(
 #[allow(clippy::too_many_arguments)]
 fn cast_attack_procs(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
     build: &PlayerBuild,
     vitals: &HeroVitals,
     origin: Vec3,
@@ -1682,24 +1611,26 @@ fn cast_attack_procs(
             .is_multiple_of(ember_attack_interval(ember_rank) as u64)
     {
         let damage = scaled_skill_damage(1, ember_rank, build, vitals, runtime);
-        let direction = (target.position - origin).normalize_or_zero();
-        if spawn_typed_projectile(
+        shoot(
             commands,
-            assets,
-            pools,
-            origin + Vec3::Y * 0.3,
-            direction,
-            build.projectile_speed,
-            damage,
-            0.46 * rank_size(ember_rank),
-            0,
-            1.5 * rank_size(ember_rank),
-            0.94 * rank_size(ember_rank),
+            origin,
+            runtime.hand,
+            Projectile {
+                velocity: (target.position - origin).normalize_or_zero() * build.projectile_speed,
+                damage,
+                radius: 0.46 * rank_size(ember_rank),
+                remaining_hits: 0,
+                lifetime: 1.5 * rank_size(ember_rank),
+            },
             DamageProfile::for_skill(1).with_burn(),
-        ) {
-            let burn_cap = 3;
-            add_burn(&mut runtime.burns, target.entity, damage, burn_cap);
-        }
+            Missile::new(
+                Kind::Arrow,
+                DamageElement::Flame,
+                1.25 * rank_size(ember_rank).sqrt(),
+            ),
+        );
+        let burn_cap = 3;
+        add_burn(&mut runtime.burns, target.entity, damage, burn_cap);
     }
 
     let volley_rank = build.skills[7];
@@ -1709,19 +1640,23 @@ fn cast_attack_procs(
         for shot in 0..count {
             let spread = shot as f32 - (count as f32 - 1.0) * 0.5;
             let direction = Quat::from_rotation_y(spread * 0.105) * base_direction;
-            spawn_typed_projectile(
+            shoot(
                 commands,
-                assets,
-                pools,
-                origin + Vec3::Y * 0.3,
-                direction,
-                build.projectile_speed * 1.08,
-                build.attack_damage * 0.6,
-                0.4 * rank_size(volley_rank),
-                4,
-                1.7 * rank_size(volley_rank),
-                0.66 * rank_size(volley_rank),
+                origin,
+                runtime.hand,
+                Projectile {
+                    velocity: direction * build.projectile_speed * 1.08,
+                    damage: build.attack_damage * 0.6,
+                    radius: 0.4 * rank_size(volley_rank),
+                    remaining_hits: 4,
+                    lifetime: 1.7 * rank_size(volley_rank),
+                },
                 DamageProfile::for_skill(7),
+                Missile::new(
+                    Kind::Arrow,
+                    DamageElement::Physical,
+                    0.9 * rank_size(volley_rank).sqrt(),
+                ),
             );
         }
     }
@@ -1730,11 +1665,9 @@ fn cast_attack_procs(
 #[allow(clippy::too_many_arguments)]
 fn cast_arc_chain(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     build: &PlayerBuild,
     vitals: &HeroVitals,
-    origin: Vec3,
     first: TargetInfo,
     targets: &[TargetInfo],
     runtime: &mut SkillRuntime,
@@ -1751,33 +1684,19 @@ fn cast_arc_chain(
         arc_chain_hit_count(rank),
         skill_effect_radius(0, rank).unwrap(),
     );
-    let mut from = origin;
+    let mut from = runtime.hand;
     for (hop, target) in chain.iter().enumerate() {
-        schedule_typed_strike(
-            commands,
-            target.entity,
-            damage,
-            hop as f32 * 0.09,
-            0.05,
-            false,
-            0.58,
-            DamageProfile::for_skill(0),
+        commands.spawn(
+            SkillStrike::on(target.entity, damage, DamageProfile::for_skill(0))
+                .after(hop as f32 * 0.09)
+                .seen(Seen::Arc(from)),
         );
-        spawn_visual_bolt(
-            commands,
-            assets,
-            from,
-            target.position,
-            22.0,
-            0.38 * rank_size(rank),
-        );
-        from = target.position;
+        from = target.position + Vec3::Y * 1.1;
     }
     apply_static_seals(commands, runtime, chain, build, vitals, 0.04);
     record_spell_and_echo(
         commands,
-        assets,
-        pools,
+        field,
         runtime,
         build,
         SpellRecord {
@@ -1792,8 +1711,7 @@ fn cast_arc_chain(
 #[allow(clippy::too_many_arguments)]
 fn cast_frost_lance(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     build: &PlayerBuild,
     vitals: &HeroVitals,
     origin: Vec3,
@@ -1820,22 +1738,24 @@ fn cast_frost_lance(
             0.075
         };
         let direction = Quat::from_rotation_y(spread) * base_direction;
-        if !spawn_typed_projectile(
+        shoot(
             commands,
-            assets,
-            pools,
-            origin + Vec3::Y * 0.34,
-            direction,
-            build.projectile_speed * 0.92,
-            damage,
-            0.5 * rank_size(rank),
-            1,
-            1.8 * rank_size(rank),
-            0.86 * rank_size(rank),
+            origin,
+            runtime.hand,
+            Projectile {
+                velocity: direction * build.projectile_speed * 0.92,
+                damage,
+                radius: 0.5 * rank_size(rank),
+                remaining_hits: 1,
+                lifetime: 1.8 * rank_size(rank),
+            },
             DamageProfile::for_skill(2),
-        ) {
-            continue;
-        }
+            Missile::new(
+                Kind::Shard,
+                DamageElement::Frost,
+                1.6 * rank_size(rank).sqrt(),
+            ),
+        );
         for target in line_targets(
             origin,
             direction,
@@ -1853,8 +1773,7 @@ fn cast_frost_lance(
     apply_static_seals(commands, runtime, marked, build, vitals, 0.05);
     record_spell_and_echo(
         commands,
-        assets,
-        pools,
+        field,
         runtime,
         build,
         SpellRecord {
@@ -1869,8 +1788,7 @@ fn cast_frost_lance(
 #[allow(clippy::too_many_arguments)]
 fn cast_tidal_fan(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     build: &PlayerBuild,
     vitals: &HeroVitals,
     origin: Vec3,
@@ -1894,8 +1812,7 @@ fn cast_tidal_fan(
     );
     record_spell_and_echo(
         commands,
-        assets,
-        pools,
+        field,
         runtime,
         build,
         SpellRecord {
@@ -1909,8 +1826,7 @@ fn cast_tidal_fan(
 
 fn cast_bone_sentry(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     build: &PlayerBuild,
     vitals: &HeroVitals,
     _origin: Vec3,
@@ -1932,13 +1848,12 @@ fn cast_bone_sentry(
         return;
     }
     let damage = scaled_skill_damage(4, rank, build, vitals, runtime);
-
-    let Some(entity) = pools.rent_scene_summon(
+    let Some(entity) = call(
         commands,
-        SummonVisual::BoneSentry,
-        assets.summon_scenes[0].clone(),
-        Transform::from_translation(growth::bone_anchor(existing_sentries))
-            .with_scale(growth::summon_scale(4, rank)),
+        field,
+        4,
+        rank,
+        growth::bone_anchor(existing_sentries),
     ) else {
         return;
     };
@@ -1953,8 +1868,7 @@ fn cast_bone_sentry(
 
 fn cast_spirit_hounds(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     build: &PlayerBuild,
     vitals: &HeroVitals,
     origin: Vec3,
@@ -1973,17 +1887,8 @@ fn cast_spirit_hounds(
             break;
         }
         let angle = index as f32 * std::f32::consts::TAU / count as f32;
-        let Some(entity) = pools.rent_scene_summon(
-            commands,
-            SummonVisual::SpiritHound,
-            assets.summon_scenes[1].clone(),
-            Transform::from_translation(Vec3::new(
-                origin.x.max(super::resources::GATE_POSITION.x + 1.8) + angle.cos() * 0.9,
-                0.0,
-                angle.sin() * 0.9,
-            ))
-            .with_scale(growth::summon_scale(5, rank)),
-        ) else {
+        let at = Vec3::new(origin.x + angle.cos() * 0.9, 0.0, angle.sin() * 0.9);
+        let Some(entity) = call(commands, field, 5, rank, at) else {
             break;
         };
         commands.entity(entity).insert((
@@ -2001,11 +1906,9 @@ fn cast_spirit_hounds(
 #[allow(clippy::too_many_arguments)]
 fn cast_arcane_star(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     build: &PlayerBuild,
     vitals: &HeroVitals,
-    origin: Vec3,
     first: TargetInfo,
     targets: &[TargetInfo],
     runtime: &mut SkillRuntime,
@@ -2016,17 +1919,12 @@ fn cast_arcane_star(
     }
     runtime.begin_cast(8);
     let damage = scaled_skill_damage(8, rank, build, vitals, runtime);
-    schedule_typed_strike(
-        commands,
-        first.entity,
-        damage,
-        0.18,
-        skill_effect_radius(8, rank).unwrap(),
-        true,
-        skill_effect_radius(8, rank).unwrap(),
-        DamageProfile::for_skill(8),
+    commands.spawn(
+        SkillStrike::on(first.entity, damage, DamageProfile::for_skill(8))
+            .around(skill_effect_radius(8, rank).unwrap())
+            .after(0.18)
+            .seen(Seen::Star),
     );
-    spawn_visual_bolt(commands, assets, origin, first.position, 15.5, 0.72);
     let marked: Vec<TargetInfo> = targets
         .iter()
         .copied()
@@ -2038,8 +1936,7 @@ fn cast_arcane_star(
     apply_static_seals(commands, runtime, marked, build, vitals, 0.18);
     record_spell_and_echo(
         commands,
-        assets,
-        pools,
+        field,
         runtime,
         build,
         SpellRecord {
@@ -2054,8 +1951,7 @@ fn cast_arcane_star(
 #[allow(clippy::too_many_arguments)]
 fn cast_ground_pulse(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     build: &PlayerBuild,
     vitals: &HeroVitals,
     origin: Vec3,
@@ -2079,47 +1975,30 @@ fn cast_ground_pulse(
                 forward,
                 target.position,
                 skill_effect_radius(9, rank).unwrap(),
-                36.0_f32.to_radians(),
+                QUAKE_ANGLE,
             )
         })
         .collect();
     for target in &hit {
-        let delay = origin.distance(target.position) / 22.0;
-        schedule_typed_strike(
-            commands,
-            target.entity,
-            damage,
-            delay,
-            0.05,
-            false,
-            0.7,
-            DamageProfile::for_skill(9),
+        let delay = origin.distance(target.position) / QUAKE_SPEED;
+        commands.spawn(
+            SkillStrike::on(target.entity, damage, DamageProfile::for_skill(9)).after(delay),
         );
         apply_control(runtime, *target, 0.0, 0.0, 0.6);
     }
     let center = origin + forward * 2.4;
-    if let Some(impact) = pools.rent_impact_fx(
-        commands,
-        assets.fx_mesh.clone(),
-        assets.storm_material.clone(),
-        Transform::from_xyz(center.x, 0.12, center.z).with_scale(Vec3::splat(0.2)),
-        ImpactFx {
-            lifetime: 0.34,
-            start_scale: 0.2,
-            end_scale: 2.5 * rank_size(rank),
-        },
-    ) {
-        commands
-            .entity(impact)
-            .insert(super::skill_lighting::GroundLightProfile(
-                DamageProfile::for_skill(9),
-            ));
-    }
+    show::quake(
+        &mut field.fx,
+        origin,
+        forward,
+        skill_effect_radius(9, rank).unwrap(),
+        QUAKE_ANGLE,
+        QUAKE_SPEED,
+    );
     apply_static_seals(commands, runtime, hit, build, vitals, 0.08);
     record_spell_and_echo(
         commands,
-        assets,
-        pools,
+        field,
         runtime,
         build,
         SpellRecord {
@@ -2133,8 +2012,7 @@ fn cast_ground_pulse(
 
 fn cast_cinder_aura(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     build: &PlayerBuild,
     vitals: &HeroVitals,
     origin: Vec3,
@@ -2172,16 +2050,11 @@ fn cast_cinder_aura(
             .then_with(|| left.entity.to_bits().cmp(&right.entity.to_bits()))
     });
     for target in &nearby {
-        schedule_typed_strike(
-            commands,
+        commands.spawn(SkillStrike::on(
             target.entity,
             tick_damage,
-            0.0,
-            0.05,
-            false,
-            0.42,
             DamageProfile::for_skill(11),
-        );
+        ));
     }
     apply_static_seals(
         commands,
@@ -2194,8 +2067,7 @@ fn cast_cinder_aura(
     if let Some(target) = nearby.first() {
         record_spell_and_echo(
             commands,
-            assets,
-            pools,
+            field,
             runtime,
             build,
             SpellRecord {
@@ -2211,8 +2083,7 @@ fn cast_cinder_aura(
 #[allow(clippy::too_many_arguments)]
 fn cast_rare_skills(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     build: &PlayerBuild,
     vitals: &HeroVitals,
     origin: Vec3,
@@ -2227,18 +2098,14 @@ fn cast_rare_skills(
         let damage = scaled_skill_damage(12, storm_rank, build, vitals, runtime);
         spawn_skill_zone(
             commands,
-            assets,
             primary.position,
             ZoneKind::StormMatrix,
-            4.0,
-            0.6,
             damage,
             skill_effect_radius(12, storm_rank).unwrap(),
         );
         record_spell_and_echo(
             commands,
-            assets,
-            pools,
+            field,
             runtime,
             build,
             SpellRecord {
@@ -2255,34 +2122,7 @@ fn cast_rare_skills(
         runtime.begin_cast(13);
         let radius = skill_effect_radius(13, meteor_rank).unwrap();
         let damage = scaled_skill_damage(13, meteor_rank, build, vitals, runtime);
-        schedule_typed_fixed_strike(
-            commands,
-            primary.position,
-            damage,
-            0.8,
-            radius,
-            true,
-            radius,
-            DamageProfile::for_skill(13),
-        );
-        if let Some(warning) = pools.rent_impact_fx(
-            commands,
-            assets.fx_mesh.clone(),
-            assets.storm_material.clone(),
-            Transform::from_xyz(primary.position.x, 0.1, primary.position.z)
-                .with_scale(Vec3::splat(0.18)),
-            ImpactFx {
-                lifetime: 0.8,
-                start_scale: 0.18,
-                end_scale: radius,
-            },
-        ) {
-            commands
-                .entity(warning)
-                .insert(super::skill_lighting::GroundLightProfile(
-                    DamageProfile::for_skill(13),
-                ));
-        }
+        commands.spawn(meteor(primary.position, radius, damage));
         let affected = targets
             .iter()
             .copied()
@@ -2290,8 +2130,7 @@ fn cast_rare_skills(
         apply_static_seals(commands, runtime, affected, build, vitals, 0.8);
         record_spell_and_echo(
             commands,
-            assets,
-            pools,
+            field,
             runtime,
             build,
             SpellRecord {
@@ -2309,18 +2148,14 @@ fn cast_rare_skills(
         let damage = scaled_skill_damage(14, glacier_rank, build, vitals, runtime);
         spawn_skill_zone(
             commands,
-            assets,
             primary.position,
             ZoneKind::GlacierCore,
-            5.0,
-            0.8,
             damage,
             skill_effect_radius(14, glacier_rank).unwrap(),
         );
         record_spell_and_echo(
             commands,
-            assets,
-            pools,
+            field,
             runtime,
             build,
             SpellRecord {
@@ -2338,18 +2173,14 @@ fn cast_rare_skills(
         let total_damage = scaled_skill_damage(15, vortex_rank, build, vitals, runtime);
         spawn_skill_zone(
             commands,
-            assets,
             primary.position,
             ZoneKind::VortexColumn,
-            4.0,
-            0.5,
             total_damage / 8.0,
             skill_effect_radius(15, vortex_rank).unwrap(),
         );
         record_spell_and_echo(
             commands,
-            assets,
-            pools,
+            field,
             runtime,
             build,
             SpellRecord {
@@ -2365,16 +2196,12 @@ fn cast_rare_skills(
     if tide_rank > 0 && runtime.cooldowns[16] <= 0.0 {
         runtime.cooldowns[16] = skill_cooldown(16);
         if summon_budget.take()
-            && let Some(entity) = pools.rent_scene_summon(
+            && let Some(entity) = call(
                 commands,
-                SummonVisual::TideElemental,
-                assets.summon_scenes[2].clone(),
-                Transform::from_translation(Vec3::new(
-                    origin.x.max(super::resources::GATE_POSITION.x + 1.8),
-                    0.0,
-                    -0.9,
-                ))
-                .with_scale(growth::summon_scale(16, tide_rank)),
+                field,
+                16,
+                tide_rank,
+                Vec3::new(origin.x, 0.0, -0.9),
             )
         {
             commands.entity(entity).insert((
@@ -2396,14 +2223,7 @@ fn cast_rare_skills(
     if turret_rank > 0 && runtime.cooldowns[17] <= 0.0 {
         runtime.cooldowns[17] = skill_cooldown(17);
         if summon_budget.take()
-            && let Some(entity) = pools.rent_scene_summon(
-                commands,
-                SummonVisual::BoltTurret,
-                assets.summon_scenes[3].clone(),
-                Transform::from_translation(super::resources::GATE_POSITION + Vec3::Y * 2.1)
-                    .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2))
-                    .with_scale(growth::summon_scale(17, turret_rank)),
-            )
+            && let Some(entity) = call(commands, field, 17, turret_rank, TURRET_PLACE)
         {
             commands.entity(entity).insert((
                 SkillSummon,
@@ -2431,24 +2251,6 @@ fn cast_rare_skills(
                 remaining: 8.0,
                 threshold: execution_threshold(target.special),
             });
-            if let Some(impact) = pools.rent_impact_fx(
-                commands,
-                assets.fx_mesh.clone(),
-                assets.storm_material.clone(),
-                Transform::from_xyz(target.position.x, 0.2, target.position.z)
-                    .with_scale(Vec3::splat(0.15)),
-                ImpactFx {
-                    lifetime: 0.72,
-                    start_scale: 0.15,
-                    end_scale: 1.3,
-                },
-            ) {
-                commands
-                    .entity(impact)
-                    .insert(super::skill_lighting::GroundLightProfile(
-                        DamageProfile::for_skill(18),
-                    ));
-            }
         }
     }
 
@@ -2461,16 +2263,21 @@ fn cast_rare_skills(
         for index in 0..count {
             let target = targets[index as usize % targets.len()];
             marked.push(target);
+            // they rise behind his shoulders, side by side
+            let lane = origin + Vec3::new(0.0, LANE_HEIGHT, (index as f32 - 1.0) * 0.28);
+            let shoulder = lane + Vec3::new(-0.3, 1.9, (index as f32 - 1.0) * 0.5);
             commands.spawn((
-                Mesh3d(assets.projectile_mesh.clone()),
-                MeshMaterial3d(assets.projectile_material.clone()),
-                Transform::from_translation(
-                    origin + Vec3::new(0.0, 0.38, (index as f32 - 1.0) * 0.28),
+                Transform::from_translation(lane),
+                Missile::new(
+                    Kind::Sword,
+                    DamageElement::Physical,
+                    rank_size(swords_rank).sqrt(),
                 )
-                .with_scale(Vec3::splat(0.62 * rank_size(swords_rank))),
+                .leaving(shoulder, lane),
                 HomingSword {
                     target: target.entity,
                     damage,
+                    reach: 0.55 * rank_size(swords_rank),
                     speed: 18.5,
                     remaining: 2.0 * rank_size(swords_rank),
                     profile: DamageProfile::for_skill(19),
@@ -2480,8 +2287,7 @@ fn cast_rare_skills(
         apply_static_seals(commands, runtime, marked, build, vitals, 0.1);
         record_spell_and_echo(
             commands,
-            assets,
-            pools,
+            field,
             runtime,
             build,
             SpellRecord {
@@ -2497,14 +2303,7 @@ fn cast_rare_skills(
     if banner_rank > 0 && runtime.cooldowns[21] <= 0.0 {
         runtime.cooldowns[21] = skill_cooldown(21);
         if summon_budget.take()
-            && let Some(entity) = pools.rent_mesh_summon(
-                commands,
-                SummonVisual::OathBanner,
-                assets.fx_mesh.clone(),
-                assets.storm_material.clone(),
-                Transform::from_xyz(-9.0, 0.5, -2.3)
-                    .with_scale(growth::summon_scale(21, banner_rank)),
-            )
+            && let Some(entity) = call(commands, field, 21, banner_rank, BANNER_PLACE)
         {
             commands.entity(entity).insert((
                 SkillSummon,
@@ -2536,13 +2335,17 @@ fn cast_rare_skills(
             .iter()
             .map(|target| TransmuteReward {
                 target: target.entity,
+                place: target.position,
                 expected_lethal: target.hp <= damage,
                 chance: (transmute_gold_chance(transmute_rank) * skill_utility_multiplier(22))
                     .min(1.0),
                 reward: target.gold,
             })
             .collect();
-        schedule_transmute_strike(commands, primary.entity, damage, radius, radius, rewards);
+        commands.spawn(SkillStrike {
+            transmute_rewards: rewards,
+            ..SkillStrike::on(primary.entity, damage, DamageProfile::for_skill(22)).around(radius)
+        });
         apply_static_seals(
             commands,
             runtime,
@@ -2553,8 +2356,7 @@ fn cast_rare_skills(
         );
         record_spell_and_echo(
             commands,
-            assets,
-            pools,
+            field,
             runtime,
             build,
             SpellRecord {
@@ -2570,13 +2372,11 @@ fn cast_rare_skills(
     if wheel_rank > 0 && runtime.cast_ready(23) {
         runtime.begin_cast(23);
         commands.spawn((
-            Mesh3d(assets.fx_mesh.clone()),
-            MeshMaterial3d(assets.storm_material.clone()),
-            Transform::from_translation(origin + Vec3::Y * 0.4)
-                .with_scale(Vec3::splat(1.15 * rank_size(wheel_rank))),
+            Transform::from_translation(origin + Vec3::Y * 0.4),
             BloodWheel {
                 origin: origin + Vec3::Y * 0.4,
                 direction: (primary.position - origin).normalize_or_zero(),
+                reach: 0.82 * rank_size(wheel_rank),
                 speed: 14.0,
                 max_distance: (build.attack_range + 2.0).clamp(7.0, 16.0) * rank_size(wheel_rank),
                 traveled: 0.0,
@@ -2595,8 +2395,7 @@ fn cast_rare_skills(
 #[allow(clippy::too_many_arguments)]
 fn cast_epic_skills(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     session: &mut GameSession,
     build: &PlayerBuild,
     vitals: &mut HeroVitals,
@@ -2616,15 +2415,10 @@ fn cast_epic_skills(
         for strike in 0..count {
             let target = targets[strike as usize % targets.len()];
             struck.push(target);
-            schedule_typed_strike(
-                commands,
-                target.entity,
-                damage,
-                strike as f32 * 0.075,
-                0.32,
-                false,
-                1.15,
-                DamageProfile::for_skill(24),
+            commands.spawn(
+                SkillStrike::on(target.entity, damage, DamageProfile::for_skill(24))
+                    .after(strike as f32 * 0.075)
+                    .seen(Seen::Sky),
             );
         }
         apply_static_seals(
@@ -2637,8 +2431,7 @@ fn cast_epic_skills(
         );
         record_spell_and_echo(
             commands,
-            assets,
-            pools,
+            field,
             runtime,
             build,
             SpellRecord {
@@ -2654,16 +2447,12 @@ fn cast_epic_skills(
     if wyrm_rank > 0 && runtime.cooldowns[26] <= 0.0 {
         runtime.cooldowns[26] = skill_cooldown(26);
         if summon_budget.take()
-            && let Some(entity) = pools.rent_scene_summon(
+            && let Some(entity) = call(
                 commands,
-                SummonVisual::FrostWyrm,
-                assets.summon_scenes[4].clone(),
-                Transform::from_translation(Vec3::new(
-                    origin.x.max(super::resources::GATE_POSITION.x + 1.8),
-                    0.0,
-                    1.0,
-                ))
-                .with_scale(growth::summon_scale(26, wyrm_rank)),
+                field,
+                26,
+                wyrm_rank,
+                Vec3::new(origin.x, 0.0, 1.0),
             )
         {
             commands.entity(entity).insert((
@@ -2681,14 +2470,9 @@ fn cast_epic_skills(
     let colossus_rank = build.skills[27];
     if colossus_rank > 0 && runtime.cooldowns[27] <= 0.0 {
         runtime.cooldowns[27] = skill_cooldown(27);
+        let door = Vec3::new(super::resources::GATE_POSITION.x + 2.2, 0.0, 0.0);
         if summon_budget.take()
-            && let Some(entity) = pools.rent_scene_summon(
-                commands,
-                SummonVisual::AncestorColossus,
-                assets.summon_scenes[5].clone(),
-                Transform::from_xyz(super::resources::GATE_POSITION.x + 2.2, 0.0, 0.0)
-                    .with_scale(growth::summon_scale(27, colossus_rank)),
-            )
+            && let Some(entity) = call(commands, field, 27, colossus_rank, door)
         {
             commands.entity(entity).insert((
                 SkillSummon,
@@ -2706,10 +2490,7 @@ fn cast_epic_skills(
         runtime.cooldowns[29] = skill_cooldown(29);
         let outcome = roll_fate_cube(fate_rank, rng.next_u32());
         let rank_value = fate_rank.saturating_sub(1) as f32;
-        let fx_center = match outcome {
-            FateOutcome::Lightning | FateOutcome::FireRain => primary.position,
-            FateOutcome::Heal | FateOutcome::Gold | FateOutcome::Summon => origin,
-        };
+        show::fate(&mut field.fx, origin, outcome);
         match outcome {
             FateOutcome::Lightning => {
                 let damage =
@@ -2717,30 +2498,29 @@ fn cast_epic_skills(
                         * skill_utility_multiplier(29);
                 for strike in 0..6 {
                     let target = targets[strike % targets.len()];
-                    schedule_typed_strike(
-                        commands,
-                        target.entity,
-                        damage,
-                        strike as f32 * 0.08,
-                        0.3,
-                        false,
-                        1.0,
-                        DamageProfile::new(DamageElement::Storm, DamageClass::Spell),
+                    commands.spawn(
+                        SkillStrike::on(
+                            target.entity,
+                            damage,
+                            DamageProfile::new(DamageElement::Storm, DamageClass::Spell),
+                        )
+                        .after(strike as f32 * 0.08)
+                        .seen(Seen::Sky),
                     );
                 }
             }
             FateOutcome::FireRain => {
                 let damage = (130.0 + 65.0 * rank_value + effective_spell_power(vitals, runtime))
                     * skill_utility_multiplier(29);
-                schedule_typed_fixed_strike(
-                    commands,
-                    primary.position,
-                    damage,
-                    0.35,
-                    3.2,
-                    true,
-                    3.35,
-                    DamageProfile::new(DamageElement::Flame, DamageClass::Spell).with_burn(),
+                commands.spawn(
+                    SkillStrike::at(
+                        primary.position,
+                        3.2,
+                        damage,
+                        DamageProfile::new(DamageElement::Flame, DamageClass::Spell).with_burn(),
+                    )
+                    .after(0.35)
+                    .seen(Seen::Meteor),
                 );
             }
             FateOutcome::Heal => {
@@ -2762,17 +2542,8 @@ fn cast_epic_skills(
                         break;
                     }
                     let angle = summon as f32 * std::f32::consts::TAU / count as f32;
-                    let Some(entity) = pools.rent_scene_summon(
-                        commands,
-                        SummonVisual::SpiritHound,
-                        assets.summon_scenes[1].clone(),
-                        Transform::from_translation(Vec3::new(
-                            origin.x.max(super::resources::GATE_POSITION.x + 1.8) + angle.cos(),
-                            0.0,
-                            angle.sin(),
-                        ))
-                        .with_scale(growth::summon_scale(29, fate_rank)),
-                    ) else {
+                    let at = Vec3::new(origin.x + angle.cos(), 0.0, angle.sin());
+                    let Some(entity) = call(commands, field, 29, fate_rank, at) else {
                         break;
                     };
                     commands.entity(entity).insert((
@@ -2790,73 +2561,85 @@ fn cast_epic_skills(
                 }
             }
         }
-        if let Some(impact) = pools.rent_impact_fx(
-            commands,
-            assets.fx_mesh.clone(),
-            assets.storm_material.clone(),
-            Transform::from_xyz(fx_center.x, 0.2, fx_center.z).with_scale(Vec3::splat(0.16)),
-            ImpactFx {
-                lifetime: 0.62,
-                start_scale: 0.16,
-                end_scale: 2.4,
-            },
-        ) {
-            let profile = match outcome {
-                FateOutcome::Lightning => {
-                    DamageProfile::new(DamageElement::Storm, DamageClass::Spell)
-                }
-                FateOutcome::FireRain => {
-                    DamageProfile::new(DamageElement::Flame, DamageClass::Spell)
-                }
-                _ => DamageProfile::for_skill(29),
-            };
-            commands
-                .entity(impact)
-                .insert(super::skill_lighting::GroundLightProfile(profile));
-        }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn spawn_skill_zone(
     commands: &mut Commands,
-    assets: &GameAssets,
     center: Vec3,
     kind: ZoneKind,
-    duration: f32,
-    pulse_interval: f32,
     damage_per_pulse: f32,
     radius: f32,
 ) {
     commands.spawn((
-        Name::new(match kind {
-            ZoneKind::StormMatrix => "Storm matrix damage zone",
-            ZoneKind::GlacierCore => "Glacier core damage zone",
-            ZoneKind::VortexColumn => "Vortex column damage zone",
-        }),
-        Mesh3d(assets.fx_mesh.clone()),
-        MeshMaterial3d(assets.storm_material.clone()),
-        Transform::from_xyz(center.x, 0.12, center.z).with_scale(Vec3::splat(radius * 0.34)),
+        Transform::from_translation(center.with_y(0.0)),
         SkillZone {
             kind,
-            remaining: duration,
-            pulse_remaining: pulse_interval,
+            remaining: kind.lasts(),
+            pulse_remaining: zone_pulse_interval(kind),
             damage_per_pulse,
             radius,
             glacier_hits: HashMap::new(),
-            profile: match kind {
-                ZoneKind::StormMatrix => DamageProfile::for_skill(12),
-                ZoneKind::GlacierCore => DamageProfile::for_skill(14),
-                ZoneKind::VortexColumn => DamageProfile::for_skill(15),
-            },
+            profile: DamageProfile::for_skill(kind.skill()),
         },
     ));
 }
 
+/// Falls for 0.8 seconds.
+fn meteor(place: Vec3, radius: f32, damage: f32) -> SkillStrike {
+    SkillStrike::at(place, radius, damage, DamageProfile::for_skill(13))
+        .after(0.8)
+        .seen(Seen::Meteor)
+}
+
+/// The empty platform of the tower on the viewer's side.
+const TURRET_PLACE: Vec3 = Vec3::new(-6.2, 4.6, 7.05);
+const BANNER_PLACE: Vec3 = Vec3::new(-3.6, 0.0, -3.4);
+
+/// How far the turret on its tower shoots.
+pub(crate) fn turret_reach(rank: u8) -> f32 {
+    12.0 + f32::from(rank.clamp(1, 5) - 1)
+}
+
+/// Somebody or something of the player's enters, for the skill of this number.
+fn call(
+    commands: &mut Commands,
+    field: &mut Field,
+    skill: usize,
+    rank: u8,
+    at: Vec3,
+) -> Option<Entity> {
+    let look = cast::look(match skill {
+        4 => "bone_sentry",
+        5 | 29 => "spirit_hound",
+        16 => "tide_elemental",
+        17 => "bolt_turret",
+        21 => "oath_banner",
+        26 => "frost_wyrm",
+        _ => "ancestor_colossus",
+    });
+    let size = growth::summon_size(skill, rank);
+    let entity = field.roster.summon(commands, (look, size, at))?;
+    show::arrive(&mut field.fx, at, look.tall * size);
+    Some(entity)
+}
+
+/// The time of somebody who was called is over.
+fn leave(
+    commands: &mut Commands,
+    field: &mut Field,
+    entity: Entity,
+    at: Vec3,
+    figure: Option<&Figure>,
+) {
+    if field.roster.dismiss(commands, entity) {
+        show::depart(&mut field.fx, at, figure.map_or(1.8, |figure| figure.tall));
+    }
+}
+
 fn record_spell_and_echo(
     commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
+    field: &mut Field,
     runtime: &mut SkillRuntime,
     build: &PlayerBuild,
     record: SpellRecord,
@@ -2884,24 +2667,20 @@ fn record_spell_and_echo(
         let replay = runtime
             .last_spell
             .expect("the current spell was just recorded");
-        spawn_echo_replay(commands, pools, assets, replay, scale);
+        spawn_echo_replay(commands, field, replay, scale);
     }
 }
 
 fn resolve_market_echoes(
     mut commands: Commands,
     session: Res<GameSession>,
-    assets: Option<Res<GameAssets>>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
     mut rng: ResMut<RunRng>,
     requests: Query<(Entity, &MarketEchoRequest)>,
 ) {
     if session.paused || session.finished {
         return;
     }
-    let Some(assets) = assets else {
-        return;
-    };
     let mut pending: Vec<(Entity, SpellRecord, f32)> = requests
         .iter()
         .map(|(entity, request)| (entity, request.record, request.chance))
@@ -2909,13 +2688,7 @@ fn resolve_market_echoes(
     pending.sort_by_key(|(entity, _, _)| entity.to_bits());
     for (entity, record, chance) in pending {
         if market_echo_triggers(chance, rng.unit()) {
-            spawn_echo_replay(
-                &mut commands,
-                &mut pools,
-                &assets,
-                record,
-                MARKET_ECHO_DAMAGE_SCALE,
-            );
+            spawn_echo_replay(&mut commands, &mut field, record, MARKET_ECHO_DAMAGE_SCALE);
         }
         commands.entity(entity).despawn();
     }
@@ -2925,95 +2698,32 @@ fn market_echo_triggers(chance: f32, roll: f32) -> bool {
     chance > 0.0 && roll < chance.clamp(0.0, 1.0)
 }
 
-fn spawn_echo_replay(
-    commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
-    replay: SpellRecord,
-    scale: f32,
-) {
+fn spawn_echo_replay(commands: &mut Commands, field: &mut Field, replay: SpellRecord, scale: f32) {
+    // a prism lights up over whatever it repeats
+    field.fx.sign(replay.center, 1.2, ECHO, 0.5);
     let damage = replay.damage * scale;
     match replay.skill_index {
-        12 => spawn_skill_zone(
-            commands,
-            assets,
-            replay.center,
-            ZoneKind::StormMatrix,
-            4.0,
-            0.6,
-            damage,
-            3.1,
-        ),
+        12 => spawn_skill_zone(commands, replay.center, ZoneKind::StormMatrix, damage, 3.1),
         13 => {
-            schedule_typed_fixed_strike(
-                commands,
-                replay.center,
-                damage,
-                0.8,
-                3.2,
-                true,
-                3.4,
-                DamageProfile::for_skill(13),
-            );
-            if let Some(warning) = pools.rent_impact_fx(
-                commands,
-                assets.fx_mesh.clone(),
-                assets.storm_material.clone(),
-                Transform::from_xyz(replay.center.x, 0.1, replay.center.z)
-                    .with_scale(Vec3::splat(0.16)),
-                ImpactFx {
-                    lifetime: 0.8,
-                    start_scale: 0.16,
-                    end_scale: 3.2,
-                },
-            ) {
-                commands
-                    .entity(warning)
-                    .insert(super::skill_lighting::GroundLightProfile(
-                        DamageProfile::for_skill(13),
-                    ));
-            }
+            commands.spawn(meteor(replay.center, 3.2, damage));
         }
-        14 => spawn_skill_zone(
-            commands,
-            assets,
-            replay.center,
-            ZoneKind::GlacierCore,
-            5.0,
-            0.8,
-            damage,
-            2.8,
-        ),
+        14 => spawn_skill_zone(commands, replay.center, ZoneKind::GlacierCore, damage, 2.8),
         15 => spawn_skill_zone(
             commands,
-            assets,
             replay.center,
             ZoneKind::VortexColumn,
-            4.0,
-            0.5,
             damage / 8.0,
             3.4,
         ),
-        8 | 22 => schedule_typed_strike(
-            commands,
-            replay.target,
-            damage,
-            0.08,
-            2.2,
-            true,
-            2.3,
-            DamageProfile::for_skill(replay.skill_index),
-        ),
-        _ => schedule_typed_strike(
-            commands,
-            replay.target,
-            damage,
-            0.08,
-            0.05,
-            false,
-            0.74,
-            DamageProfile::for_skill(replay.skill_index),
-        ),
+        skill => {
+            let strike =
+                SkillStrike::on(replay.target, damage, DamageProfile::for_skill(skill)).after(0.08);
+            commands.spawn(match skill {
+                8 => strike.around(2.2).seen(Seen::Star),
+                22 => strike.around(2.2),
+                _ => strike,
+            });
+        }
     }
 }
 
@@ -3064,10 +2774,7 @@ fn target_info(
     }
 }
 
-/// Shared collision and presentation growth; rank 5 doubles rank 1 geometry.
-pub(crate) fn summon_size_multiplier(index: usize, rank: u8) -> f32 {
-    growth::summon_scale(index, rank).x / growth::summon_scale(index, 1).x
-}
+pub(crate) use growth::summon_size;
 
 pub(crate) fn rank_size(rank: u8) -> f32 {
     1.0 + f32::from(rank.clamp(1, 5) - 1) * 0.25
@@ -3178,15 +2885,14 @@ fn apply_static_seals(
         }
         let stacks = runtime.seals.entry(target.entity).or_default();
         if advance_static_seal(stacks) {
-            schedule_typed_strike(
-                commands,
-                target.entity,
-                explosion_damage,
-                delay + 0.04,
-                skill_effect_radius(10, rank).unwrap(),
-                true,
-                skill_effect_radius(10, rank).unwrap(),
-                DamageProfile::for_skill(10),
+            commands.spawn(
+                SkillStrike::on(
+                    target.entity,
+                    explosion_damage,
+                    DamageProfile::for_skill(10),
+                )
+                .around(skill_effect_radius(10, rank).unwrap())
+                .after(delay + 0.04),
             );
         }
     }
@@ -3233,147 +2939,22 @@ fn add_burn_layer(burn: &mut BurnState, total_damage: f32, cap: u8) {
     burn.remaining = 3.0;
 }
 
-#[allow(clippy::too_many_arguments)]
-fn schedule_typed_strike(
+/// A shot flies in its lane over the ground and is seen to leave `hand`.
+fn shoot(
     commands: &mut Commands,
-    target: Entity,
-    damage: f32,
-    delay: f32,
-    radius: f32,
-    area: bool,
-    fx_scale: f32,
+    from: Vec3,
+    hand: Vec3,
+    mut shot: Projectile,
     profile: DamageProfile,
+    missile: Missile,
 ) {
-    commands.spawn(SkillStrike {
-        target,
-        fixed_position: None,
-        delay,
-        damage,
-        radius,
-        area,
-        fx_scale,
-        transmute_rewards: Vec::new(),
-        profile,
-    });
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn schedule_typed_fixed_strike(
-    commands: &mut Commands,
-    position: Vec3,
-    damage: f32,
-    delay: f32,
-    radius: f32,
-    area: bool,
-    fx_scale: f32,
-    profile: DamageProfile,
-) {
-    commands.spawn(SkillStrike {
-        target: Entity::PLACEHOLDER,
-        fixed_position: Some(position),
-        delay,
-        damage,
-        radius,
-        area,
-        fx_scale,
-        transmute_rewards: Vec::new(),
-        profile,
-    });
-}
-
-fn schedule_transmute_strike(
-    commands: &mut Commands,
-    target: Entity,
-    damage: f32,
-    radius: f32,
-    fx_scale: f32,
-    transmute_rewards: Vec<TransmuteReward>,
-) {
-    commands.spawn(SkillStrike {
-        target,
-        fixed_position: None,
-        delay: 0.0,
-        damage,
-        radius,
-        area: true,
-        fx_scale,
-        transmute_rewards,
-        profile: DamageProfile::for_skill(22),
-    });
-}
-
-#[allow(clippy::too_many_arguments)]
-fn spawn_typed_projectile(
-    commands: &mut Commands,
-    assets: &GameAssets,
-    pools: &mut CombatPools,
-    origin: Vec3,
-    direction: Vec3,
-    speed: f32,
-    damage: f32,
-    radius: f32,
-    remaining_hits: u8,
-    lifetime: f32,
-    scale: f32,
-    profile: DamageProfile,
-) -> bool {
-    let Some(entity) = pools.rent_projectile(
-        commands,
-        assets.projectile_mesh.clone(),
-        assets.projectile_material.clone(),
-        Transform::from_translation(origin).with_scale(Vec3::splat(scale)),
-        Projectile {
-            velocity: direction.normalize_or_zero() * speed,
-            damage: damage.max(1.0),
-            radius,
-            remaining_hits,
-            lifetime,
-        },
-    ) else {
-        return false;
-    };
-    commands.entity(entity).insert(profile);
-    true
-}
-
-fn spawn_visual_bolt(
-    commands: &mut Commands,
-    assets: &GameAssets,
-    origin: Vec3,
-    target: Vec3,
-    speed: f32,
-    scale: f32,
-) {
-    let delta = target - origin;
-    let lifetime = (delta.length() / speed.max(0.1)).clamp(0.08, 0.45);
-    spawn_free_visual_bolt(
-        commands,
-        assets,
-        origin,
-        delta.normalize_or_zero(),
-        speed,
-        scale,
-        lifetime,
-    );
-}
-
-fn spawn_free_visual_bolt(
-    commands: &mut Commands,
-    assets: &GameAssets,
-    origin: Vec3,
-    direction: Vec3,
-    speed: f32,
-    scale: f32,
-    lifetime: f32,
-) {
+    let lane = from + Vec3::Y * LANE_HEIGHT;
+    shot.damage = shot.damage.max(1.0);
     commands.spawn((
-        Mesh3d(assets.projectile_mesh.clone()),
-        MeshMaterial3d(assets.projectile_material.clone()),
-        Transform::from_translation(origin + Vec3::Y * 0.28).with_scale(Vec3::splat(scale)),
-        SkillVisualBolt {
-            velocity: direction.normalize_or_zero() * speed,
-            lifetime,
-        },
+        Transform::from_translation(lane).looking_to(shot.velocity, Vec3::Y),
+        shot,
+        profile,
+        missile.leaving(hand, lane),
     ));
 }
 
@@ -3648,7 +3229,6 @@ pub(crate) fn reset_run(world: &mut World) {
     world.insert_resource(SkillCastTelemetry::default());
     evolution_mechanics::reset_run(world);
     ur_evolutions::reset_run(world);
-    presentation::reset_run(world);
 }
 
 #[cfg(test)]
@@ -3659,16 +3239,12 @@ pub(crate) fn test_ray_order_damage(world: &mut World) -> (usize, f32, f32) {
     pulse
 }
 
-// Test-only bridge through actual orbit art, synchronization and contacts.
+// Test-only bridge through actual synchronization and contacts.
 // No runtime entry point and no cast/charge bypass: Orbit6 is persistent,
-// not gated by cast_ready. Real art setup + sync determine its blade population.
+// not gated by cast_ready.
 #[cfg(test)]
 pub(crate) fn test_prepare_orbit_order(app: &mut App) -> Vec<Vec3> {
     use bevy::ecs::system::RunSystemOnce;
-    app.init_resource::<Assets<Mesh>>()
-        .init_resource::<Assets<StandardMaterial>>();
-    orbit_art::install(app);
-    app.world_mut().run_schedule(Startup);
     let world = app.world_mut();
     assert_eq!(world.resource::<PlayerBuild>().skills[6], 1);
     assert!(world.resource::<HeroVitals>().can_act());
@@ -3751,8 +3327,7 @@ pub(crate) fn test_wave_order_cast(world: &mut World, primary: Entity) {
     world
         .run_system_once(
             move |mut commands: Commands,
-                  assets: Res<GameAssets>,
-                  mut pools: ResMut<CombatPools>,
+                  mut field: Field,
                   build: Res<PlayerBuild>,
                   vitals: Res<HeroVitals>,
                   mut runtime: ResMut<SkillRuntime>,
@@ -3777,8 +3352,7 @@ pub(crate) fn test_wave_order_cast(world: &mut World, primary: Entity) {
                 assert!(runtime.cast_ready(3));
                 cast_tidal_fan(
                     &mut commands,
-                    &assets,
-                    &mut pools,
+                    &mut field,
                     &build,
                     &vitals,
                     Vec3::ZERO,
@@ -3878,8 +3452,6 @@ pub(crate) fn test_cast_piercing_volley(world: &mut World) {
     world
         .run_system_once(
             |mut commands: Commands,
-             assets: Res<GameAssets>,
-             mut pools: ResMut<CombatPools>,
              build: Res<PlayerBuild>,
              vitals: Res<HeroVitals>,
              mut runtime: ResMut<SkillRuntime>,
@@ -3888,16 +3460,7 @@ pub(crate) fn test_cast_piercing_volley(world: &mut World) {
                 let target = target_info(entity, transform, enemy, None, None, None);
                 assert_eq!(runtime.attack_count, 0);
                 apply_resolved_attack_volleys(&mut runtime, 4, |runtime| {
-                    cast_attack_procs(
-                        &mut commands,
-                        &assets,
-                        &mut pools,
-                        &build,
-                        &vitals,
-                        Vec3::ZERO,
-                        target,
-                        runtime,
-                    );
+                    cast_attack_procs(&mut commands, &build, &vitals, Vec3::ZERO, target, runtime);
                 });
                 assert_eq!(runtime.attack_count, 4);
             },
@@ -3909,6 +3472,7 @@ pub(crate) fn test_cast_piercing_volley(world: &mut World) {
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
+    use super::super::{fx::Fx, roster::Roster};
     use super::*;
 
     #[test]
@@ -4030,127 +3594,97 @@ mod tests {
     }
 
     #[test]
-    fn real_meteor_strike_transmits_cosmetic_element_without_changing_damage() {
+    fn a_meteor_falls_for_as_long_as_it_warns_and_hits_the_circle_that_was_drawn() {
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<GameSession>()
-            .init_resource::<CombatPools>()
-            .insert_resource(GameAssets {
-                hero_scenes: std::array::from_fn(|_| Handle::default()),
-                enemy_scenes: std::array::from_fn(|_| Handle::default()),
-                boss_scenes: std::array::from_fn(|_| Handle::default()),
-                adventure_scenes: default(),
-                summon_scenes: std::array::from_fn(|_| Handle::default()),
-                projectile_mesh: Handle::default(),
-                spirit_mesh: default(),
-                spirit_material: default(),
-                fx_mesh: Handle::default(),
-                enemy_material: Handle::default(),
-                enemy_materials: std::array::from_fn(|_| Handle::default()),
-                elite_material: Handle::default(),
-                boss_materials: std::array::from_fn(|_| Handle::default()),
-                hero_materials: std::array::from_fn(|_| Handle::default()),
-                projectile_material: Handle::default(),
-                storm_material: Handle::default(),
-            })
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .add_systems(Update, resolve_skill_strikes);
-        app.world_mut().spawn(SkillStrike {
-            target: Entity::PLACEHOLDER,
-            fixed_position: Some(Vec3::new(2.0, 0.0, 1.0)),
-            delay: 0.0,
-            damage: 123.0,
-            radius: 3.2,
-            area: true,
-            fx_scale: 3.2,
-            transmute_rewards: Vec::new(),
-            profile: DamageProfile::for_skill(13),
-        });
-        app.update();
-        let projectile = app
-            .world_mut()
-            .query::<(&Projectile, &DamageProfile)>()
-            .single(app.world())
-            .unwrap();
-        assert_eq!(projectile.0.damage, 123.0);
-        assert_eq!(projectile.0.radius, 3.2);
-        assert_eq!(
-            projectile.1.element,
-            super::super::bonds::DamageElement::Flame
-        );
-        let (impact, light) = app
-            .world_mut()
-            .query::<(&ImpactFx, &super::super::skill_lighting::GroundLightProfile)>()
-            .single(app.world())
-            .unwrap();
-        assert_eq!(impact.end_scale, 3.2);
-        assert_eq!(light.0, DamageProfile::for_skill(13));
-        // The warning appears before damage resolves; exercise both real cast
-        // and echo paths so the long pre-impact ring cannot silently stay blue.
+        let place = Vec3::new(2.0, 0.0, 1.0);
+        app.world_mut().spawn(meteor(place, 3.2, 123.0));
         app.world_mut()
-            .run_system_once(
-                |mut commands: Commands,
-                 mut pools: ResMut<CombatPools>,
-                 assets: Res<GameAssets>| {
-                    let mut build = PlayerBuild::default();
-                    build.skills.fill(0);
-                    build.skills[13] = 5;
-                    let target = TargetInfo {
-                        entity: Entity::PLACEHOLDER,
-                        position: Vec3::new(2.0, 0.0, 1.0),
-                        speed: 1.0,
-                        elite: false,
-                        boss: false,
-                        special: false,
-                        hp: 500.0,
-                        max_hp: 500.0,
-                        gold: 1,
-                    };
-                    let mut runtime = SkillRuntime::default();
-                    runtime.prepare_cadence(&build.skills);
-                    apply_resolved_attack_volleys(&mut runtime, 8, |_| {});
-                    runtime.cooldowns.fill(0.0);
-                    cast_rare_skills(
-                        &mut commands,
-                        &assets,
-                        &mut pools,
-                        &build,
-                        &HeroVitals::default(),
-                        Vec3::ZERO,
-                        target,
-                        &[target],
-                        &mut SummonBudget(20),
-                        &mut runtime,
-                    );
-                    spawn_echo_replay(
-                        &mut commands,
-                        &mut pools,
-                        &assets,
-                        SpellRecord {
-                            skill_index: 13,
-                            target: target.entity,
-                            center: target.position,
-                            damage: 100.0,
-                        },
-                        0.5,
-                    );
-                },
-            )
+            .run_system_once(move |mut commands: Commands, mut field: Field| {
+                spawn_echo_replay(
+                    &mut commands,
+                    &mut field,
+                    SpellRecord {
+                        skill_index: 13,
+                        target: Entity::PLACEHOLDER,
+                        center: place,
+                        damage: 246.0,
+                    },
+                    0.5,
+                );
+            })
             .unwrap();
-        let effects = app
+        let blows = |app: &mut App| -> Vec<(f32, f32, DamageElement, Vec3)> {
+            app.world_mut()
+                .query::<(&Projectile, &DamageProfile, &Transform)>()
+                .iter(app.world())
+                .map(|(blow, profile, at)| {
+                    (blow.damage, blow.radius, profile.element, at.translation)
+                })
+                .collect()
+        };
+        for (seconds, landed) in [(0.7, 0), (0.2, 2)] {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(seconds));
+            app.update();
+            assert_eq!(blows(&mut app).len(), landed);
+        }
+        for (damage, radius, element, at) in blows(&mut app) {
+            assert_eq!((damage, radius), (123.0, 3.2));
+            assert_eq!(element, DamageElement::Flame);
+            assert_eq!(at.with_y(0.0), place);
+        }
+    }
+
+    #[test]
+    fn a_star_lands_where_its_target_fell_but_a_single_blow_goes_with_him() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<GameSession>()
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
+            .add_systems(Update, resolve_skill_strikes);
+        let at = Vec3::new(4.0, 0.0, -1.0);
+        let target = app
             .world_mut()
-            .query::<(&ImpactFx, &super::super::skill_lighting::GroundLightProfile)>()
+            .spawn((
+                Enemy {
+                    hp: 1.0,
+                    max_hp: 1.0,
+                    speed: 0.0,
+                    damage: 0.0,
+                    xp: 0,
+                    wood: 0,
+                    gold: 0,
+                    kill_credit: 0,
+                    elite: false,
+                },
+                Transform::from_translation(at),
+            ))
+            .id();
+        let star = SkillStrike::on(target, 10.0, DamageProfile::for_skill(8));
+        app.world_mut()
+            .spawn(star.around(2.0).after(0.2).seen(Seen::Star));
+        app.world_mut()
+            .spawn(SkillStrike::on(target, 10.0, DamageProfile::for_skill(0)).after(0.2));
+        app.update();
+        app.world_mut().despawn(target);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.3));
+        app.update();
+        let landed: Vec<_> = app
+            .world_mut()
+            .query::<(&Projectile, &Transform)>()
             .iter(app.world())
-            .collect::<Vec<_>>();
-        assert_eq!(effects.len(), 3);
-        assert_eq!(
-            effects.iter().filter(|(fx, _)| fx.lifetime == 0.8).count(),
-            2
-        );
-        assert!(
-            effects
-                .iter()
-                .all(|(_, p)| p.0 == DamageProfile::for_skill(13))
-        );
+            .map(|(blow, at)| (blow.radius, at.translation.with_y(0.0)))
+            .collect();
+        assert_eq!(landed, [(2.0, at)]);
     }
 
     #[test]
@@ -4403,25 +3937,18 @@ mod tests {
     }
 
     #[test]
-    fn pooled_oath_banner_retirement_removes_its_bonus_exactly_once() {
+    fn a_banner_takes_its_bonus_with_it_exactly_once() {
         let mut app = App::new();
-        app.init_resource::<CombatPools>()
+        app.init_resource::<Roster>()
+            .init_resource::<Fx>()
             .init_resource::<PlayerBuild>()
             .init_resource::<HeroVitals>();
         let base_attack_speed = app.world().resource::<PlayerBuild>().attacks_per_second;
         let base_armor = app.world().resource::<HeroVitals>().armor;
         let entity = app
             .world_mut()
-            .run_system_once(|mut commands: Commands, mut pools: ResMut<CombatPools>| {
-                let entity = pools
-                    .rent_mesh_summon(
-                        &mut commands,
-                        SummonVisual::OathBanner,
-                        Handle::default(),
-                        Handle::default(),
-                        Transform::default(),
-                    )
-                    .expect("banner shell should be available");
+            .run_system_once(|mut commands: Commands, mut field: Field| {
+                let entity = call(&mut commands, &mut field, 21, 1, BANNER_PLACE).unwrap();
                 commands.entity(entity).insert((
                     SkillSummon,
                     OathBanner {
@@ -4435,51 +3962,38 @@ mod tests {
                 ));
                 entity
             })
-            .expect("banner rent system should run");
-
+            .unwrap();
         let retired = app
             .world_mut()
             .run_system_once(
                 move |mut commands: Commands,
-                      mut pools: ResMut<CombatPools>,
+                      mut field: Field,
                       mut build: ResMut<PlayerBuild>,
                       mut vitals: ResMut<HeroVitals>,
                       mut banners: Query<&mut OathBanner>| {
-                    let mut banner = banners.get_mut(entity).expect("active banner behavior");
+                    let mut banner = banners.get_mut(entity).unwrap();
                     apply_banner_bonuses(&mut banner, &mut build, &mut vitals);
-                    let first = retire_oath_banner(
-                        &mut commands,
-                        &mut pools,
-                        entity,
-                        &mut banner,
-                        &mut build,
-                        &mut vitals,
-                    );
-                    let second = retire_oath_banner(
-                        &mut commands,
-                        &mut pools,
-                        entity,
-                        &mut banner,
-                        &mut build,
-                        &mut vitals,
-                    );
-                    (first, second)
+                    [(); 2].map(|_| {
+                        retire_oath_banner(
+                            &mut commands,
+                            &mut field,
+                            entity,
+                            &mut banner,
+                            &mut build,
+                            &mut vitals,
+                        )
+                    })
                 },
             )
-            .expect("banner retire system should run");
-
-        assert_eq!(retired, (true, false));
+            .unwrap();
+        assert_eq!(retired, [true, false]);
         assert!(
             (app.world().resource::<PlayerBuild>().attacks_per_second - base_attack_speed).abs()
                 < 0.0001
         );
         assert!((app.world().resource::<HeroVitals>().armor - base_armor).abs() < 0.0001);
-        assert!(app.world().get::<OathBanner>(entity).is_none());
         assert!(app.world().get::<PlayerSummon>(entity).is_none());
-        assert_eq!(
-            app.world().get::<Visibility>(entity),
-            Some(&Visibility::Hidden)
-        );
+        assert_eq!(app.world().resource::<Roster>().summons(), 0);
     }
 
     #[test]
@@ -4546,17 +4060,10 @@ mod tests {
             vitals.deaths = 1;
             vitals.revive_remaining = 8.0;
         }
-        let return_position = Vec3::new(-4.0, 0.0, 1.5);
-        app.world_mut()
-            .resource_mut::<SkillRuntime>()
-            .last_hero_position = return_position;
+        let fell_at = Vec3::new(4.0, 0.0, 1.5);
         let hero = app
             .world_mut()
-            .spawn((
-                Hero,
-                Transform::from_xyz(0.0, -1_000.0, 0.0),
-                Visibility::Hidden,
-            ))
+            .spawn((Hero, Transform::from_translation(fell_at)))
             .id();
 
         app.update();
@@ -4577,11 +4084,7 @@ mod tests {
                 .get::<Transform>()
                 .unwrap()
                 .translation,
-            return_position
-        );
-        assert_eq!(
-            *app.world().entity(hero).get::<Visibility>().unwrap(),
-            Visibility::Visible
+            fell_at
         );
         let strike_count = {
             let world = app.world_mut();

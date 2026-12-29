@@ -37,13 +37,7 @@ def beauty(path, samples, draft):
     sc = bpy.context.scene; sc.view_settings.view_transform = "AgX" if draft else "Filmic"; sc.view_settings.look = "None"
     if draft: sc.render.engine = "BLENDER_EEVEE"; sc.eevee.taa_render_samples = 16
     else:
-        sc.render.engine = "CYCLES"; p = bpy.context.preferences.addons["cycles"].preferences
-        for kind in ("OPTIX", "CUDA"):
-            try:
-                p.compute_device_type = kind; p.get_devices()
-                for d in p.devices: d.use = d.type == kind
-                if any(d.use for d in p.devices): sc.cycles.device = "GPU"; break
-            except TypeError: continue
+        sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"
         sc.cycles.samples, sc.cycles.use_denoising, sc.cycles.max_bounces = samples, True, 5
     sc.render.image_settings.file_format = "PNG"; sc.render.filepath = path; bpy.ops.render.render(write_still=True)
 
@@ -63,16 +57,22 @@ def data(path, key):
     np.savez_compressed(path, z=raw["Position"][..., 2].astype(np.float32), normal=np.clip(np.rint(raw["Normal"] * 127), -127, 127).astype(np.int8), ids=np.rint(raw["Object Index"][..., 0]).astype(np.uint16), sun=(seen * 255).astype(np.uint8))
 
 
+def lane_light(key, x0=-8.0, y0=-6.0, step=.5, across=69, along=25):
+    """where the key light reaches the chest of somebody on the road; rows run from far to near"""
+    sc = bpy.context.scene; graph = bpy.context.evaluated_depsgraph_get(); sun = Vector(key).normalized(); return {"x": x0, "z": y0, "step": step, "wide": across, "lit": [[int(not sc.ray_cast(graph, Vector((x0 + i * step, -(y0 + j * step), 1.2)), sun)[0]) for i in range(across)] for j in range(along)]}
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("place"); ap.add_argument("out"); ap.add_argument("--scale", type=float, default=2048 / view.SIZE[0]); ap.add_argument("--samples", type=int, default=48); ap.add_argument("--states", default="whole,cracked,broken,fallen"); ap.add_argument("--only", default="beauty,data"); ap.add_argument("--draft", action="store_true"); a = ap.parse_args(sys.argv[sys.argv.index("--") + 1:]); os.makedirs(a.out, exist_ok=True)
-    spec = importlib.util.spec_from_file_location(a.place, f"{HERE}/places/{a.place}.py"); place = importlib.util.module_from_spec(spec); spec.loader.exec_module(place); states = a.states.split(",")[:1 if a.draft else None]; names = {}
+    spec = importlib.util.spec_from_file_location(a.place, f"{HERE}/places/{a.place}.py"); place = importlib.util.module_from_spec(spec); spec.loader.exec_module(place); states = a.states.split(",")[:1 if a.draft else None]; names, lane = {}, None
     for state in states:
-        bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.preferences.addon_enable(module="cycles"); kit.LAMPS.clear(); place.build(state); light(place); camera(a.scale); names[state] = {}
+        bpy.ops.wm.read_factory_settings(use_empty=True); kit.LAMPS.clear(); place.build(state); light(place); camera(a.scale); names[state] = {}
         for i, o in enumerate(o for o in bpy.context.scene.objects if o.type == "MESH"): o.pass_index = i + 1; names[state][i + 1] = o.name.split(".")[0]
+        bpy.context.view_layer.update(); lane = lane or lane_light(place.KEY[0])
         if "beauty" in a.only: beauty(f"{a.out}/beauty.{state}.png", a.samples, a.draft)
         if "data" in a.only and not a.draft: data(f"{a.out}/data.{state}.npz", place.KEY[0])
         print("PLACE", a.place, state, len(names[state]), "objects", sum(len(o.data.polygons) for o in bpy.context.scene.objects if o.type == "MESH"), "faces", flush=True)
-    json.dump({"size": view.SIZE, "centre": view.CENTRE, "right": view.RIGHT, "up": view.UP, "look": view.LOOK, "key": list(Vector(place.KEY[0]).normalized()), "mist": place.MIST, "lairs": place.LAIRS, "lamps": kit.LAMPS, "objects": names}, open(f"{a.out}/place.json", "w"), indent=1)
+    json.dump({"size": view.SIZE, "centre": view.CENTRE, "right": view.RIGHT, "up": view.UP, "look": view.LOOK, "key": list(Vector(place.KEY[0]).normalized()), "mist": place.MIST, "lairs": place.LAIRS, "lamps": kit.LAMPS, "lane": lane, "objects": names}, open(f"{a.out}/place.json", "w"), indent=1)
 
 
 main()

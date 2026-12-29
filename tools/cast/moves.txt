@@ -1,0 +1,6 @@
+idle:loop idle_easy:loop ready:loop sword_ready:loop staff_ready:loop float:loop lurch:loop
+walk:loop walk_light:loop run:loop run_light:loop sprint:loop shamble:loop
+cast@auto blast@auto burst@auto power_up@auto throw@auto
+slash_a@auto slash_b@auto slash_c@auto swing@auto slam@auto pound@auto dual_cross@auto dual_combo@auto staff_spin@auto spin_kick@auto
+claw@auto jab@auto cross@auto drum@auto roar@auto
+fall_a fall_b fall_c hit knocked dizzy:loop dodge jump land_hard victory rise

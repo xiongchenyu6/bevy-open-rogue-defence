@@ -119,8 +119,7 @@ fn arrow_classification_native_mage_is_excluded_from_true_shot_damage() {
 
 fn arrow_fusion_loss(kind: HeroKind, card: bool) -> (f32, bool) {
     let (mut app, target) = arrow_card_app(HeroKind::StormSavant, card);
-    app.init_resource::<super::super::hero_fusion::HeroFusion>()
-        .init_resource::<WeaponCues>();
+    app.init_resource::<super::super::hero_fusion::HeroFusion>();
     let hero = app
         .world_mut()
         .query_filtered::<Entity, With<Hero>>()

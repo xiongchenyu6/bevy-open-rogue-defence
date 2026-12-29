@@ -13,7 +13,7 @@ struct BossStatusPanel;
 struct BossStatusTitle;
 #[derive(Component)]
 struct BossStatusBar;
-pub(super) fn install(app: &mut App) {
+pub(super) fn plugin(app: &mut App) {
     app.init_resource::<GameLanguage>()
         .init_resource::<BossRuntime>()
         .add_systems(Startup, spawn)
@@ -221,7 +221,7 @@ mod tests {
     fn absent_boss_hides_the_panel() {
         let mut app = App::new();
         app.init_resource::<GameSession>();
-        install(&mut app);
+        plugin(&mut app);
         app.update();
         let mut query = app.world_mut().query_filtered::<&Node, With<BossStatus>>();
         assert_eq!(query.single(app.world()).unwrap().display, Display::None);

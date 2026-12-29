@@ -2,9 +2,10 @@
 use super::basic_attacks::{class_basic_stats, weapon};
 use super::bonds::{BondRuntime, DamageProfile, summon_cap};
 use super::combat::{effective_basic_attack_rate, market_outgoing_damage_multiplier};
+use super::figures::Figure;
 use super::hero_abilities::HeroAttackSpeedModifier;
 use super::market::MarketEffects;
-use super::{HeroVitals, PlayerBuild};
+use super::{Hero, HeroVitals, PlayerBuild};
 use bevy::prelude::*;
 
 /// Damage values are per native attack before target armor, boss resistances and
@@ -103,12 +104,13 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(Update, update_model_scale.after(super::bonds::BondSet));
 }
 
-fn update_model_scale(
-    bonds: Res<BondRuntime>,
-    mut visuals: Query<&mut Transform, With<super::HeroVisual>>,
-) {
-    for mut visual in &mut visuals {
-        visual.scale = Vec3::splat(bonds.model_scale());
+/// Some bonds make him a giant.
+fn update_model_scale(bonds: Res<BondRuntime>, mut heroes: Query<&mut Figure, With<Hero>>) {
+    for mut figure in &mut heroes {
+        let tall = figure.look.tall * bonds.model_scale();
+        if figure.tall != tall {
+            figure.tall = tall;
+        }
     }
 }
 
@@ -126,7 +128,7 @@ fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{HeroKind, bonds::critical_multiplier};
+    use crate::game::{HeroKind, bonds::critical_multiplier, figures::cast};
     #[test]
     fn learned_bonds_update_displayed_stats_and_model_without_scale_accumulation() {
         let mut app = App::new();
@@ -151,17 +153,15 @@ mod tests {
                 .resource_mut::<PlayerBuild>()
                 .owned_bond_cards[card.index()] = true;
         }
-        let visual = app
+        let hero = app
             .world_mut()
-            .spawn((super::super::HeroVisual, Transform::default()))
+            .spawn((Hero, Figure::new(cast::look("storm_savant"))))
             .id();
         for _ in 0..4 {
             app.update();
         }
-        assert_eq!(
-            app.world().get::<Transform>(visual).unwrap().scale,
-            Vec3::splat(1.4)
-        );
+        let usual = cast::look("storm_savant").tall;
+        assert_eq!(app.world().get::<Figure>(hero).unwrap().tall, usual * 1.4);
         let snapshot = HeroStatsSnapshot::capture(
             app.world().resource::<HeroVitals>(),
             app.world().resource::<PlayerBuild>(),
@@ -177,10 +177,7 @@ mod tests {
             .owned_bond_cards
             .fill(false);
         app.update();
-        assert_eq!(
-            app.world().get::<Transform>(visual).unwrap().scale,
-            Vec3::ONE
-        );
+        assert_eq!(app.world().get::<Figure>(hero).unwrap().tall, usual);
     }
     #[test]
     fn snapshot_matches_live_attack_clock_weapon_range_and_hero_mitigation() {

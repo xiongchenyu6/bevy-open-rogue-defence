@@ -44,9 +44,10 @@ pub(super) fn update_control_scheme(
     // mouse events cannot be distinguished reliably from a physical mouse here.
     // Keep Touch until explicit keyboard/controller input selects another mode:
     // pointer taps must not resize the HUD and jump the camera's safe region.
-    let mouse_moved = motion.read().fold(false, |moved, event| {
-        moved || event.delta.length_squared() > 0.0
-    });
+    let moves = motion
+        .read()
+        .filter(|event| event.delta.length_squared() > 0.0);
+    let mouse_moved = moves.count() > 0;
     let pointer_pressed = mouse.get_just_pressed().next().is_some() || mouse_moved;
     let touch_active =
         touches.iter().next().is_some() || touches.iter_just_pressed().next().is_some();

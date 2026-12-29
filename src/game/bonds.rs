@@ -19,7 +19,7 @@ impl Plugin for BondsPlugin {
 /// Element used by the final damage resolver. `Pure` bypasses armor and boss
 /// resistances; elemental secondary effects remain owned by skills and equipment.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum DamageElement {
+pub enum DamageElement {
     Physical,
     Storm,
     Flame,

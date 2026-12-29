@@ -46,14 +46,7 @@ pub(super) fn spawn(
     let mut wave = TidalWave::new(origin, direction, rank, damage);
     wave.evolution = evolution.min(3);
     wave.half_width += wave.evolution as f32 * 0.75;
-    let transform = Transform::from_translation(wave.origin)
-        .with_rotation(Quat::from_rotation_arc(Vec3::NEG_Z, wave.direction));
-    commands.spawn((
-        Name::new("Tidal wave front"),
-        wave,
-        transform,
-        Visibility::default(),
-    ));
+    commands.spawn(wave);
 }
 fn swept_contact(
     origin: Vec3,
@@ -81,7 +74,7 @@ fn tick(
     build: Res<PlayerBuild>,
     vitals: Res<HeroVitals>,
     mut runtime: ResMut<SkillRuntime>,
-    mut waves: Query<(Entity, &mut TidalWave, &mut Transform), Without<Enemy>>,
+    mut waves: Query<(Entity, &mut TidalWave)>,
     enemies: Query<
         (
             Entity,
@@ -95,7 +88,7 @@ fn tick(
     >,
 ) {
     if session.finished || build.skills[3] == 0 {
-        for (e, _, _) in &waves {
+        for (e, _) in &waves {
             commands.entity(e).despawn();
         }
         return;
@@ -103,14 +96,14 @@ fn tick(
     if session.paused {
         return;
     }
-    let mut ids: Vec<_> = waves.iter().map(|(e, _, _)| e).collect();
+    let mut ids: Vec<_> = waves.iter().map(|(e, _)| e).collect();
     ids.sort_by_key(|e| e.to_bits());
     for (index, entity) in ids.into_iter().enumerate() {
         if index >= MAX_WAVES {
             commands.entity(entity).despawn();
             continue;
         }
-        let Ok((_, mut wave, mut transform)) = waves.get_mut(entity) else {
+        let Ok((_, mut wave)) = waves.get_mut(entity) else {
             continue;
         };
         let from = wave.travelled;
@@ -118,7 +111,6 @@ fn tick(
         wave.remaining = (wave.remaining - delta).max(0.0);
         let to = (from + SPEED * delta).min(DISTANCE);
         wave.travelled = to;
-        transform.translation = wave.origin + wave.direction * to;
         let mut marked = Vec::new();
         for (target, t, enemy, boss, trial, archive) in &enemies {
             if enemy.hp <= 0.0
@@ -151,16 +143,11 @@ fn tick(
         for info in &marked {
             let target = info.entity;
             wave.hit.insert(target);
-            schedule_typed_strike(
-                &mut commands,
+            commands.spawn(SkillStrike::on(
                 target,
                 wave.damage,
-                0.0,
-                0.05,
-                false,
-                0.8,
                 DamageProfile::for_skill(3),
-            );
+            ));
             runtime.wet.insert(target, 3.0);
             apply_control(&mut runtime, *info, 1.5, 0.0, 0.0);
         }
@@ -267,10 +254,7 @@ mod tests {
         enemy(&mut app, 8.0, 8.0);
         let wave = app
             .world_mut()
-            .spawn((
-                TidalWave::new(Vec3::ZERO, Vec3::X, 1, 80.0),
-                Transform::default(),
-            ))
+            .spawn(TidalWave::new(Vec3::ZERO, Vec3::X, 1, 80.0))
             .id();
         app.world_mut()
             .resource_mut::<Time>()
@@ -326,10 +310,8 @@ mod tests {
     fn concurrent_fronts_are_bounded_and_unlearning_removes_them() {
         let mut app = app();
         for _ in 0..20 {
-            app.world_mut().spawn((
-                TidalWave::new(Vec3::ZERO, Vec3::X, 1, 1.0),
-                Transform::default(),
-            ));
+            app.world_mut()
+                .spawn(TidalWave::new(Vec3::ZERO, Vec3::X, 1, 1.0));
         }
         app.world_mut().run_system_once(tick).unwrap();
         assert_eq!(

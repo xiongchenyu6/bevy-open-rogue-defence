@@ -432,8 +432,8 @@ pub(crate) fn detailed(
         lines.push(format!(
             "{} {:.1} → {:.1} m",
             language.pick("Turret range", "炮塔射程"),
-            8.0 * skills::rank_size(rank),
-            8.0 * skills::rank_size(next)
+            skills::turret_reach(rank),
+            skills::turret_reach(next)
         ));
     } else if ![4, 5, 16, 20, 21, 26, 28, 29].contains(&i) {
         lines.push(format!(
@@ -450,8 +450,8 @@ pub(crate) fn detailed(
         lines.push(format!(
             "{} ×{:.2} → ×{:.2}",
             language.pick("Summon size", "召唤体型"),
-            skills::summon_size_multiplier(i, rank),
-            skills::summon_size_multiplier(i, next)
+            skills::summon_size(i, rank),
+            skills::summon_size(i, next)
         ));
     }
     let count = match i {

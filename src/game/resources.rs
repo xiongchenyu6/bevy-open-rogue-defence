@@ -62,9 +62,11 @@ pub const HERO_REVIVE_BASE_SECONDS: f32 = 8.0;
 pub const HERO_REVIVE_STEP_SECONDS: f32 = 3.0;
 pub const HERO_TOTAL_LIVES: u32 = 3;
 pub const GATE_REBUILD_SECONDS: f32 = 4.0;
+/// Where the wall crosses the road; its front face is here too.
 pub const GATE_POSITION: Vec3 = Vec3::new(-5.2, 1.0, 0.0);
 pub const HERO_RESPAWN_INVULNERABILITY: f32 = 1.2;
-pub const HERO_RESPAWN_POSITION: Vec3 = Vec3::new(-8.2, 0.0, 0.0);
+/// In front of the door: here the hero starts, and here he comes back.
+pub const HERO_RESPAWN_POSITION: Vec3 = Vec3::new(-3.4, 0.0, 0.0);
 pub const DODGE_COOLDOWN_SECONDS: f32 = 4.5;
 pub const DODGE_DISTANCE: f32 = 3.2;
 pub const DODGE_INVULNERABILITY: f32 = 0.22;
@@ -412,6 +414,8 @@ pub struct DodgeState {
     pub cooldown_remaining: f32,
     pub requested: bool,
     pub last_direction: Vec2,
+    /// The way he still has to slide.
+    pub(crate) dash: Vec3,
 }
 
 impl DodgeState {
@@ -430,6 +434,7 @@ impl Default for DodgeState {
             cooldown_remaining: 0.0,
             requested: false,
             last_direction: Vec2::X,
+            dash: Vec3::ZERO,
         }
     }
 }
@@ -879,26 +884,6 @@ pub fn parse_run_seed(value: &str) -> Option<u64> {
     Some(RunSeed::new(parsed).0)
 }
 
-#[derive(Resource, Clone)]
-pub struct GameAssets {
-    pub hero_scenes: [Handle<WorldAsset>; HeroKind::COUNT],
-    pub enemy_scenes: [Handle<WorldAsset>; 12],
-    pub boss_scenes: [Handle<WorldAsset>; 5],
-    pub adventure_scenes: [Handle<WorldAsset>; 3],
-    pub summon_scenes: [Handle<WorldAsset>; 6],
-    pub projectile_mesh: Handle<Mesh>,
-    pub spirit_mesh: Handle<Mesh>,
-    pub spirit_material: Handle<StandardMaterial>,
-    pub fx_mesh: Handle<Mesh>,
-    pub enemy_material: Handle<StandardMaterial>,
-    pub enemy_materials: [Handle<StandardMaterial>; 4],
-    pub elite_material: Handle<StandardMaterial>,
-    pub boss_materials: [Handle<StandardMaterial>; 5],
-    pub hero_materials: [Handle<StandardMaterial>; HeroKind::COUNT],
-    pub projectile_material: Handle<StandardMaterial>,
-    pub storm_material: Handle<StandardMaterial>,
-}
-
 #[cfg(test)]
 mod survival_tests {
     use super::*;
@@ -1043,9 +1028,9 @@ mod survival_tests {
         assert_eq!(session.core_hp, 1000.0);
     }
     #[test]
-    fn gate_stands_between_starting_hero_and_incoming_army() {
+    fn the_hero_starts_in_front_of_the_gate() {
         const {
-            assert!(GATE_POSITION.x > HERO_RESPAWN_POSITION.x);
+            assert!(GATE_POSITION.x < HERO_RESPAWN_POSITION.x);
         }
     }
 

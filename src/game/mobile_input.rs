@@ -230,6 +230,9 @@ fn joystick_intent(origin: Vec2, position: Vec2, drag_radius: f32, deadzone: f32
     drag.normalize_or_zero() * strength
 }
 
+/// So long he slides when he dodges; he cannot be hurt a little longer than that.
+const DASH_SECONDS: f32 = 0.18;
+
 fn autoplay_movement(elapsed: f32) -> Vec2 {
     let phase = elapsed * 0.58;
     Vec2::new(phase.cos(), phase.sin() * 0.72).clamp_length_max(1.0)
@@ -268,7 +271,7 @@ fn move_and_dodge_hero(
     mut market_effects: ResMut<MarketEffects>,
     mut vitals: ResMut<HeroVitals>,
     mut dodge: ResMut<DodgeState>,
-    mut cast_lock: Option<ResMut<super::motion::HeroCastLock>>,
+    cast_lock: Option<Res<super::cast_lock::HeroCastLock>>,
     mut hero_query: Query<&mut Transform, With<Hero>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     autoplay: Option<Res<Autoplay>>,
@@ -280,6 +283,7 @@ fn move_and_dodge_hero(
     dodge.cooldown_remaining = (dodge.cooldown_remaining - time.delta_secs()).max(0.0);
     if !vitals.can_act() {
         dodge.requested = false;
+        dodge.dash = Vec3::ZERO;
         return;
     }
     let Ok(mut transform) = hero_query.single_mut() else {
@@ -303,59 +307,35 @@ fn move_and_dodge_hero(
     }
     let movement = ground_movement(input, camera_rotation);
     if dodge.requested && dodge.ready() {
-        // Dodge roll immediately cancels cast recovery/stiffness (AAA action responsiveness).
-        if let Some(lock) = cast_lock.as_deref_mut() {
-            lock.cancel_by_dodge();
-        }
-        transform.translation = dodge_destination(
-            transform.translation,
-            ground_movement(dodge.last_direction, camera_rotation),
-        );
+        let way = ground_movement(dodge.last_direction, camera_rotation).normalize_or_zero();
+        dodge.dash = Vec3::new(way.x, 0.0, way.y) * DODGE_DISTANCE;
         dodge.cooldown_remaining =
             dodge_cooldown_duration(market_effects.dodge_cooldown_multiplier());
         vitals.invulnerable_remaining = vitals.invulnerable_remaining.max(DODGE_INVULNERABILITY);
         market_effects.begin_dodge_control_guard();
     }
     dodge.requested = false;
+    if dodge.dash != Vec3::ZERO {
+        let step = DODGE_DISTANCE / DASH_SECONDS * time.delta_secs();
+        let step = dodge.dash.clamp_length_max(step);
+        transform.translation = super::road_collision::sweep_and_slide(transform.translation, step);
+        dodge.dash -= step;
+        return;
+    }
 
-    let cast_move_scale = if autoplay.is_some() {
-        1.0
-    } else {
-        cast_lock
-            .as_deref()
-            .map_or(1.0, super::motion::HeroCastLock::move_speed_scale)
+    let cast_move_scale = match cast_lock {
+        Some(lock) if autoplay.is_none() => lock.move_speed_scale(),
+        _ => 1.0,
     };
     let direction = Vec3::new(movement.x, 0.0, movement.y);
     transform.translation = super::road_collision::sweep_and_slide(
         transform.translation,
         direction * build.move_speed * cast_move_scale * time.delta_secs(),
     );
-    let locked_facing = if autoplay.is_none() {
-        cast_lock
-            .as_deref()
-            .and_then(super::motion::HeroCastLock::locked_aim_dir)
-    } else {
-        None
-    };
-    if let Some(aim) = locked_facing {
-        let yaw = aim.x.atan2(aim.z);
-        transform.rotation = Quat::from_rotation_y(yaw);
-    } else if direction.length_squared() > 0.01 {
-        let yaw = direction.x.atan2(direction.z);
-        transform.rotation = Quat::from_rotation_y(yaw);
-    }
 }
 
 fn dodge_cooldown_duration(multiplier: f32) -> f32 {
     DODGE_COOLDOWN_SECONDS * multiplier
-}
-
-pub fn dodge_destination(origin: Vec3, direction: Vec2) -> Vec3 {
-    let direction = direction.normalize_or_zero();
-    super::road_collision::sweep_and_slide(
-        origin,
-        Vec3::new(direction.x, 0.0, direction.y) * DODGE_DISTANCE,
-    )
 }
 
 #[cfg(test)]
@@ -549,6 +529,17 @@ mod tests {
         );
     }
 
+    /// Runs one whole dash and not a step more.
+    fn dash(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(DASH_SECONDS / 9.0));
+        app.world_mut().run_schedule(Update);
+        while app.world().resource::<DodgeState>().dash != Vec3::ZERO {
+            app.world_mut().run_schedule(Update);
+        }
+    }
+
     #[test]
     fn idle_and_upward_dodge_use_the_same_screen_ground_basis() {
         for upward in [false, true] {
@@ -559,9 +550,12 @@ mod tests {
                     .press(KeyCode::ArrowUp);
             }
             app.world_mut().resource_mut::<DodgeState>().request();
-            app.world_mut().run_schedule(Update);
+            dash(&mut app);
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release_all();
             let position = app.world().get::<Transform>(hero).unwrap().translation;
-            assert!((position.length() - DODGE_DISTANCE).abs() < 1e-5);
+            assert!((position.length() - DODGE_DISTANCE).abs() < 1e-4);
             let projected = camera_c().rotation.inverse() * position;
             if upward {
                 assert!(projected.y > 0.0 && projected.x.abs() < 1e-5);
@@ -644,26 +638,39 @@ mod tests {
     }
 
     #[test]
-    fn dodge_moves_exact_distance_until_it_reaches_the_arena_edge() {
-        let open = dodge_destination(Vec3::ZERO, Vec2::X);
-        assert!((open.x - 3.2).abs() < 0.0001);
-        assert_eq!(open.z, 0.0);
+    fn a_dash_takes_its_time_covers_its_distance_and_stops_at_the_edge() {
+        let (mut app, hero, _) = manual_app(false);
+        app.world_mut().resource_mut::<DodgeState>().request();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(DASH_SECONDS * 0.5));
+        app.world_mut().run_schedule(Update);
+        let at = |app: &App| app.world().get::<Transform>(hero).unwrap().translation;
+        assert!((at(&app).x - DODGE_DISTANCE * 0.5).abs() < 1e-4, "half way");
+        app.world_mut().run_schedule(Update);
+        assert!((at(&app).x - DODGE_DISTANCE).abs() < 1e-4);
 
-        let clamped = dodge_destination(Vec3::new(9.0, 0.0, 4.0), Vec2::ONE);
-        assert_eq!(clamped.x, HERO_MAX_X);
-        assert_eq!(clamped.z, HERO_MAX_Z);
+        app.insert_resource(DodgeState {
+            last_direction: Vec2::ONE,
+            ..default()
+        });
+        app.world_mut()
+            .get_mut::<Transform>(hero)
+            .unwrap()
+            .translation = Vec3::new(9.5, 0.0, 3.8);
+        app.world_mut().resource_mut::<DodgeState>().request();
+        dash(&mut app);
+        assert_eq!((at(&app).x, at(&app).z), (HERO_MAX_X, HERO_MAX_Z));
     }
 
     #[test]
-    fn arena_bounds_keep_the_hero_footprint_on_the_paving() {
-        assert_eq!((HERO_MIN_X, HERO_MAX_X), (-10.0, 10.0));
-        assert_eq!((HERO_MIN_Z, HERO_MAX_Z), (-4.4, 4.4));
-        for z in [-12.0, -5.0, 5.0, 12.0] {
-            let mut position = Vec3::new(0.0, 0.0, z);
+    fn the_hero_stays_between_door_breach_and_parapets() {
+        for (x, z) in [(-20.0, -12.0), (20.0, 12.0), (0.0, -5.0), (0.0, 5.0)] {
+            let mut position = Vec3::new(x, 0.0, z);
             clamp_hero_position(&mut position);
-            assert!(position.z.abs() + 0.6 <= 5.0001);
-            let landed = dodge_destination(position, Vec2::new(0.0, z.signum()));
-            assert!(landed.z.abs() + 0.6 <= 5.0001);
+            assert!((HERO_MIN_X..=HERO_MAX_X).contains(&position.x));
+            assert!((HERO_MIN_Z..=HERO_MAX_Z).contains(&position.z));
+            assert!(position.z.abs() + 0.45 <= crate::game::road_collision::PARAPET);
         }
     }
 

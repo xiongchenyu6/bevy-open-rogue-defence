@@ -291,11 +291,10 @@ pub(super) fn input(
                 if let Some(touch) = touches.get_pressed(id) {
                     press.track(touch.position());
                     feedback.press = Some(press);
-                } else if let Some(touch) = touches.iter_just_released().find(|t| t.id() == id) {
-                    if press.released(touch.position(), hit(touch.position()) == Some(press.index))
-                    {
-                        selected = Some(press.index);
-                    }
+                } else if let Some(touch) = touches.iter_just_released().find(|t| t.id() == id)
+                    && press.released(touch.position(), hit(touch.position()) == Some(press.index))
+                {
+                    selected = Some(press.index);
                 }
                 // Cancellation/missing touch intentionally drops the gesture.
             }

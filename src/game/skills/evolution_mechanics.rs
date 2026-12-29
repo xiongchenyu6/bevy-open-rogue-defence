@@ -1,4 +1,4 @@
-//! Post-mastery attacks use authoritative typed strikes; visuals cannot deal damage.
+//! What a mastered skill throws out by itself every few seconds.
 use super::super::{bonds::DamageElement, skill_evolution::SkillEvolution};
 use super::*;
 #[derive(Resource)]
@@ -8,72 +8,9 @@ impl Default for EvolutionClock {
         Self([0.0; SkillId::COUNT])
     }
 }
-#[derive(Resource)]
-struct Art {
-    mesh: Handle<Mesh>,
-    materials: Vec<Handle<StandardMaterial>>,
-}
-#[derive(Component)]
-struct Beam(f32);
 pub(super) fn install(app: &mut App) {
     app.init_resource::<EvolutionClock>()
-        .add_systems(Startup, setup)
-        .add_systems(Update, activate.after(cast_learned_skills))
-        .add_systems(PostUpdate, fade.before(TransformSystems::Propagate));
-}
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let colors = [
-        (1.0, 0.16, 0.025),
-        (0.1, 0.8, 1.0),
-        (0.55, 0.3, 1.0),
-        (0.0, 1.0, 0.6),
-        (1.0, 0.85, 0.3),
-        (1.0, 0.25, 0.85),
-    ];
-    commands.insert_resource(Art {
-        mesh: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
-        materials: colors
-            .into_iter()
-            .map(|(r, g, b)| {
-                materials.add(StandardMaterial {
-                    base_color: Color::srgb(r, g, b),
-                    emissive: LinearRgba::new(r * 7.0, g * 7.0, b * 7.0, 1.0),
-                    ..default()
-                })
-            })
-            .collect(),
-    });
-}
-fn draw(
-    commands: &mut Commands,
-    art: &Art,
-    from: Vec3,
-    to: Vec3,
-    width: f32,
-    color: usize,
-    capacity: &mut usize,
-) {
-    if *capacity == 0 {
-        return;
-    }
-    *capacity -= 1;
-    let delta = to - from;
-    commands.spawn((
-        Name::new("Skill ascension beam"),
-        Mesh3d(art.mesh.clone()),
-        MeshMaterial3d(art.materials[color].clone()),
-        Transform::from_translation((from + to) * 0.5 + Vec3::Y * 0.5)
-            .with_rotation(Quat::from_rotation_arc(
-                Vec3::Z,
-                delta.normalize_or(Vec3::Z),
-            ))
-            .with_scale(Vec3::new(width, width, delta.length().max(0.05))),
-        Beam(0.32),
-    ));
+        .add_systems(Update, activate.after(cast_learned_skills));
 }
 fn activate(
     mut commands: Commands,
@@ -84,13 +21,14 @@ fn activate(
     evolution: Res<SkillEvolution>,
     mut clock: ResMut<EvolutionClock>,
     mut runtime: ResMut<SkillRuntime>,
-    mut pools: ResMut<CombatPools>,
-    art: Option<Res<Art>>,
+    mut field: Field,
     hero: Query<&Transform, With<Hero>>,
     mut enemies: Query<(Entity, &Enemy, &mut Transform), Without<Hero>>,
-    bones: Query<(Entity, &Transform), (With<BoneSentry>, Without<Enemy>, Without<Hero>)>,
+    bones: Query<
+        (Entity, &Transform, Option<&Figure>),
+        (With<BoneSentry>, Without<Enemy>, Without<Hero>),
+    >,
     waters: Query<&Transform, (With<TideElemental>, Without<Enemy>, Without<Hero>)>,
-    beams: Query<(), With<Beam>>,
 ) {
     if session.paused || session.finished || !vitals.can_act() {
         return;
@@ -98,15 +36,12 @@ fn activate(
     let Ok(hero) = hero.single() else {
         return;
     };
-    let Some(art) = art else {
-        return;
-    };
     if evolution.tiers[4] > 0 {
-        for (entity, _) in bones.iter().skip(1) {
-            pools.retire_summon(&mut commands, entity);
+        // the others have become one great guard
+        for (entity, at, figure) in bones.iter().skip(1) {
+            leave(&mut commands, &mut field, entity, at.translation, figure);
         }
     }
-    let mut capacity = 128usize.saturating_sub(beams.iter().count());
     for index in 0..SkillId::COUNT {
         let tier = evolution.tiers[index];
         if tier == 0 || build.skills[index] == 0 || index == 6 || (26..=29).contains(&index) {
@@ -117,7 +52,7 @@ fn activate(
             continue;
         }
         let origin = if index == 4 {
-            bones.iter().next().map(|(_, t)| t.translation)
+            bones.iter().next().map(|(_, t, _)| t.translation)
         } else if index == 16 {
             waters.iter().next().map(|t| t.translation)
         } else {
@@ -128,7 +63,7 @@ fn activate(
         };
         let mut candidates: Vec<_> = enemies
             .iter()
-            .filter(|(_, e, _)| e.hp > 0.0)
+            .filter(|(_, e, t)| e.hp > 0.0 && t.translation.x <= ENTRANCE)
             .map(|(entity, enemy, t)| (entity, t.translation, enemy.speed))
             .collect();
         candidates.sort_by(|a, b| {
@@ -181,16 +116,12 @@ fn activate(
                 continue;
             }
             hits += 1;
-            schedule_typed_strike(
-                &mut commands,
-                entity,
-                damage,
-                0.0,
-                0.05,
-                false,
-                0.7,
-                profile,
-            );
+            commands.spawn(SkillStrike::on(entity, damage, profile));
+            // flames run along the whole line, cold and lightning from one to the next
+            if profile.element != DamageElement::Flame {
+                let wide = 0.2 + f32::from(tier) * 0.05;
+                show::ascend(&mut field.fx, from, position, profile.element, wide);
+            }
             match profile.element {
                 DamageElement::Frost | DamageElement::Storm => {
                     let control = runtime.controls.entry(entity).or_insert(ControlState {
@@ -205,20 +136,6 @@ fn activate(
                     } else {
                         control.stunned_remaining = control.stunned_remaining.max(0.2);
                     }
-                    let color = if profile.element == DamageElement::Frost {
-                        1
-                    } else {
-                        2
-                    };
-                    draw(
-                        &mut commands,
-                        &art,
-                        from,
-                        position,
-                        0.09 + f32::from(tier) * 0.025,
-                        color,
-                        &mut capacity,
-                    );
                     from = position;
                 }
                 DamageElement::Tide => {
@@ -226,74 +143,17 @@ fn activate(
                     if let Ok((_, _, mut transform)) = enemies.get_mut(entity) {
                         transform.translation += direction * (0.3 + f32::from(tier) * 0.15);
                     }
-                    draw(
-                        &mut commands,
-                        &art,
-                        origin,
-                        position,
-                        0.15,
-                        3,
-                        &mut capacity,
-                    );
                 }
-                DamageElement::Physical => {
-                    draw(
-                        &mut commands,
-                        &art,
-                        position - direction + Vec3::Y,
-                        position + direction,
-                        0.16,
-                        4,
-                        &mut capacity,
-                    );
-                }
-                DamageElement::Flame => {}
-                _ => {
-                    draw(
-                        &mut commands,
-                        &art,
-                        origin,
-                        position,
-                        0.12,
-                        5,
-                        &mut capacity,
-                    );
-                }
+                _ => {}
             }
         }
         if profile.element == DamageElement::Flame && hits > 0 {
-            draw(
-                &mut commands,
-                &art,
-                origin,
-                origin + direction * (9.0 + f32::from(tier) * 2.0),
-                0.25 + f32::from(tier) * 0.1,
-                0,
-                &mut capacity,
-            );
+            let end = origin + direction * (9.0 + f32::from(tier) * 2.0);
+            let wide = 0.55 + f32::from(tier) * 0.2;
+            show::ascend(&mut field.fx, origin, end, DamageElement::Flame, wide);
         }
     }
 }
-fn fade(
-    mut commands: Commands,
-    time: Res<Time>,
-    session: Res<GameSession>,
-    mut beams: Query<(Entity, &mut Beam, &mut Transform)>,
-) {
-    if session.paused && !session.finished {
-        return;
-    }
-    for (entity, mut beam, mut transform) in &mut beams {
-        beam.0 -= time.delta_secs();
-        if session.finished || beam.0 <= 0.0 {
-            commands.entity(entity).despawn();
-        } else {
-            transform.scale.x *= 0.9;
-            transform.scale.y *= 0.9;
-        }
-    }
-}
-
 pub(super) fn reset_run(world: &mut World) {
     world.insert_resource(EvolutionClock::default());
 }
@@ -301,31 +161,8 @@ pub(super) fn reset_run(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::{fx::Fx, roster::Roster};
     use bevy::ecs::system::RunSystemOnce;
-    #[test]
-    fn ascension_visuals_freeze_while_paused_and_are_removed_on_finish() {
-        let mut app = App::new();
-        app.init_resource::<Time>()
-            .init_resource::<GameSession>()
-            .add_systems(Update, fade);
-        let entity = app
-            .world_mut()
-            .spawn((Beam(0.3), Transform::default()))
-            .id();
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_secs_f32(0.2));
-        app.world_mut().resource_mut::<GameSession>().paused = true;
-        app.update();
-        assert_eq!(app.world().get::<Beam>(entity).unwrap().0, 0.3);
-        assert_eq!(
-            app.world().get::<Transform>(entity).unwrap().scale,
-            Vec3::ONE
-        );
-        app.world_mut().resource_mut::<GameSession>().finished = true;
-        app.update();
-        assert!(app.world().get_entity(entity).is_err());
-    }
     #[test]
     fn flame_ascension_pierces_the_line_but_does_not_damage_off_axis_targets_or_run_while_paused() {
         let mut app = App::new();
@@ -336,10 +173,8 @@ mod tests {
             .init_resource::<SkillEvolution>()
             .init_resource::<EvolutionClock>()
             .init_resource::<SkillRuntime>()
-            .init_resource::<CombatPools>()
-            .init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<StandardMaterial>>();
-        app.world_mut().run_system_once(setup).unwrap();
+            .init_resource::<Roster>()
+            .init_resource::<Fx>();
         app.world_mut().spawn((Hero, Transform::default()));
         let mut ids = Vec::new();
         for point in [
@@ -388,9 +223,5 @@ mod tests {
         assert_eq!(targets.len(), 2);
         assert!(targets.contains(&ids[0]) && targets.contains(&ids[1]));
         assert!(!targets.contains(&ids[2]));
-        assert_eq!(
-            app.world_mut().query::<&Beam>().iter(app.world()).count(),
-            1
-        );
     }
 }

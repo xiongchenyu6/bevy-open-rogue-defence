@@ -4,9 +4,10 @@ use super::content::{BOSSES, HEROES};
 use super::hero_abilities::ultimate_profile;
 use super::{BondCardId, BondId, HeroKind, SkillId};
 
-/// One bundled face is used for every Bevy text node so Web builds never rely
-/// on unavailable system-font fallback for CJK glyphs.
-pub const UI_FONT_PATH: &str = "fonts/rogue_commander_ui.ttf";
+/// The two faces of the interface. Both hold every Latin and Chinese character the player reads,
+/// because a browser offers no system font to fall back on.
+const TEXT_FONT: &str = "fonts/text.ttf";
+const TITLE_FONT: &str = "fonts/title.ttf";
 
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum GameLanguage {
@@ -54,12 +55,22 @@ impl GameLanguage {
 }
 
 #[derive(Resource, Clone)]
-pub(super) struct UiFont(pub(super) Handle<Font>);
+pub(super) struct UiFont {
+    pub(super) text: Handle<Font>,
+    pub(super) title: Handle<Font>,
+}
+
+/// This text is set in the title face.
+#[derive(Component, Clone, Copy)]
+pub(super) struct Title;
 
 impl FromWorld for UiFont {
     fn from_world(world: &mut World) -> Self {
-        let asset_server = world.resource::<AssetServer>();
-        Self(asset_server.load(UI_FONT_PATH))
+        let assets = world.resource::<AssetServer>();
+        Self {
+            text: assets.load(TEXT_FONT),
+            title: assets.load(TITLE_FONT),
+        }
     }
 }
 
@@ -75,11 +86,12 @@ impl Plugin for LocalizationPlugin {
 
 fn apply_ui_font(
     added: On<Add, TextFont>,
-    ui_font: Res<UiFont>,
-    mut fonts: Query<&mut TextFont, Without<super::asset_readiness::LoadingFallback>>,
+    faces: Res<UiFont>,
+    mut fonts: Query<(&mut TextFont, Has<Title>), Without<super::asset_readiness::LoadingFallback>>,
 ) {
-    if let Ok(mut font) = fonts.get_mut(added.entity) {
-        font.font = ui_font.0.clone().into();
+    if let Ok((mut font, title)) = fonts.get_mut(added.entity) {
+        let face = if title { &faces.title } else { &faces.text };
+        font.font = face.clone().into();
     }
 }
 
@@ -232,7 +244,10 @@ mod tests {
 
     use super::*;
 
-    const UI_FONT_BYTES: &[u8] = include_bytes!("../../assets/fonts/rogue_commander_ui.ttf");
+    const FACES: [(&str, &[u8]); 2] = [
+        (TEXT_FONT, include_bytes!("../../assets/fonts/text.ttf")),
+        (TITLE_FONT, include_bytes!("../../assets/fonts/title.ttf")),
+    ];
     const PLAYER_FACING_SOURCES: &[&str] = &[
         include_str!("asset_readiness.rs"),
         include_str!("onboarding.rs"),
@@ -264,8 +279,6 @@ mod tests {
         include_str!("equipment_ui/panel.rs"),
         include_str!("crafting.rs"),
         include_str!("hero_fusion_ui.rs"),
-        include_str!("skill_feedback.rs"),
-        include_str!("bond_feedback.rs"),
         include_str!("settings.rs"),
         include_str!("settings/audio_controls.rs"),
         include_str!("settings/run_actions.rs"),
@@ -317,14 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_ui_font_covers_every_player_facing_character() {
-        assert!(
-            UI_FONT_BYTES.len() < 2_000_000,
-            "UI font subset unexpectedly grew to {} bytes",
-            UI_FONT_BYTES.len()
-        );
-        let face = ttf_parser::Face::parse(UI_FONT_BYTES, 0)
-            .expect("bundled UI font should be a valid TrueType face");
+    fn both_faces_cover_every_player_facing_character() {
         let mut required: BTreeSet<char> = (' '..='~').collect();
         required.extend(
             PLAYER_FACING_SOURCES
@@ -332,15 +338,21 @@ mod tests {
                 .flat_map(|source| source.chars())
                 .filter(|character| !character.is_control()),
         );
-        let missing: Vec<String> = required
-            .into_iter()
-            .filter(|character| face.glyph_index(*character).is_none())
-            .map(|character| format!("{character} (U+{:04X})", character as u32))
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "bundled UI font is missing: {}",
-            missing.join(", ")
-        );
+        for (name, bytes) in FACES {
+            assert!(
+                bytes.len() < 1_000_000,
+                "{name} grew to {} bytes",
+                bytes.len()
+            );
+            let face = ttf_parser::Face::parse(bytes, 0).expect(name);
+            let missing: String = required
+                .iter()
+                .filter(|character| face.glyph_index(**character).is_none())
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "{name} lacks {missing}: run tools/ui/font.py"
+            );
+        }
     }
 }

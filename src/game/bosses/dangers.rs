@@ -1,4 +1,10 @@
-use crate::game::{BossEnemy, Core, Enemy, GameSession, Hero, HeroVitals};
+use super::COLOURS;
+use crate::game::{
+    BossEnemy, Core, Enemy, GameSession, Hero, HeroVitals,
+    bonds::DamageElement,
+    fx::{Fx, Pool},
+    road_collision::PARAPET,
+};
 use bevy::prelude::*;
 
 #[derive(Debug, Clone, Copy)]
@@ -25,6 +31,8 @@ pub struct BossTelegraph {
     damage: f32,
     active_secs: f32,
     tick_remaining: f32,
+    /// The moment it broke loose has been shown.
+    shown: bool,
 }
 
 #[derive(Message, Debug, Clone, Copy)]
@@ -49,13 +57,12 @@ pub(super) fn spawn_dangers(
     warning: f32,
 ) {
     let mut target = hero.unwrap_or(origin - Vec3::X * 6.0);
-    // Target-lock attacks never teleport their damaging center through a live
-    // gate; the wall absorbs the threat while the player remains behind it.
+    // Nothing is aimed at a place behind the wall while it stands.
     if let Some(gate) = gate
         && session.core_hp > 0.0
         && session.gate_revive_remaining <= 0.0
         && origin.x >= gate.x
-        && origin.z.abs() <= 5.65
+        && origin.z.abs() <= PARAPET
     {
         target.x = target.x.max(gate.x + 1.9);
     }
@@ -108,8 +115,6 @@ pub(super) fn spawn_dangers(
         let center = center + Vec3::Z * offset;
         commands.spawn((
             Name::new("Boss danger"),
-            Transform::default(),
-            Visibility::default(),
             BossTelegraph {
                 boss,
                 index: index as u8,
@@ -125,6 +130,7 @@ pub(super) fn spawn_dangers(
                 damage: damage * if enraged { 1.6 } else { 1.2 },
                 active_secs,
                 tick_remaining: 0.0,
+                shown: false,
             },
         ));
     }
@@ -163,7 +169,7 @@ fn gate_collision_point(danger: &BossTelegraph, gate: Vec3) -> Vec3 {
             }
         }
     };
-    Vec3::new(gate.x, gate.y, z.clamp(-5.65, 5.65))
+    Vec3::new(gate.x, gate.y, z.clamp(-PARAPET, PARAPET))
 }
 
 pub(super) fn tick_dangers(
@@ -216,24 +222,116 @@ pub(super) fn tick_dangers(
             {
                 session.core_hp = (session.core_hp - danger.damage).max(0.0);
             }
-            if let Ok(hero) = hero.single() {
-                let protected = gate_alive
-                    && gate_position.is_some_and(|gate| {
-                        danger.origin.z.abs() <= 5.65
-                            && hero.translation.z.abs() <= 5.65
-                            && danger.origin.x >= gate.x
-                            && hero.translation.x < gate.x
-                    });
-                if !protected && contains(&danger, hero.translation) {
-                    let dealt = apply_danger_damage(&danger, &mut vitals);
-                    if dealt > 0.0 && danger.index == 1 {
-                        vitals.stunned_remaining = vitals.stunned_remaining.max(0.45);
-                    }
+            if let Ok(hero) = hero.single()
+                && contains(&danger, hero.translation)
+            {
+                let dealt = apply_danger_damage(&danger, &mut vitals);
+                if dealt > 0.0 && danger.index == 1 {
+                    vitals.stunned_remaining = vitals.stunned_remaining.max(0.45);
                 }
             }
         }
         if danger.remaining <= 0.0 {
             commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// A lane as it is: where it starts and ends.
+fn lane(danger: &BossTelegraph, length: f32) -> (Vec3, Vec3) {
+    let from = danger.origin.with_y(0.0);
+    let along = (danger.target - danger.origin)
+        .with_y(0.0)
+        .normalize_or(Vec3::NEG_X);
+    (from, from + along * length)
+}
+
+/// Red ground before it strikes, then what strikes, then what stays on the ground.
+pub(super) fn show_dangers(
+    time: Res<Time>,
+    session: Res<GameSession>,
+    mut fx: ResMut<Fx>,
+    mut dangers: Query<&mut BossTelegraph>,
+) {
+    let dt = if session.paused {
+        0.0
+    } else {
+        time.delta_secs()
+    };
+    for mut danger in &mut dangers {
+        if !danger.active {
+            let filled = 1.0 - danger.remaining / danger.duration.max(0.01);
+            match danger.shape {
+                BossDangerShape::Circle => fx.warn(danger.target, danger.radius, filled),
+                BossDangerShape::Lane { half_width, length } => {
+                    let (from, to) = lane(&danger, length);
+                    fx.warn_strip(from, to, half_width, filled);
+                }
+            }
+            continue;
+        }
+        if !danger.shown {
+            danger.shown = true;
+            break_loose(&mut fx, &danger);
+        }
+        // burning ground, a whirlpool, a cloud of spores
+        if danger.active_secs > 0.5 {
+            let pool = match danger.index {
+                0 => Pool::Fire,
+                1 => Pool::Whirl,
+                _ => Pool::Poison,
+            };
+            let colour = COLOURS[usize::from(danger.index.min(4))];
+            let left = (danger.remaining / 0.4).min(1.0);
+            fx.pool(danger.target, danger.radius, pool, colour, left, dt);
+        }
+    }
+}
+
+fn break_loose(fx: &mut Fx, danger: &BossTelegraph) {
+    let index = usize::from(danger.index.min(4));
+    let colour = COLOURS[index];
+    let element = [
+        DamageElement::Flame,
+        DamageElement::Tide,
+        DamageElement::Arcane,
+        DamageElement::Pure,
+        DamageElement::Physical,
+    ][index];
+    match danger.shape {
+        BossDangerShape::Circle => {
+            fx.blast(danger.target, danger.radius, element);
+            fx.flare(
+                danger.target + Vec3::Y,
+                danger.radius * 2.0,
+                colour * 1.6,
+                0.4,
+            );
+        }
+        BossDangerShape::Lane { half_width, length } => {
+            let (from, to) = lane(danger, length);
+            let steps = (length / (half_width * 1.5).max(1.2)).ceil() as usize;
+            let along = (to - from).normalize_or(Vec3::NEG_X);
+            for i in 0..steps {
+                let at = from.lerp(to, (i as f32 + 0.6) / steps as f32);
+                match index {
+                    1 => fx.splash(at, half_width * 0.7, colour),
+                    3 => fx.sparks(at + Vec3::Y * 0.3, Vec3::Y, colour, 4, 1.2),
+                    _ => {
+                        fx.flame(at, half_width * 1.2, colour, 0.7);
+                        fx.rubble(at, Vec3::Y, 2, 0.3, Vec3::new(0.34, 0.27, 0.22));
+                    }
+                }
+                if i % 2 == 0 {
+                    fx.flare(at + Vec3::Y, half_width * 2.6, colour * 1.4, 0.35);
+                }
+            }
+            if index == 3 {
+                let high = Vec3::Y * 0.7;
+                fx.ray(from + Vec3::Y * 3.2, to + high, half_width, colour, 0.45);
+            } else {
+                fx.ring_of_dust(from + along * length * 0.5, half_width * 1.6, colour);
+            }
         }
     }
 }
@@ -257,6 +355,7 @@ mod tests {
             damage: 100.0,
             active_secs: 0.1,
             tick_remaining: 0.0,
+            shown: false,
         }
     }
     #[test]
@@ -372,14 +471,14 @@ mod tests {
         assert_eq!(app.world().resource::<HeroVitals>().health, hp);
     }
     #[test]
-    fn live_gate_absorbs_ray_and_does_not_allow_backline_damage() {
+    fn a_ray_that_reaches_the_wall_hurts_it_and_nobody_beside_its_way() {
         let (mut app, _, hazard) = app_with_danger();
         app.world_mut()
             .spawn((Core, Transform::from_xyz(8.0, 0.0, 0.0)));
         let mut hero = app
             .world_mut()
             .query_filtered::<&mut Transform, With<Hero>>();
-        hero.single_mut(app.world_mut()).unwrap().translation.x = 5.0;
+        hero.single_mut(app.world_mut()).unwrap().translation.z = 1.2;
         {
             let mut hazard = app.world_mut().get_mut::<BossTelegraph>(hazard).unwrap();
             hazard.origin = Vec3::X * 15.0;

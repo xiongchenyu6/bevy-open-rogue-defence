@@ -1,36 +1,21 @@
-# Noto Sans SC UI subset
+# Fonts
 
-`rogue_commander_ui.ttf` is a project-specific subset of the official Noto Sans
-SC variable TrueType font. It is used by both the web loading shell and the Bevy
-UI so Chinese text does not depend on fonts installed on the player's device.
+`text.ttf` and `title.ttf` are the two faces of the game and its web page, made by `tools/ui/font.py`:
+Latin letters and figures from Alegreya Sans and Alegreya, Chinese from Noto Sans SC and Noto Serif SC,
+cut down to the characters of the player-facing sources listed in `localization.rs`
+(`PLAYER_FACING_SOURCES`). After changing what the player reads, make them again; a library test names
+every character that is missing.
 
-- Upstream: `google/fonts`
-- Commit: `2796410152d4f9524b68ed46e69c1b60f8e0f7c3`
-- Source: `ofl/notosanssc/NotoSansSC[wght].ttf`
-- Source SHA-256: `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da`
-- License source SHA-256: `babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded`
-- Subsetter: fontTools `4.63.0`
-- Glyph corpus SHA-256: `8f25b852bdddb4fc69eb97144b5b3be9d3371b17ffd06317b89c33eecf31142c`
-- Subset SHA-256: `b069c53af20e3937118139f7c39ef7bfd30977bfcc2872b68ee4e28ff6f3c2f1`
-- Subset size: 481,100 bytes
-- License: SIL Open Font License 1.1; see `OFL.txt`
+All four are under the SIL Open Font License 1.1 (`OFL.txt`) and come from `google/fonts`, commit
+`2796410152d4f9524b68ed46e69c1b60f8e0f7c3`, folder `ofl`:
 
-`glyphs.txt` contains the non-ASCII characters in the player-facing source catalog
-(`localization.rs` → `PLAYER_FACING_SOURCES`), including the web entry page. Basic printable ASCII and non-breaking space
-are added explicitly. Regenerate this file from the localization catalog after
-changing player-facing copy, then rebuild and run the font coverage tests.
+| File | SHA-256 |
+| --- | --- |
+| `alegreyasans/AlegreyaSans-Medium.ttf` | `4b89fe7804fd1485ec2757795a53ffdb66e1206dd56f844c2d72b3c944815b43` |
+| `alegreya/Alegreya[wght].ttf` | `ba5564634b93a8f8ba57b48cd4f1ae7417d2b4656fbac779028679b00de3cf12` |
+| `notosanssc/NotoSansSC[wght].ttf` | `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da` |
+| `notoserifsc/NotoSerifSC[wght].ttf` | `050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9` |
 
 ```sh
-source_url='https://raw.githubusercontent.com/google/fonts/2796410152d4f9524b68ed46e69c1b60f8e0f7c3/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf'
-curl -fL "$source_url" -o /tmp/NotoSansSC-wght.ttf
-printf '%s  %s\n' \
-  a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da \
-  /tmp/NotoSansSC-wght.ttf | sha256sum --check
-uvx --from fonttools==4.63.0 pyftsubset /tmp/NotoSansSC-wght.ttf \
-  --text-file=assets/fonts/glyphs.txt \
-  --unicodes='U+0020-007E,U+00A0' \
-  --no-ignore-missing-unicodes \
-  --notdef-glyph --notdef-outline --recommended-glyphs \
-  --name-IDs='*' --name-languages='*' \
-  --output-file=assets/fonts/rogue_commander_ui.ttf
+uv run --no-project --with fonttools==4.63.0 tools/ui/font.py <folder with these four files>
 ```

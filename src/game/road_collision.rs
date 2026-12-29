@@ -1,27 +1,19 @@
-//! Static kinematic road collision: a circular footprint swept against the
-//! inward-offset road edges. No rigid-body simulation is needed for flat paving.
-use super::Hero;
+//! Where the hero can go: the road in front of the gate, between the parapets that the painting
+//! shows. A round footprint is swept against straight edges; no physics engine is needed for that.
+use super::{Hero, resources::HERO_RESPAWN_POSITION};
 use bevy::{prelude::*, transform::TransformSystems};
 
-pub(crate) const TILE_SIZE: f32 = 2.0;
-pub(crate) const COLUMNS: u32 = 18;
-pub(crate) const ROWS: u32 = 5;
-pub(crate) const FIRST_X: f32 = -16.5;
-pub(crate) const HALF_WIDTH: f32 = ROWS as f32 * TILE_SIZE * 0.5;
-pub(crate) const HERO_RADIUS: f32 = 0.6;
-// The commander combat area ends before the enemy entrance and rear scenery.
-pub const HERO_MIN_X: f32 = -10.0;
-pub const HERO_MAX_X: f32 = 10.0;
+/// From the middle of the road to the foot of its parapets.
+pub(crate) const HALF_WIDTH: f32 = 4.9;
+/// Whoever is further from the middle than this stands outside the road, at one of the lairs.
+pub(crate) const PARAPET: f32 = 5.65;
+pub(crate) const HERO_RADIUS: f32 = 0.55;
+/// He stays in front of the door,
+pub const HERO_MIN_X: f32 = -3.6;
+/// and does not meet the enemies out of sight.
+pub const HERO_MAX_X: f32 = 10.5;
 pub const HERO_MIN_Z: f32 = -HALF_WIDTH + HERO_RADIUS;
 pub const HERO_MAX_Z: f32 = HALF_WIDTH - HERO_RADIUS;
-
-pub(crate) fn tile_center(column: u32, row: u32) -> Vec3 {
-    Vec3::new(
-        FIRST_X + column as f32 * TILE_SIZE,
-        -0.15,
-        -HALF_WIDTH + TILE_SIZE * 0.5 + row as f32 * TILE_SIZE,
-    )
-}
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct HeroBoundarySet;
@@ -41,7 +33,7 @@ pub(crate) fn install(app: &mut App) {
 pub(crate) fn constrain(mut position: Vec3) -> Vec3 {
     // Recover invalid saved/external positions as well as ordinary penetrations.
     if !position.x.is_finite() {
-        position.x = -8.2;
+        position.x = HERO_RESPAWN_POSITION.x;
     }
     if !position.z.is_finite() {
         position.z = 0.;
@@ -110,21 +102,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn radius_matches_the_actual_paving_rows() {
-        let north = tile_center(0, 0).z - TILE_SIZE * 0.5;
-        let south = tile_center(0, ROWS - 1).z + TILE_SIZE * 0.5;
-        assert_eq!(HERO_MIN_Z - HERO_RADIUS, north);
-        assert_eq!(HERO_MAX_Z + HERO_RADIUS, south);
-        assert!(HERO_MIN_X - HERO_RADIUS >= FIRST_X - TILE_SIZE * 0.5);
-        assert!(HERO_MAX_X + HERO_RADIUS <= tile_center(COLUMNS - 1, 0).x + TILE_SIZE * 0.5);
-    }
-
-    #[test]
     fn large_displacements_stop_at_corners_and_slide_along_walls() {
         for x in [-1., 1.] {
             for z in [-1., 1.] {
                 let p = sweep_and_slide(Vec3::ZERO, Vec3::new(x * 10000., 0., z * 10000.));
-                assert!((p.x - x * HERO_MAX_X).abs() < 0.001);
+                let edge = if x > 0. { HERO_MAX_X } else { HERO_MIN_X };
+                assert!((p.x - edge).abs() < 0.001);
                 assert!((p.z - z * HERO_MAX_Z).abs() < 0.001);
                 let slide = sweep_and_slide(
                     Vec3::new(0., 0., z * HERO_MAX_Z),
@@ -137,7 +120,7 @@ mod tests {
 
     #[test]
     fn collision_is_independent_of_step_subdivision() {
-        let origin = Vec3::new(-9., 0., -4.);
+        let origin = Vec3::new(-3., 0., -4.);
         let delta = Vec3::new(50., 0., 17.);
         let whole = sweep_and_slide(origin, delta);
         let mut stepped = origin;
@@ -147,7 +130,7 @@ mod tests {
         assert!(whole.distance(stepped) < 0.001);
         assert_eq!(
             constrain(Vec3::new(f32::NAN, -1000., f32::INFINITY)),
-            Vec3::new(-8.2, -1000., 0.)
+            Vec3::new(HERO_RESPAWN_POSITION.x, -1000., 0.)
         );
     }
 }

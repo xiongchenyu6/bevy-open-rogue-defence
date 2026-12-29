@@ -28,28 +28,23 @@ fn cosmetic_collision_outcome(reverse: bool, moving: bool) -> ([Entity; 2], [f32
         "fixture must change only cosmetic archetype row order"
     );
     app.world_mut()
-        .run_system_once(
-            move |mut commands: Commands, mut pools: ResMut<CombatPools>| {
-                let projectile = pools
-                    .rent_projectile(
-                        &mut commands,
-                        Handle::default(),
-                        Handle::default(),
-                        Transform::from_translation(if moving { Vec3::X } else { Vec3::ZERO }),
-                        Projectile {
-                            velocity: if moving { Vec3::X * 20. } else { Vec3::ZERO },
-                            damage: 25.,
-                            radius: 0.1,
-                            remaining_hits: 0,
-                            lifetime: 2.,
-                        },
-                    )
-                    .expect("real pooled projectile should rent");
-                commands
-                    .entity(projectile)
-                    .insert(DamageProfile::PHYSICAL_ATTACK);
-            },
-        )
+        .run_system_once(move |mut commands: Commands| {
+            let projectile = commands
+                .spawn((
+                    Transform::from_translation(if moving { Vec3::X } else { Vec3::ZERO }),
+                    Projectile {
+                        velocity: if moving { Vec3::X * 20. } else { Vec3::ZERO },
+                        damage: 25.,
+                        radius: 0.1,
+                        remaining_hits: 0,
+                        lifetime: 2.,
+                    },
+                ))
+                .id();
+            commands
+                .entity(projectile)
+                .insert(DamageProfile::PHYSICAL_ATTACK);
+        })
         .unwrap();
     app.world_mut()
         .resource_mut::<Time>()
@@ -225,28 +220,23 @@ fn overlap_geometry_outcome(
             .id();
     }
     app.world_mut()
-        .run_system_once(
-            move |mut commands: Commands, mut pools: ResMut<CombatPools>| {
-                let entity = pools
-                    .rent_projectile(
-                        &mut commands,
-                        Handle::default(),
-                        Handle::default(),
-                        Transform::from_translation(end),
-                        Projectile {
-                            velocity: (end - start) * 10.,
-                            damage: 25.,
-                            radius: 0.48,
-                            remaining_hits: 0,
-                            lifetime: 2.,
-                        },
-                    )
-                    .unwrap();
-                commands
-                    .entity(entity)
-                    .insert(DamageProfile::PHYSICAL_ATTACK);
-            },
-        )
+        .run_system_once(move |mut commands: Commands| {
+            let entity = commands
+                .spawn((
+                    Transform::from_translation(end),
+                    Projectile {
+                        velocity: (end - start) * 10.,
+                        damage: 25.,
+                        radius: 0.48,
+                        remaining_hits: 0,
+                        lifetime: 2.,
+                    },
+                ))
+                .id();
+            commands
+                .entity(entity)
+                .insert(DamageProfile::PHYSICAL_ATTACK);
+        })
         .unwrap();
     app.world_mut()
         .resource_mut::<Time>()
@@ -404,12 +394,9 @@ fn ricochet_geometry_outcome(reverse: bool) -> (Vec3, Vec3, [f32; 3], u64) {
     }
     let projectile = app
         .world_mut()
-        .run_system_once(|mut commands: Commands, mut pools: ResMut<CombatPools>| {
-            let entity = pools
-                .rent_projectile(
-                    &mut commands,
-                    Handle::default(),
-                    Handle::default(),
+        .run_system_once(|mut commands: Commands| {
+            let entity = commands
+                .spawn((
                     Transform::from_xyz(2., 0., 0.),
                     Projectile {
                         velocity: Vec3::X * 20.,
@@ -418,8 +405,8 @@ fn ricochet_geometry_outcome(reverse: bool) -> (Vec3, Vec3, [f32; 3], u64) {
                         remaining_hits: 0,
                         lifetime: 1.,
                     },
-                )
-                .unwrap();
+                ))
+                .id();
             commands.entity(entity).insert((
                 basic_attacks::Ricochet::new(1),
                 DamageProfile::PHYSICAL_ATTACK,

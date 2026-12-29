@@ -6,8 +6,8 @@ use super::combat::debug_tools::{
     debug_elite_affix_label, spawn_debug_request,
 };
 use super::content::{BOSSES, ENEMIES};
-use super::pooling::CombatPools;
-use super::{GameAssets, GameLanguage, GameSession};
+use super::roster::Field;
+use super::{GameLanguage, GameSession};
 
 const ELITE_AFFIX_ZH: [&str; DEBUG_ELITE_AFFIX_COUNT] = [
     "狂乱", "硬壳", "爆裂", "血祭", "统御", "黄印", "孵化", "攻城",
@@ -62,8 +62,7 @@ enum DebugStatus {
     Ready,
     Spawned(DebugSpawnRequest),
     SessionBlocked,
-    PoolFull,
-    AssetsLoading,
+    Full,
 }
 
 #[derive(Resource, Debug)]
@@ -188,8 +187,7 @@ fn handle_debug_menu(
     keyboard: Res<ButtonInput<KeyCode>>,
     language: Res<GameLanguage>,
     session: Res<GameSession>,
-    assets: Option<Res<GameAssets>>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
     mut state: ResMut<DebugSpawnMenu>,
     mut labels: Query<&mut Text, With<DebugMenuText>>,
 ) {
@@ -234,18 +232,16 @@ fn handle_debug_menu(
     if spawn_requested {
         if !spawn_allowed(&session) {
             state.status = DebugStatus::SessionBlocked;
-        } else if let Some(assets) = assets.as_deref() {
-            let request = state.selected_request();
-            if spawn_debug_request(&mut commands, &mut pools, assets, request, session.wave)
-                .is_some()
-            {
-                state.spawned = state.spawned.saturating_add(1);
-                state.status = DebugStatus::Spawned(request);
-            } else {
-                state.status = DebugStatus::PoolFull;
-            }
         } else {
-            state.status = DebugStatus::AssetsLoading;
+            let request = state.selected_request();
+            state.status =
+                match spawn_debug_request(&mut commands, &mut field, request, session.wave) {
+                    Some(_) => {
+                        state.spawned = state.spawned.saturating_add(1);
+                        DebugStatus::Spawned(request)
+                    }
+                    None => DebugStatus::Full,
+                };
         }
         changed = true;
     }
@@ -283,16 +279,10 @@ fn status_label(status: DebugStatus, language: GameLanguage) -> String {
                 "无法生成：游戏已暂停或结束",
             )
             .to_string(),
-        DebugStatus::PoolFull => language
+        DebugStatus::Full => language
             .pick(
-                "BLOCKED: enemy scene pool is at capacity",
+                "BLOCKED: no room for more enemies",
                 "无法生成：敌人数量已达上限",
-            )
-            .to_string(),
-        DebugStatus::AssetsLoading => language
-            .pick(
-                "BLOCKED: game assets are not ready",
-                "无法生成：游戏资源尚未就绪",
             )
             .to_string(),
     }
@@ -378,6 +368,7 @@ pub(crate) fn reset_run(world: &mut World) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{fx::Fx, roster::Roster};
     use super::*;
 
     fn tap_key(app: &mut App, key: KeyCode) {
@@ -495,7 +486,8 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<GameSession>()
-            .init_resource::<CombatPools>()
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .add_plugins(DebugMenuPlugin);
         app.update();
 

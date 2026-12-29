@@ -76,24 +76,19 @@ fn area_and_ordinary_unrestricted_carriers_keep_spatial_collisions() {
             crate::game::skills::test_resolve_typed_strike(app.world_mut(), normal, true);
         } else {
             app.world_mut()
-                .run_system_once(|mut commands: Commands, mut pools: ResMut<CombatPools>| {
-                    pools
-                        .rent_projectile(
-                            &mut commands,
-                            Handle::default(),
-                            Handle::default(),
-                            // Ordinary interception control has a unique spatial
-                            // victim: inside elite, outside normal's hit volume.
-                            Transform::from_xyz(0.7, 0.18, 0.),
-                            Projectile {
-                                velocity: Vec3::ZERO,
-                                damage: 100.,
-                                radius: 0.05,
-                                remaining_hits: 0,
-                                lifetime: 0.12,
-                            },
-                        )
-                        .unwrap();
+                .run_system_once(|mut commands: Commands| {
+                    commands.spawn((
+                        // Ordinary interception control has a unique spatial
+                        // victim: inside elite, outside normal's hit volume.
+                        Transform::from_xyz(0.7, 0.18, 0.),
+                        Projectile {
+                            velocity: Vec3::ZERO,
+                            damage: 100.,
+                            radius: 0.05,
+                            remaining_hits: 0,
+                            lifetime: 0.12,
+                        },
+                    ));
                 })
                 .unwrap();
         }
@@ -163,59 +158,4 @@ fn designated_target_missing_or_dead_never_falls_back_to_neighbor() {
         assert!(app.world().get::<Projectile>(carrier).is_none());
         assert!(app.world().get::<ProjectileTarget>(carrier).is_none());
     }
-}
-
-#[test]
-fn recycled_designated_carrier_can_hit_a_new_unrestricted_target() {
-    let mut app = projectile_test_app();
-    let old = app
-        .world_mut()
-        .spawn((test_enemy(1000.), Transform::from_xyz(10., 0., 0.)))
-        .id();
-    let next = app
-        .world_mut()
-        .spawn((test_enemy(1000.), Transform::default()))
-        .id();
-    crate::game::skills::test_resolve_typed_strike(app.world_mut(), old, false);
-    let carrier = app
-        .world_mut()
-        .query_filtered::<Entity, With<Projectile>>()
-        .single(app.world())
-        .unwrap();
-    app.world_mut()
-        .run_system_once(
-            move |mut commands: Commands, mut pools: ResMut<CombatPools>| {
-                pools.retire_projectile(&mut commands, carrier);
-            },
-        )
-        .unwrap();
-    assert!(app.world().get::<ProjectileTarget>(carrier).is_none());
-    app.world_mut()
-        .run_system_once(crate::game::pooling::finalize_recycles)
-        .unwrap();
-    let reused = app
-        .world_mut()
-        .run_system_once(|mut commands: Commands, mut pools: ResMut<CombatPools>| {
-            pools
-                .rent_projectile(
-                    &mut commands,
-                    Handle::default(),
-                    Handle::default(),
-                    Transform::default(),
-                    Projectile {
-                        velocity: Vec3::ZERO,
-                        damage: 25.,
-                        radius: 0.1,
-                        remaining_hits: 0,
-                        lifetime: 1.,
-                    },
-                )
-                .unwrap()
-        })
-        .unwrap();
-    assert_eq!(reused, carrier);
-    assert!(app.world().get::<ProjectileTarget>(reused).is_none());
-    app.world_mut().run_system_once(projectile_hits).unwrap();
-    assert_eq!(app.world().get::<Enemy>(next).unwrap().hp, 975.);
-    assert_eq!(app.world().get::<Enemy>(old).unwrap().hp, 1000.);
 }

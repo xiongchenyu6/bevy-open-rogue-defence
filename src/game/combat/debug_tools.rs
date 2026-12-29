@@ -4,10 +4,10 @@
 use bevy::prelude::*;
 
 use super::super::content::{BOSSES, ENEMIES};
-use super::super::pooling::CombatPools;
+use super::super::roster::Field;
 use super::super::waves::WAVES;
-use super::super::{GameAssets, GameSession, SpawnDirector};
-use super::{EliteAffixKind, SpawnBudget, spawn_boss, spawn_enemy, spawn_x_range};
+use super::super::{GameSession, SpawnDirector};
+use super::{ARRIVALS, EliteAffixKind, SpawnBudget, spawn_boss, spawn_enemy};
 
 pub(crate) const DEBUG_ENEMY_COUNT: usize = ENEMIES.len();
 pub(crate) const DEBUG_ELITE_AFFIX_COUNT: usize = 8;
@@ -32,8 +32,7 @@ pub(crate) fn debug_elite_affix_label(index: usize) -> &'static str {
 /// backlog, elapsed time, or checkpoint bookkeeping.
 pub(crate) fn spawn_debug_request(
     commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
+    field: &mut Field,
     request: DebugSpawnRequest,
     wave_number: u32,
 ) -> Option<Entity> {
@@ -44,28 +43,24 @@ pub(crate) fn spawn_debug_request(
         } => {
             let archetype = archetype % DEBUG_ENEMY_COUNT;
             let wave = WAVES[wave_number.saturating_sub(1).min(24) as usize];
-            let (min_x, max_x) = spawn_x_range(archetype);
             let affix = elite_affix.map(elite_affix_from_index);
             spawn_enemy(
                 commands,
-                pools,
-                assets,
+                field,
                 SpawnBudget {
                     wave,
                     archetype,
                     elite: affix.is_some(),
                     hunted: false,
                     affix,
-                    spawn_x: (min_x + max_x) * 0.5,
+                    spawn_x: ARRIVALS.0,
                     spawn_z: (archetype % 5) as f32 * 1.55 - 3.1,
                     scale_jitter: 1.0,
                     speed_jitter: 1.0,
                 },
             )
         }
-        DebugSpawnRequest::Boss { index } => {
-            spawn_boss(commands, pools, assets, index % DEBUG_BOSS_COUNT)
-        }
+        DebugSpawnRequest::Boss { index } => spawn_boss(commands, field, index % DEBUG_BOSS_COUNT),
     }
 }
 

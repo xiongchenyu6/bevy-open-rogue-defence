@@ -11,8 +11,7 @@ pub(crate) fn test_glacier_order_pulse(
         world
             .run_system_once(
                 move |mut commands: Commands,
-                      assets: Res<GameAssets>,
-                      mut pools: ResMut<CombatPools>,
+                      mut field: Field,
                       build: Res<PlayerBuild>,
                       vitals: Res<HeroVitals>,
                       mut runtime: ResMut<SkillRuntime>,
@@ -37,8 +36,7 @@ pub(crate) fn test_glacier_order_pulse(
                     let mut budget = SummonBudget::from_existing(0, 0);
                     cast_rare_skills(
                         &mut commands,
-                        &assets,
-                        &mut pools,
+                        &mut field,
                         &build,
                         &vitals,
                         Vec3::ZERO,

@@ -2,12 +2,16 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
+use super::bonds::DamageElement;
 use super::combat::CombatSet;
-use super::content::BOSSES;
-use super::pooling::{CombatPools, EnemySceneKey};
+use super::content::{BOSSES, ENEMIES};
+use super::figures::cast;
+use super::fx::Show;
+use super::missiles::HOSTILE;
+use super::road_collision::PARAPET;
+use super::roster::{Field, Rank};
 use super::{
-    BossEnemy, Core, Enemy, EnemyArchetype, EnemyAttackCue, EnemyAttackKind, GameAssets,
-    GameSession, Hero, ImpactFx,
+    BossEnemy, Core, Enemy, EnemyArchetype, EnemyAttackCue, EnemyAttackKind, GameSession, Hero,
 };
 
 mod dangers;
@@ -30,9 +34,22 @@ impl Plugin for BossesPlugin {
                 )
                     .chain()
                     .after(CombatSet),
-            );
+            )
+            .add_systems(PostUpdate, dangers::show_dangers.in_set(Show));
     }
 }
+
+/// The light of each lord of the rift, linear.
+pub(crate) const COLOURS: [Vec3; 5] = [
+    Vec3::new(1.0, 0.30, 0.04),
+    Vec3::new(0.06, 0.66, 0.78),
+    Vec3::new(0.62, 0.16, 0.95),
+    Vec3::new(1.0, 0.72, 0.22),
+    Vec3::new(0.46, 0.88, 0.12),
+];
+
+/// The titan covers its leap in this time, at the end of its warning.
+const LEAP_SECONDS: f32 = 0.24;
 
 #[derive(Debug, Clone, Copy)]
 struct BossProfile {
@@ -165,6 +182,7 @@ struct BossState {
 #[derive(Debug, Clone, Copy)]
 struct PendingAbility {
     remaining_secs: f32,
+    origin: Vec3,
     target: Vec3,
     variant: u8,
 }
@@ -176,21 +194,18 @@ pub(crate) struct BossSummon(pub(crate) Entity);
 
 pub(crate) fn register_bosses(
     mut commands: Commands,
-    assets: Option<Res<GameAssets>>,
     mut new_bosses: Query<
         (
             Entity,
             &BossEnemy,
             &mut Enemy,
-            &Transform,
             Option<&super::encounter_bosses::EncounterBoss>,
         ),
         Added<BossEnemy>,
     >,
     mut runtime: ResMut<BossRuntime>,
-    mut pools: ResMut<CombatPools>,
 ) {
-    for (entity, boss, mut enemy, transform, adventure) in &mut new_bosses {
+    for (entity, boss, mut enemy, adventure) in &mut new_bosses {
         let index = usize::from(boss.index.min(4));
         let modifiers = BOSSES[index].modifiers;
         let health_ratio = if enemy.max_hp > 0.0 {
@@ -225,17 +240,6 @@ pub(crate) fn register_bosses(
                 enraged: false,
             },
         );
-        if let Some(assets) = assets.as_deref() {
-            spawn_ring_fx(
-                &mut commands,
-                &mut pools,
-                assets,
-                index,
-                transform.translation,
-                2.5 + index as f32 * 0.22,
-                0.7,
-            );
-        }
     }
 }
 
@@ -252,7 +256,6 @@ fn run_boss_mechanics(
     time: Res<Time>,
     controls: Res<super::skills::SkillRuntime>,
     mut session: ResMut<GameSession>,
-    assets: Option<Res<GameAssets>>,
     hero: Query<&Transform, (With<Hero>, Without<BossEnemy>)>,
     core: Query<&Transform, (With<Core>, Without<BossEnemy>)>,
     mut bosses: Query<
@@ -265,15 +268,12 @@ fn run_boss_mechanics(
         With<BossEnemy>,
     >,
     mut runtime: ResMut<BossRuntime>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
     summons: Query<(&BossSummon, &Enemy), Without<BossEnemy>>,
 ) {
     if session.paused || session.finished || session.save_active {
         return;
     }
-    let Some(assets) = assets.as_deref() else {
-        return;
-    };
     let hero_position = hero.single().ok().map(|transform| transform.translation);
     let core_position = core.single().ok().map(|transform| transform.translation);
     let delta = time.delta_secs();
@@ -327,14 +327,12 @@ fn run_boss_mechanics(
                 state.enrage_stacks = desired_stacks;
                 enemy.damage = state.base_damage * green_regent_damage_multiplier(desired_stacks);
                 enemy.speed = state.base_speed * (1.0 + desired_stacks as f32 * 0.06);
-                spawn_ring_fx(
-                    &mut commands,
-                    &mut pools,
-                    assets,
-                    index,
-                    transform.translation,
-                    4.0 + desired_stacks as f32 * 0.22,
-                    0.85,
+                field.fx.shock(transform.translation, 4.5, COLOURS[index]);
+                field.fx.flare(
+                    transform.translation + Vec3::Y * 2.5,
+                    8.0,
+                    COLOURS[index] * 2.0,
+                    0.6,
                 );
             }
         }
@@ -342,13 +340,23 @@ fn run_boss_mechanics(
         if let Some(mut pending) = state.pending.take() {
             pending.remaining_secs -= delta;
             if pending.remaining_secs > 0.0 {
+                if index == 0 && pending.remaining_secs < LEAP_SECONDS {
+                    let way = 1.0 - pending.remaining_secs / LEAP_SECONDS;
+                    let to = super::combat::stop_at_live_gate(
+                        &session,
+                        core_position,
+                        pending.origin,
+                        pending.target,
+                    );
+                    let height = (way * std::f32::consts::PI).sin() * 1.1;
+                    transform.translation = pending.origin.lerp(to, way).with_y(height);
+                }
                 state.pending = Some(pending);
                 continue;
             }
             if !resolve_ability(
                 &mut commands,
-                &mut pools,
-                assets,
+                &mut field,
                 &mut session,
                 state,
                 &mut enemy,
@@ -362,16 +370,6 @@ fn run_boss_mechanics(
             } else {
                 state.recovery_remaining = recovery_seconds(index);
                 state.recovery_target = pending.target;
-                cues.write(EnemyAttackCue {
-                    source: *entity,
-                    origin: transform.translation,
-                    target: pending.target,
-                    kind: match index {
-                        0 => EnemyAttackKind::Slam,
-                        3 => EnemyAttackKind::Beam,
-                        _ => EnemyAttackKind::Burst,
-                    },
-                });
             }
             continue;
         }
@@ -409,8 +407,20 @@ fn run_boss_mechanics(
         );
         state.pending = Some(PendingAbility {
             remaining_secs: profile.warning_secs,
+            origin: transform.translation,
             target,
             variant,
+        });
+        cues.write(EnemyAttackCue {
+            source: *entity,
+            origin: transform.translation,
+            target: hero_position.unwrap_or(transform.translation - Vec3::X * 6.0),
+            kind: match index {
+                0 => EnemyAttackKind::Slam,
+                3 => EnemyAttackKind::Beam,
+                _ => EnemyAttackKind::Burst,
+            },
+            contact: profile.warning_secs,
         });
 
         if index == 1 {
@@ -422,8 +432,7 @@ fn run_boss_mechanics(
 #[allow(clippy::too_many_arguments)]
 fn resolve_ability(
     commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
+    field: &mut Field,
     session: &mut GameSession,
     state: &mut BossState,
     enemy: &mut Enemy,
@@ -432,101 +441,84 @@ fn resolve_ability(
     pending: PendingAbility,
 ) -> bool {
     let index = usize::from(state.index);
+    let colour = COLOURS[index];
     match index {
         0 => {
             transform.translation = super::combat::stop_at_live_gate(
                 session,
                 core_position,
-                transform.translation,
+                pending.origin,
                 pending.target,
-            );
-            transform.translation.y = 0.0;
-            let hits_gate =
-                core_position.is_some_and(|core| core.distance(transform.translation) <= 6.0);
-            if hits_gate {
+            )
+            .with_y(0.0);
+            let here = transform.translation;
+            if core_position.is_some_and(|core| core.distance(here) <= 6.0) {
                 session.core_hp = (session.core_hp - 32.0).max(0.0);
             }
-            spawn_ring_fx(
-                commands,
-                pools,
-                assets,
-                index,
-                transform.translation,
-                3.6,
-                0.5,
-            );
+            field.fx.blast(here, 3.6, DamageElement::Flame);
+            field
+                .fx
+                .rubble(here, Vec3::Y, 14, 0.42, Vec3::new(0.34, 0.27, 0.22));
         }
         1 => {
             enemy.speed = state.base_speed;
-            let restored = enemy.max_hp * 0.08;
-            enemy.hp = (enemy.hp + restored).min(enemy.max_hp);
-            spawn_ring_fx(
-                commands,
-                pools,
-                assets,
-                index,
-                transform.translation,
-                5.0,
-                0.75,
-            );
+            enemy.hp = (enemy.hp + enemy.max_hp * 0.08).min(enemy.max_hp);
+            field.fx.splash(transform.translation, 2.6, colour);
+            field.fx.mend(transform.translation, 2.6, 12);
         }
         2 => {
-            transform.translation = super::combat::stop_at_live_gate(
-                session,
-                core_position,
-                transform.translation,
-                pending.target,
-            );
-            transform.translation.y = 0.0;
+            let from = transform.translation;
+            let to = super::combat::stop_at_live_gate(session, core_position, from, pending.target)
+                .with_y(0.0);
             if !spawn_pressure_wave(
                 commands,
-                pools,
-                assets,
-                (state.entity, transform.translation),
+                field,
+                (state.entity, to),
                 boss_summon_count(index, state.enraged, state.summon_count),
                 3,
                 session.elapsed,
             ) {
                 return false;
             }
-            spawn_ring_fx(
-                commands,
-                pools,
-                assets,
-                index,
-                transform.translation,
-                3.8,
-                0.55,
-            );
+            transform.translation = to;
+            // it goes up in black smoke here and comes out of it there
+            for (at, count) in [(from, 7), (to, 9)] {
+                field.fx.smoke(
+                    at + Vec3::Y * 0.6,
+                    1.7,
+                    count,
+                    Vec3::new(0.10, 0.05, 0.14),
+                    0.9,
+                );
+                field
+                    .fx
+                    .sparks(at + Vec3::Y * 2.0, Vec3::Y, colour, 14, 1.4);
+            }
         }
         3 => {
             let solar_phase = pending.variant.is_multiple_of(2);
+            let here = transform.translation;
             if solar_phase {
                 enemy.speed = state.base_speed * 1.45;
                 enemy.damage = state.base_damage * 1.35;
-                if core_position.is_some_and(|core| core.distance(transform.translation) <= 11.0) {
+                if core_position.is_some_and(|core| core.distance(here) <= 11.0) {
                     session.core_hp = (session.core_hp - 14.0).max(0.0);
                 }
+                field.fx.sign(here, 3.4, colour, 0.9);
+                field
+                    .fx
+                    .flare(here + Vec3::Y * 3.0, 11.0, colour * 2.6, 0.7);
             } else {
                 enemy.speed = state.base_speed * 0.72;
                 enemy.damage = state.base_damage * 0.82;
                 enemy.hp = (enemy.hp + enemy.max_hp * 0.035).min(enemy.max_hp);
+                field.fx.mend(here, 2.4, 10);
             }
-            spawn_ring_fx(
-                commands,
-                pools,
-                assets,
-                index,
-                transform.translation,
-                if solar_phase { 7.0 } else { 3.1 },
-                0.7,
-            );
         }
         4 => {
             if !spawn_pressure_wave(
                 commands,
-                pools,
-                assets,
+                field,
                 (state.entity, transform.translation),
                 boss_summon_count(index, state.enraged, state.summon_count),
                 1,
@@ -534,15 +526,10 @@ fn resolve_ability(
             ) {
                 return false;
             }
-            spawn_ring_fx(
-                commands,
-                pools,
-                assets,
-                index,
-                transform.translation,
-                5.8,
-                0.7,
-            );
+            field.fx.shock(transform.translation, 5.0, colour);
+            field
+                .fx
+                .smoke(transform.translation, 1.6, 9, colour * 0.45, 0.6);
         }
         _ => unreachable!("boss index is clamped when registered"),
     }
@@ -583,28 +570,6 @@ fn warning_target(
     }
 }
 
-fn spawn_ring_fx(
-    commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
-    boss_index: usize,
-    center: Vec3,
-    radius: f32,
-    lifetime: f32,
-) {
-    pools.rent_impact_fx(
-        commands,
-        assets.fx_mesh.clone(),
-        assets.boss_materials[boss_index.min(4)].clone(),
-        Transform::from_xyz(center.x, 0.2, center.z).with_scale(Vec3::splat(0.18)),
-        ImpactFx {
-            lifetime,
-            start_scale: 0.18,
-            end_scale: radius,
-        },
-    );
-}
-
 fn boss_summon_count(index: usize, enraged: bool, active: usize) -> usize {
     let desired = match index {
         2 => {
@@ -628,8 +593,7 @@ fn boss_summon_count(index: usize, enraged: bool, active: usize) -> usize {
 
 fn spawn_pressure_wave(
     commands: &mut Commands,
-    pools: &mut CombatPools,
-    assets: &GameAssets,
+    field: &mut Field,
     owner_origin: (Entity, Vec3),
     count: usize,
     scene_index: usize,
@@ -642,31 +606,36 @@ fn spawn_pressure_wave(
     let growth = 1.0 + elapsed / 600.0;
     let hp = 115.0 * growth.powf(1.12);
     let scene_index = scene_index.min(3);
-    let transforms: Vec<_> = (0..count)
+    let kind = if scene_index == 1 { 1 } else { 0 };
+    let look = cast::look(ENEMIES[scene_index].look);
+    let bodies: Vec<_> = (0..count)
         .map(|unit| {
             let centered = unit as f32 - (count as f32 - 1.0) * 0.5;
-            Transform::from_xyz(
+            let at = Vec3::new(
                 (origin.x + 1.1 + unit as f32 * 0.18).min(15.6),
                 0.0,
-                if origin.z.abs() > 5.65 {
+                if origin.z.abs() > PARAPET {
                     origin.z + centered * 0.4
                 } else {
                     (origin.z + centered * 1.35).clamp(-4.3, 4.3)
                 },
-            )
-            .with_scale(Vec3::splat(0.76))
+            );
+            (look, 0.9, at)
         })
         .collect();
-    let Some(entities) = pools.rent_enemy_scene_group(
-        commands,
-        EnemySceneKey::BossSummon(scene_index as u8),
-        assets.enemy_scenes[scene_index].clone(),
-        &transforms,
-    ) else {
+    let Some(entities) = field.roster.admit(commands, Rank::Special, &bodies) else {
         return false;
     };
+    for (_, _, at) in &bodies {
+        field
+            .fx
+            .smoke(*at, 0.7, 3, Vec3::new(0.16, 0.10, 0.18), 0.8);
+        field
+            .fx
+            .sparks(*at + Vec3::Y * 0.4, Vec3::Y, HOSTILE, 5, 0.8);
+    }
     for entity in entities {
-        if origin.z.abs() > 5.65 {
+        if origin.z.abs() > PARAPET {
             commands
                 .entity(entity)
                 .insert(super::encounter_bosses::CampCombatant { center: origin });
@@ -683,7 +652,7 @@ fn spawn_pressure_wave(
                 kill_credit: 0,
                 elite: false,
             },
-            EnemyArchetype(if scene_index == 1 { 1 } else { 0 }),
+            EnemyArchetype(kind),
             BossSummon(owner),
         ));
     }
@@ -753,28 +722,7 @@ pub(crate) fn test_release_fatal_circle(world: &mut World, boss: Entity, hero: V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::archive::ArchiveEcho;
-
-    fn test_game_assets() -> GameAssets {
-        GameAssets {
-            hero_scenes: std::array::from_fn(|_| Handle::default()),
-            enemy_scenes: std::array::from_fn(|_| Handle::default()),
-            boss_scenes: std::array::from_fn(|_| Handle::default()),
-            adventure_scenes: default(),
-            summon_scenes: std::array::from_fn(|_| Handle::default()),
-            projectile_mesh: Handle::default(),
-            spirit_mesh: default(),
-            spirit_material: default(),
-            fx_mesh: Handle::default(),
-            enemy_material: Handle::default(),
-            enemy_materials: std::array::from_fn(|_| Handle::default()),
-            elite_material: Handle::default(),
-            boss_materials: std::array::from_fn(|_| Handle::default()),
-            hero_materials: std::array::from_fn(|_| Handle::default()),
-            projectile_material: Handle::default(),
-            storm_material: Handle::default(),
-        }
-    }
+    use crate::game::{archive::ArchiveEcho, fx::Fx, roster::Roster};
 
     #[test]
     fn frozen_boss_preserves_pending_windup_and_age_until_thaw() {
@@ -783,8 +731,8 @@ mod tests {
             .init_resource::<GameSession>()
             .init_resource::<super::super::skills::SkillRuntime>()
             .init_resource::<BossRuntime>()
-            .init_resource::<CombatPools>()
-            .insert_resource(test_game_assets())
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .add_message::<EnemyAttackCue>()
             .add_message::<BossPhaseCue>()
             .add_systems(Update, (register_bosses, run_boss_mechanics).chain());
@@ -814,6 +762,7 @@ mod tests {
             .unwrap()
             .pending = Some(PendingAbility {
             remaining_secs: 0.9,
+            origin: Vec3::ZERO,
             target: Vec3::X,
             variant: 0,
         });
@@ -843,8 +792,8 @@ mod tests {
             .init_resource::<GameSession>()
             .init_resource::<super::super::skills::SkillRuntime>()
             .init_resource::<BossRuntime>()
-            .init_resource::<CombatPools>()
-            .insert_resource(test_game_assets())
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .add_message::<EnemyAttackCue>()
             .add_message::<BossPhaseCue>()
             .add_systems(
@@ -925,39 +874,35 @@ mod tests {
     }
 
     #[test]
-    fn boss_pressure_wave_is_all_or_none_at_the_global_boundary() {
-        let assets = test_game_assets();
+    fn a_wave_called_by_a_boss_comes_whole_or_not_at_all() {
+        use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
-        let mut pools = CombatPools::default();
-        {
-            let mut commands = world.commands();
-            pools
-                .rent_enemy_scene_group(
+        world.init_resource::<Roster>();
+        world.init_resource::<Fx>();
+        let called = world
+            .run_system_once(|mut commands: Commands, mut field: Field| {
+                let crowd = vec![(cast::look("rift_sapper"), 1.0, Vec3::ZERO); 156];
+                field
+                    .roster
+                    .admit(&mut commands, Rank::Horde, &crowd)
+                    .expect("room for the crowd");
+                spawn_pressure_wave(
                     &mut commands,
-                    EnemySceneKey::Tower,
-                    Handle::default(),
-                    &vec![Transform::default(); 156],
+                    &mut field,
+                    (Entity::PLACEHOLDER, Vec3::ZERO),
+                    5,
+                    1,
+                    1_500.0,
                 )
-                .expect("pressure fixture should fit");
-            assert!(!spawn_pressure_wave(
-                &mut commands,
-                &mut pools,
-                &assets,
-                (Entity::PLACEHOLDER, Vec3::ZERO),
-                5,
-                1,
-                1_500.0,
-            ));
-        }
-        world.flush();
-        assert_eq!(pools.enemy_metrics().active(), 156);
-        assert_eq!(
-            world
-                .query_filtered::<Entity, With<BossSummon>>()
-                .iter(&world)
-                .count(),
-            0
-        );
+            })
+            .unwrap();
+        assert!(!called);
+        assert_eq!(world.resource::<Roster>().foes(), 156);
+        let summons = world
+            .query_filtered::<Entity, With<BossSummon>>()
+            .iter(&world)
+            .count();
+        assert_eq!(summons, 0);
     }
 
     #[test]
@@ -1003,7 +948,8 @@ mod tests {
     fn exposed_phase_survives_healing_but_not_death_reset_or_entity_reuse() {
         let mut app = App::new();
         app.init_resource::<BossRuntime>()
-            .init_resource::<CombatPools>()
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .add_systems(Update, (register_bosses, remove_defeated_bosses).chain());
         let entity = app
             .world_mut()
@@ -1132,8 +1078,8 @@ mod tests {
             .init_resource::<crate::game::encounters::EncounterState>()
             .init_resource::<crate::game::skills::SkillRuntime>()
             .init_resource::<BossRuntime>()
-            .init_resource::<CombatPools>()
-            .insert_resource(test_game_assets())
+            .init_resource::<Roster>()
+            .init_resource::<Fx>()
             .add_message::<EnemyAttackCue>()
             .add_message::<BossPhaseCue>();
         let boss = app
@@ -1163,6 +1109,7 @@ mod tests {
             .unwrap()
             .pending = Some(PendingAbility {
             remaining_secs: 0.9,
+            origin: Vec3::ZERO,
             target: Vec3::X,
             variant: 0,
         });

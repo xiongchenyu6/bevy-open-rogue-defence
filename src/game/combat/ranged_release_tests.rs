@@ -447,12 +447,9 @@ fn ranged_real_release_preserves_committed_metadata_and_starter_boundaries() {
                     }
                 )
             );
-            assert_eq!(app.world().get::<WeaponFlight>(entity).unwrap().kind, kind);
             assert_eq!(
-                app.world()
-                    .get::<super::super::skill_lighting::NoGroundProjection>(entity)
-                    .is_some(),
-                basic_attacks::basic_attack_visual_tier(level).index < 2
+                app.world().get::<missiles::Missile>(entity).unwrap().kind,
+                missiles::of_class(kind).kind
             );
             let bounce = app.world().get::<basic_attacks::Ricochet>(entity);
             if kind == HeroKind::EmberRanger {
@@ -513,53 +510,28 @@ fn ranged_regular_action_age_is_independent_of_timer_completion_remainder() {
 }
 
 #[test]
-fn released_shot_keeps_its_collision_lane_and_is_drawn_from_the_weapon_muzzle() {
-    for kind in [HeroKind::EmberRanger, HeroKind::StormSavant] {
+fn a_shot_flies_on_its_lane_and_is_seen_to_leave_the_weapon() {
+    for kind in [HeroKind::EmberRanger, HeroKind::FrostOracle] {
         let (mut app, hero) = ranged_release_app(kind);
-        app.init_resource::<WeaponCues>();
-        // Face the target along +X, as the authored attack pose does.
-        *app.world_mut().get_mut::<Transform>(hero).unwrap() =
-            Transform::default().looking_to(Vec3::X, Vec3::Y);
+        let mut figure = Figure::new(super::super::hero::look(kind));
+        figure.tip = Vec3::new(0.7, 1.5, -0.3);
+        app.world_mut().entity_mut(hero).insert(figure);
         commit_ranged(&mut app);
-        assert_eq!(
-            app.world().resource::<WeaponCues>().len(),
-            0,
-            "release flash must wait for the real release frame: {kind:?}"
-        );
-        app.world_mut()
-            .run_system_once(ranged_release::release_pending)
-            .unwrap();
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_secs_f32(0.15));
-        app.world_mut()
-            .run_system_once(ranged_release::release_pending)
-            .unwrap();
-        assert_eq!(app.world().resource::<WeaponCues>().len(), 1);
-        let (transform, muzzle) = app
+        for wait in [0.0, 0.2] {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(wait));
+            app.world_mut()
+                .run_system_once(ranged_release::release_pending)
+                .unwrap();
+        }
+        let (transform, missile) = app
             .world_mut()
-            .query_filtered::<(&Transform, &attack_vfx::MuzzleOffset), With<Projectile>>()
+            .query_filtered::<(&Transform, &missiles::Missile), With<Projectile>>()
             .single(app.world())
             .unwrap();
-        // Gameplay still launches from the hero origin on the collision lane.
-        assert_eq!(
-            transform.translation,
-            Vec3::Y * attack_vfx::PROJECTILE_LANE_HEIGHT
-        );
-        let socket = attack_vfx::muzzle_socket(kind).unwrap();
-        let drawn = transform.translation + muzzle.current();
-        assert!(
-            drawn.distance(Vec3::new(socket.z, socket.y, socket.x)) < 0.0001,
-            "{kind:?} drawn at {drawn:?}"
-        );
+        assert_eq!(transform.translation, Vec3::Y * LANE_HEIGHT);
+        let seen = missile.seen_at(transform.translation);
+        assert!(seen.distance(Vec3::new(0.7, 1.5, -0.3)) < 1e-4, "{seen}");
     }
-}
-
-#[test]
-fn immediate_native_shots_have_no_muzzle_offset() {
-    assert!(attack_vfx::muzzle_socket(HeroKind::FrostOracle).is_none());
-    assert!(
-        attack_vfx::MuzzleOffset::at_release(HeroKind::FrostOracle, &Transform::default())
-            .is_none()
-    );
 }

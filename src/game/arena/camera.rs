@@ -1,138 +1,98 @@
-//! Responsive framing keeps the battlefield angle fixed and pans only at HUD edges.
+//! The camera stands where the painting was painted from. It follows the hero half way, so that the
+//! gate and the breach stay in sight, and never shows what lies beyond the edge of the painting.
 use bevy::{
     camera::{RenderTarget, ScalingMode},
+    core_pipeline::tonemapping::Tonemapping,
+    post_process::bloom::{Bloom, BloomPrefilter},
     prelude::*,
     window::{PrimaryWindow, WindowRef},
 };
 
-use super::super::{ControlScheme, GameSession, Hero, HeroVitals, mobile_layout::hud_metrics};
+use super::super::{
+    Hero, HeroVitals,
+    stage::{CAMERA_DISTANCE, Place, Stage},
+};
 
-const EYE: Vec3 = Vec3::new(-20.0, 25.2, 10.0);
-const FOCUS: Vec3 = Vec3::new(4.0, 1.2, 0.0);
-const BODY_CENTER_HEIGHT: f32 = 1.2;
+/// Metres across a desktop window.
+const WIDE: f32 = 23.0;
+/// The least and the most that is seen from top to bottom.
+const TALL: (f32, f32) = (12.4, 20.4);
+/// Share of an upright window that shows the field; the rest belongs to the hands.
+pub(crate) const UPRIGHT_FIELD: f32 = 0.6;
+/// What it looks at while the hero stands in the middle of the road, in metres from the middle of
+/// the painting.
+const REST: Vec2 = Vec2::new(-0.8, 0.8);
+const FOLLOW: Vec2 = Vec2::new(0.5, 0.4);
+/// How quickly it catches up, per second.
+const QUICK: f32 = 5.0;
+const CHEST: Vec3 = Vec3::new(0.0, 1.2, 0.0);
 
-/// Production camera ownership. Explicit capture camera proposals remove this marker.
-/// The previous unshaken base lets screen shake retain its own additive offset.
-#[derive(Component)]
+/// The player's view. Captures that bring their own remove it.
+#[derive(Component, Default)]
 pub struct BattleCamera {
-    previous_base: Vec3,
-    previous_size: Vec2,
+    /// What it looks at, in metres from the middle of the painting.
+    middle: Option<Vec2>,
+    /// Blows throw it off for a moment: metres on the painting.
+    pub(crate) shake: Vec2,
+    /// And pull it closer: 0.05 is five percent.
+    pub(crate) punch: f32,
 }
 
-impl Default for BattleCamera {
-    fn default() -> Self {
-        Self {
-            previous_base: EYE,
-            previous_size: Vec2::ZERO,
-        }
-    }
-}
-
-pub(super) fn initial_transform() -> Transform {
-    Transform::from_translation(EYE).looking_at(FOCUS, Vec3::Y)
-}
-
-fn vertical_span(size: Vec2) -> f32 {
-    // Wide phones need a battle view, not a miniature overview of the entire road.
-    // Keep desktop and portrait framing; edge-follow exposes offscreen enemies.
-    let landscape_phone =
-        size.x >= size.y && (hud_metrics(size.x, size.y).compact || size.x / size.y >= 1.95);
-    if landscape_phone {
-        19.0
-    } else {
-        28.0_f32.max(22.0 * size.y / size.x)
-    }
-}
-
-fn ground_up() -> Vec3 {
-    let up = *initial_transform().up();
-    Vec3::new(up.x, 0.0, up.z).normalize()
-}
-
-/// Camera translation required to move the rendered world by a logical-pixel delta.
-fn screen_shift(delta: Vec2, size: Vec2) -> Vec3 {
-    let pose = initial_transform();
-    let pixels_per_meter = size.y / vertical_span(size);
-    let up = ground_up();
-    -*pose.right() * (delta.x / pixels_per_meter)
-        + up * (delta.y / (pixels_per_meter * pose.up().dot(up)))
-}
-
-fn responsive_base(size: Vec2) -> Vec3 {
-    let compact_landscape = size.x >= size.y && hud_metrics(size.x, size.y).compact;
-    EYE + if compact_landscape {
-        screen_shift(Vec2::new(0.0, 24.0), size)
-    } else {
-        Vec3::ZERO
-    }
-}
-
-fn fit_axis(min: f32, max: f32, extent: f32) -> (f32, f32) {
-    let minimum_span = 64.0_f32.min(extent);
-    let min = min.clamp(0.0, extent - minimum_span);
-    (min, max.clamp(min + minimum_span, extent))
-}
-
-fn gameplay_rect(size: Vec2, touch: bool) -> Rect {
-    let layout = hud_metrics(size.x, size.y);
-    let (left, top, right, bottom) = if size.y > size.x {
-        (28.0, 270.0, size.x - 28.0, size.y - 100.0)
-    } else if layout.compact || (touch && size.x / size.y >= 1.95) {
-        (
-            layout.safe_x + 220.0 + 20.0,
-            125.0,
-            size.x - 60.0,
-            if touch {
-                // Compact touch uses a stacked XP/skill panel and large dodge
-                // control. Keep the body above the entire fixed footer band,
-                // with room for its feet, rather than just above the skill button.
-                size.y - layout.safe_y - layout.joystick_size - 24.0
-            } else {
-                size.y - 65.0
+/// How the battlefield is shown: colours exactly as they were painted, and a halo around whatever
+/// is brighter than paint can be.
+pub fn battle_view() -> impl Bundle {
+    (
+        Camera3d::default(),
+        Tonemapping::None,
+        Bloom {
+            intensity: 0.22,
+            low_frequency_boost: 0.4,
+            prefilter: BloomPrefilter {
+                threshold: 1.0,
+                threshold_softness: 0.3,
             },
-        )
-    } else {
-        (280.0, 120.0, size.x - 30.0, size.y - 90.0)
-    };
-    let (left, right) = fit_axis(left, right, size.x);
-    let (top, bottom) = fit_axis(top, bottom, size.y);
-    Rect::from_corners(Vec2::new(left, top), Vec2::new(right, bottom))
-}
-
-fn projected(point: Vec3, base: Vec3, size: Vec2) -> Vec2 {
-    let pose = initial_transform();
-    let relative = point - base;
-    let scale = size.y / vertical_span(size);
-    size * 0.5 + Vec2::new(relative.dot(*pose.right()), -relative.dot(*pose.up())) * scale
-}
-
-fn hero_base(point: Vec3, size: Vec2, touch: bool) -> Vec3 {
-    let base = responsive_base(size);
-    let pixel = projected(point, base, size);
-    let safe = gameplay_rect(size, touch);
-    // Fit the complete standing body/footprint, not only a point at its center.
-    // Linear orthographic projection gives the exact screen bounds of this box.
-    let pose = initial_transform();
-    let half_body = Vec3::new(0.65, BODY_CENTER_HEIGHT, 0.65);
-    let extent = (Vec2::new(
-        pose.right().abs().dot(half_body),
-        pose.up().abs().dot(half_body),
-    ) + Vec2::splat(super::super::hit_feedback::MAX_SHAKE_OFFSET))
-        * (size.y / vertical_span(size))
-        + Vec2::splat(4.0);
-    let inset = extent.min(safe.size() * 0.5);
-    base + screen_shift(
-        pixel.clamp(safe.min + inset, safe.max - inset) - pixel,
-        size,
+            ..Bloom::OLD_SCHOOL
+        },
+        Msaa::Sample4,
     )
 }
 
+/// Metres that the window shows, and the share of its height that shows the field.
+pub(crate) fn framing(window: Vec2) -> (Vec2, f32) {
+    let aspect = (window.x / window.y).clamp(0.2, 5.0);
+    let field = if aspect < 1.0 { UPRIGHT_FIELD } else { 1.0 };
+    let tall = (WIDE / aspect).clamp(TALL.0, TALL.1) / field;
+    (Vec2::new(tall * aspect, tall), field)
+}
+
+fn on_painting(place: &Place, at: Vec3) -> Vec2 {
+    let d = at - place.centre;
+    Vec2::new(d.dot(place.right), d.dot(place.up))
+}
+
+/// The middle of the view for somebody at `at`.
+fn aim(place: &Place, window: Vec2, at: Vec3) -> Vec2 {
+    let (span, field) = framing(window);
+    let seen = Vec2::new(span.x, span.y * field);
+    let room = ((place.size - seen) * 0.5).max(Vec2::ZERO);
+    let there = on_painting(place, at + CHEST) - REST;
+    // a window that is narrower than the road has to go further with the hero
+    let follow = FOLLOW + (1.0 - FOLLOW) * (1.0 - seen.x / WIDE).clamp(0.0, 1.0);
+    (REST + there * follow).clamp(-room, room)
+}
+
+fn pose(place: &Place, window: Vec2, middle: Vec2) -> Transform {
+    let (span, field) = framing(window);
+    let v = middle.y - span.y * (1.0 - field) * 0.5;
+    let at = place.centre + place.right * middle.x + place.up * v - place.look * CAMERA_DISTANCE;
+    Transform::from_translation(at).looking_to(place.look, place.up)
+}
+
 pub(super) fn update_battle_camera(
+    time: Res<Time>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    session: Res<GameSession>,
-    scheme: Res<ControlScheme>,
+    stage: Res<Stage>,
     vitals: Res<HeroVitals>,
-    recovery: Option<Res<super::super::road_collision::BoundaryRecovery>>,
     heroes: Query<&Transform, (With<Hero>, Without<BattleCamera>)>,
     mut cameras: Query<(&mut Transform, &mut Projection, &mut BattleCamera), Without<Hero>>,
 ) {
@@ -140,53 +100,43 @@ pub(super) fn update_battle_camera(
         return;
     };
     let size = Vec2::new(window.width().max(1.0), window.height().max(1.0));
-    let recovered_live_hero = vitals.alive && recovery.is_some_and(|recovery| recovery.0);
-    let hold_pan = (session.paused || session.finished || !vitals.alive) && !recovered_live_hero;
     for (mut transform, mut projection, mut camera) in &mut cameras {
-        let span = vertical_span(size);
-        let needs_projection_update = match projection.as_ref() {
-            Projection::Orthographic(orthographic) => match orthographic.scaling_mode {
-                ScalingMode::FixedVertical { viewport_height } => viewport_height != span,
-                _ => true,
-            },
+        let tall = framing(size).0.y * (1.0 - camera.punch);
+        // Dereferencing alone marks a projection changed, and the 2D camera on the same window
+        // would then see another size for a frame.
+        let stale = match projection.as_ref() {
+            Projection::Orthographic(lens) => !matches!(
+                lens.scaling_mode,
+                ScalingMode::FixedVertical { viewport_height } if viewport_height == tall
+            ),
             _ => continue,
         };
-        // A mutable dereference alone marks Projection changed. Do not dirty
-        // the 3D camera every frame while its same-target 2D overlay waits for
-        // the actual resize event to refresh its render-target size.
-        if needs_projection_update && let Projection::Orthographic(orthographic) = &mut *projection
-        {
-            orthographic.scaling_mode = ScalingMode::FixedVertical {
-                viewport_height: span,
+        if stale && let Projection::Orthographic(lens) = &mut *projection {
+            lens.scaling_mode = ScalingMode::FixedVertical {
+                viewport_height: tall,
             };
         }
-        let next_base = if hold_pan && camera.previous_size == size {
-            camera.previous_base
-        } else if hold_pan && !vitals.alive {
-            // A fallen hero remains hidden; resize the held battlefield instead.
-            let previous_responsive = if camera.previous_size == Vec2::ZERO {
-                EYE
-            } else {
-                responsive_base(camera.previous_size)
-            };
-            responsive_base(size) + camera.previous_base - previous_responsive
-        } else if let Ok(hero) = heroes.single() {
-            hero_base(
-                hero.translation + Vec3::Y * BODY_CENTER_HEIGHT,
-                size,
-                scheme.touch(),
-            )
-        } else {
-            responsive_base(size)
+        let goal = heroes
+            .single()
+            .ok()
+            .filter(|_| vitals.alive)
+            .map(|hero| aim(&stage.place, size, hero.translation));
+        let middle = match (camera.middle, goal) {
+            (None, None) => REST,
+            (None, Some(goal)) => goal,
+            (Some(now), None) => now,
+            (Some(now), Some(goal)) if now.distance_squared(goal) < 1e-6 => goal,
+            (Some(now), Some(goal)) => now.lerp(goal, 1.0 - (-QUICK * time.delta_secs()).exp()),
         };
-        // Never overwrite the current transform: it can still contain last
-        // frame's shake, which apply_screen_shake removes after this system.
-        let delta = next_base - camera.previous_base;
-        if delta != Vec3::ZERO {
-            transform.translation += delta;
+        let (span, field) = framing(size);
+        let room = ((stage.place.size - span * Vec2::new(1.0, field)) * 0.5).max(Vec2::ZERO);
+        // a resized window may not show the edge either
+        let middle = middle.clamp(-room, room);
+        if camera.middle != Some(middle) {
+            camera.middle = Some(middle);
         }
-        camera.previous_base = next_base;
-        camera.previous_size = size;
+        let shaken = (middle + camera.shake).clamp(-room, room);
+        transform.set_if_neq(pose(&stage.place, size, shaken));
     }
 }
 
@@ -215,29 +165,95 @@ pub(super) fn sync_primary_window_camera_sizes(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use bevy::camera::CameraProjection;
+    use super::{
+        super::super::road_collision::{HERO_MAX_X, HERO_MAX_Z, HERO_MIN_X, HERO_MIN_Z},
+        *,
+    };
 
-    fn bevy_projected(point: Vec3, base: Vec3, size: Vec2) -> Vec2 {
-        let mut projection = OrthographicProjection {
-            scaling_mode: ScalingMode::FixedVertical {
-                viewport_height: vertical_span(size),
-            },
-            ..OrthographicProjection::default_3d()
-        };
-        projection.update(size.x, size.y);
-        let mut pose = initial_transform();
-        pose.translation = base;
-        let ndc =
-            (projection.get_clip_from_view() * pose.to_matrix().inverse()).project_point3(point);
-        Vec2::new((ndc.x + 1.0) * size.x * 0.5, (1.0 - ndc.y) * size.y * 0.5)
+    const WINDOWS: [Vec2; 7] = [
+        Vec2::new(1280.0, 720.0),
+        Vec2::new(1479.0, 1054.0),
+        Vec2::new(2560.0, 1080.0),
+        Vec2::new(844.0, 390.0),
+        Vec2::new(667.0, 375.0),
+        Vec2::new(390.0, 844.0),
+        Vec2::new(320.0, 240.0),
+    ];
+
+    fn place() -> Place {
+        Place::of_chapter(0).1
+    }
+
+    /// Where a point is seen, 0..1 from the lower left corner of the window.
+    fn seen(place: &Place, window: Vec2, middle: Vec2, at: Vec3) -> Vec2 {
+        let (span, _) = framing(window);
+        let eye = pose(place, window, middle);
+        let d = at - eye.translation;
+        Vec2::new(d.dot(*eye.right()), d.dot(*eye.up())) / span + 0.5
+    }
+
+    fn corners() -> impl Iterator<Item = Vec3> {
+        [HERO_MIN_X, HERO_MAX_X]
+            .into_iter()
+            .flat_map(|x| [HERO_MIN_Z, HERO_MAX_Z].map(|z| Vec3::new(x, 0.0, z)))
+    }
+
+    #[test]
+    fn the_whole_hero_is_seen_wherever_the_rules_let_him_go() {
+        let place = place();
+        for window in WINDOWS {
+            let (_, field) = framing(window);
+            for at in corners() {
+                let middle = aim(&place, window, at);
+                for part in [Vec3::ZERO, Vec3::Y * 2.6] {
+                    let on = seen(&place, window, middle, at + part);
+                    assert!(
+                        on.x > 0.03 && on.x < 0.97 && on.y > 1.0 - field && on.y < 1.0,
+                        "{window} {at}: {on}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_edge_of_the_painting_is_never_seen() {
+        let place = place();
+        for window in WINDOWS {
+            let (span, field) = framing(window);
+            for at in corners() {
+                let middle = aim(&place, window, at);
+                let reach = middle.abs() + span * Vec2::new(0.5, field * 0.5);
+                assert!(
+                    (reach * 2.0).cmple(place.size + 1e-3).all(),
+                    "{window} {at}: {reach}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_desktop_shows_gate_and_breach_together() {
+        let place = place();
+        let window = Vec2::new(1280.0, 720.0);
+        let middle = aim(&place, window, Vec3::ZERO);
+        for at in [
+            super::super::super::resources::GATE_POSITION,
+            Vec3::new(15.0, 0.0, 0.0),
+        ] {
+            let on = seen(&place, window, middle, at);
+            assert!(
+                on.cmpgt(Vec2::ZERO).all() && on.cmplt(Vec2::ONE).all(),
+                "{at}: {on}"
+            );
+        }
     }
 
     fn fixture(size: (u32, u32), point: Vec3) -> (App, Entity, Entity, Entity) {
         let mut app = App::new();
-        app.init_resource::<GameSession>()
-            .init_resource::<HeroVitals>()
-            .init_resource::<ControlScheme>()
+        app.init_resource::<HeroVitals>()
+            .init_resource::<Time>()
+            .insert_resource(Stage::of(place()))
             .add_systems(
                 PostUpdate,
                 update_battle_camera.before(bevy::camera::CameraUpdateSystems),
@@ -259,7 +275,7 @@ mod tests {
         let camera = app
             .world_mut()
             .spawn((
-                initial_transform(),
+                Transform::default(),
                 Projection::from(OrthographicProjection::default_3d()),
                 BattleCamera::default(),
             ))
@@ -267,178 +283,79 @@ mod tests {
         (app, window, hero, camera)
     }
 
-    #[test]
-    fn landscape_phone_enlarges_combat_without_zooming_desktop_or_portrait() {
-        for size in [
-            Vec2::new(667., 375.),
-            Vec2::new(844., 390.),
-            Vec2::new(1280., 589.),
-        ] {
-            assert!(28. / vertical_span(size) > 1.4);
-            let point = Vec3::new(-8.2, BODY_CENTER_HEIGHT, 0.);
-            let pixel = bevy_projected(point, hero_base(point, size, true), size);
-            let safe = gameplay_rect(size, true);
-            assert!(pixel.distance(pixel.clamp(safe.min, safe.max)) < 0.001);
-        }
-        assert_eq!(vertical_span(Vec2::new(1280., 720.)), 28.);
-        assert!(vertical_span(Vec2::new(390., 844.)) > 47.);
-    }
-
-    #[test]
-    fn live_hero_corners_fit_gameplay_rect_without_changing_angle() {
-        for size in [
-            Vec2::new(1280.0, 720.0),
-            Vec2::new(667.0, 375.0),
-            Vec2::new(390.0, 844.0),
-        ] {
-            let safe = gameplay_rect(size, false);
-            for x in [-10.0, 10.0] {
-                for z in [-12.0, 12.0] {
-                    let point = Vec3::new(x, BODY_CENTER_HEIGHT, z);
-                    let pixel = bevy_projected(point, hero_base(point, size, false), size);
-                    assert!(pixel.x >= safe.min.x - 0.001 && pixel.x <= safe.max.x + 0.001);
-                    assert!(pixel.y >= safe.min.y - 0.001 && pixel.y <= safe.max.y + 0.001);
-                    assert!((hero_base(point, size, false).y - EYE.y).abs() < 0.001);
-                }
-            }
-        }
-        assert!((vertical_span(Vec2::new(390.0, 844.0)) - 22.0 * 844.0 / 390.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn compact_base_moves_world_down_twenty_four_pixels() {
-        let size = Vec2::new(667.0, 375.0);
-        let point = Vec3::new(14.0, 1.2, 0.0);
-        let delta =
-            bevy_projected(point, responsive_base(size), size) - bevy_projected(point, EYE, size);
-        assert!((delta - Vec2::new(0.0, 24.0)).length() < 0.001);
-        assert_eq!(responsive_base(Vec2::new(1280.0, 720.0)), EYE);
-    }
-
-    #[test]
-    fn resize_reframes_pause_holds_pan_and_repeated_updates_do_not_drift() {
-        let (mut app, window, hero, camera) = fixture((1280, 720), Vec3::new(-10.0, 0.0, 12.0));
-        app.update();
-        let before = app.world().get::<Transform>(camera).unwrap().translation;
-        app.world_mut().resource_mut::<GameSession>().paused = true;
+    fn tick(app: &mut App, seconds: f32) {
         app.world_mut()
-            .get_mut::<Transform>(hero)
-            .unwrap()
-            .translation = Vec3::new(10.0, 0.0, -12.0);
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(seconds));
         app.update();
-        assert_eq!(
-            app.world().get::<Transform>(camera).unwrap().translation,
-            before
-        );
+    }
+
+    fn move_to(app: &mut App, entity: Entity, at: Vec3) {
         app.world_mut()
-            .get_mut::<Window>(window)
+            .get_mut::<Transform>(entity)
             .unwrap()
-            .resolution
-            .set(390.0, 844.0);
-        app.update();
-        let resized = app.world().get::<Transform>(camera).unwrap().translation;
-        let Projection::Orthographic(projection) = app.world().get::<Projection>(camera).unwrap()
-        else {
-            panic!("battle camera must remain orthographic");
-        };
-        let ScalingMode::FixedVertical { viewport_height } = projection.scaling_mode else {
-            panic!("battle camera must preserve fixed vertical framing");
-        };
-        assert!((viewport_height - 22.0 * 844.0 / 390.0).abs() < 0.001);
-        for _ in 0..4 {
-            app.update();
-            assert_eq!(
-                app.world().get::<Transform>(camera).unwrap().translation,
-                resized
-            );
-        }
-        app.world_mut().resource_mut::<GameSession>().paused = false;
-        app.update();
-        let transform = app.world().get::<Transform>(camera).unwrap();
-        assert_eq!(transform.rotation, initial_transform().rotation);
-        let point =
-            app.world().get::<Transform>(hero).unwrap().translation + Vec3::Y * BODY_CENTER_HEIGHT;
-        let pixel = projected(point, transform.translation, Vec2::new(390.0, 844.0));
-        let safe = gameplay_rect(Vec2::new(390.0, 844.0), false);
-        assert!(pixel.distance(pixel.clamp(safe.min, safe.max)) < 0.001);
+            .translation = at;
+    }
+
+    fn eye(app: &App, camera: Entity) -> Vec3 {
+        app.world().get::<Transform>(camera).unwrap().translation
     }
 
     #[test]
-    fn base_delta_keeps_prior_shake_and_removed_marker_keeps_preview_fixed() {
-        let (mut app, _, _, camera) = fixture((667, 375), Vec3::new(-8.2, 0.0, 0.0));
-        let shake = Vec3::new(0.12, -0.04, 0.03);
-        app.world_mut()
-            .get_mut::<Transform>(camera)
-            .unwrap()
-            .translation += shake;
-        app.update();
-        let camera_state = app.world().get::<BattleCamera>(camera).unwrap();
-        let base = camera_state.previous_base;
-        let translation = app.world().get::<Transform>(camera).unwrap().translation;
-        assert!((translation - base - shake).length() < 0.001);
-        // Screen shake's subsequent removal of its old offset recovers the new base.
-        assert!((translation - shake - base).length() < 0.001);
+    fn it_glides_after_the_hero_and_comes_to_rest() {
+        let (mut app, _, hero, camera) = fixture((1280, 720), Vec3::ZERO);
+        tick(&mut app, 0.016);
+        let start = eye(&app, camera);
+        let there = Vec3::new(8.0, 0.0, 2.0);
+        move_to(&mut app, hero, there);
+        tick(&mut app, 0.016);
+        let first = eye(&app, camera).distance(start);
+        assert!(first > 0.0 && first < 0.6, "{first}");
+        for _ in 0..240 {
+            tick(&mut app, 0.016);
+        }
+        let place = place();
+        let window = Vec2::new(1280.0, 720.0);
+        let goal = pose(&place, window, aim(&place, window, there)).translation;
+        assert!(eye(&app, camera).distance(goal) < 0.01);
+        let rest = eye(&app, camera);
+        tick(&mut app, 0.016);
+        assert_eq!(eye(&app, camera), rest);
+    }
+
+    #[test]
+    fn it_stays_where_the_hero_fell_and_ignores_a_removed_marker() {
+        let (mut app, _, hero, camera) = fixture((1280, 720), Vec3::ZERO);
+        tick(&mut app, 0.016);
+        let before = eye(&app, camera);
+        app.world_mut().resource_mut::<HeroVitals>().alive = false;
+        move_to(&mut app, hero, Vec3::new(9.0, -1000.0, 0.0));
+        tick(&mut app, 0.5);
+        assert_eq!(eye(&app, camera), before);
         app.world_mut().entity_mut(camera).remove::<BattleCamera>();
-        let fixed =
-            Transform::from_xyz(10.0, 24.0, 21.0).looking_at(Vec3::new(2.0, 0.0, 0.0), Vec3::Y);
-        *app.world_mut().get_mut::<Transform>(camera).unwrap() = fixed;
-        app.update();
-        assert_eq!(*app.world().get::<Transform>(camera).unwrap(), fixed);
+        let own = Vec3::new(10.0, 24.0, 21.0);
+        move_to(&mut app, camera, own);
+        tick(&mut app, 0.5);
+        assert_eq!(eye(&app, camera), own);
     }
 
     #[test]
-    fn compact_touch_corner_keeps_body_above_actual_fixed_footer() {
-        let size = Vec2::new(667.0, 375.0);
-        // R5 native frame238: fixed control bounds; unlike world camp labels,
-        // these rectangles stay put when the camera pans.
-        let controls = [
-            Rect::from_corners(Vec2::new(46.69, 243.0), Vec2::new(166.69, 363.0)),
-            Rect::from_corners(Vec2::new(265.0, 276.0), Vec2::new(455.0, 310.0)),
-            Rect::from_corners(Vec2::new(296.0, 315.0), Vec2::new(408.0, 363.0)),
-            Rect::from_corners(Vec2::new(536.0, 261.0), Vec2::new(620.0, 345.0)),
-        ];
-        for x in [-10.0, 10.0] {
-            for z in [-12.0, 12.0] {
-                let point = Vec3::new(x, BODY_CENTER_HEIGHT, z);
-                let pixel = bevy_projected(point, hero_base(point, size, true), size);
-                let body_margin = Vec2::splat(24.0);
-                let body = Rect::from_corners(pixel - body_margin, pixel + body_margin);
-                for control in controls {
-                    assert!(body.intersect(control).is_empty());
-                }
-            }
-        }
-        let point = Vec3::new(-10.0, BODY_CENTER_HEIGHT, 12.0);
-        let old_pixel = bevy_projected(point, hero_base(point, size, false), size);
-        assert!(old_pixel.y < 310.0);
-        let old_body =
-            Rect::from_corners(old_pixel - Vec2::splat(24.0), old_pixel + Vec2::splat(24.0));
-        assert!(!old_body.intersect(controls[1]).is_empty());
-        let new_pixel = bevy_projected(point, hero_base(point, size, true), size);
-        assert!(new_pixel.y + 24.0 <= 219.0);
-    }
-
-    #[test]
-    fn touch_footer_pan_is_compact_landscape_only_and_pause_stays_fixed() {
-        for size in [Vec2::new(1280.0, 720.0), Vec2::new(390.0, 844.0)] {
-            assert_eq!(gameplay_rect(size, true), gameplay_rect(size, false));
-        }
-        let (mut app, _, _, camera) = fixture((667, 375), Vec3::new(-10.0, 0.0, 12.0));
-        app.update();
-        let keyboard = app.world().get::<Transform>(camera).unwrap().translation;
-        app.world_mut().resource_mut::<GameSession>().paused = true;
-        *app.world_mut().resource_mut::<ControlScheme>() = ControlScheme::Touch;
-        app.update();
-        assert_eq!(
-            app.world().get::<Transform>(camera).unwrap().translation,
-            keyboard
-        );
-        app.world_mut().resource_mut::<GameSession>().paused = false;
-        app.update();
-        let touch = app.world().get::<Transform>(camera).unwrap().translation;
-        assert!(touch.distance(keyboard) > 1.0);
-        let point = Vec3::new(-10.0, BODY_CENTER_HEIGHT, 12.0);
-        assert!(bevy_projected(point, touch, Vec2::new(667.0, 375.0)).y + 24.0 <= 219.0);
+    fn blows_shake_it_but_never_past_the_edge() {
+        let (mut app, _, _, camera) = fixture((1280, 720), Vec3::ZERO);
+        tick(&mut app, 0.016);
+        let still = eye(&app, camera);
+        app.world_mut()
+            .get_mut::<BattleCamera>(camera)
+            .unwrap()
+            .shake = Vec2::new(0.3, 0.0);
+        tick(&mut app, 0.016);
+        assert!((eye(&app, camera).distance(still) - 0.3).abs() < 1e-3);
+        app.world_mut()
+            .get_mut::<BattleCamera>(camera)
+            .unwrap()
+            .shake = Vec2::ZERO;
+        tick(&mut app, 0.016);
+        assert!(eye(&app, camera).distance(still) < 1e-4);
     }
 
     #[derive(Resource, Default)]
@@ -456,39 +373,23 @@ mod tests {
 
     #[test]
     fn unchanged_camera_does_not_dirty_projection_or_transform() {
-        let (mut app, window, hero, _) = fixture((1280, 720), Vec3::new(-8.2, 0.0, 0.0));
+        let (mut app, window, hero, _) = fixture((1280, 720), Vec3::ZERO);
         app.init_resource::<CameraChanges>()
             .add_systems(Last, record_camera_changes);
-        app.update();
-        app.update();
-        assert_eq!(
-            app.world().resource::<CameraChanges>().0.last(),
-            Some(&(false, false))
-        );
-        app.world_mut()
-            .get_mut::<Transform>(hero)
-            .unwrap()
-            .translation = Vec3::new(-10.0, 0.0, 12.0);
-        app.update();
-        assert_eq!(
-            app.world().resource::<CameraChanges>().0.last(),
-            Some(&(false, true))
-        );
+        tick(&mut app, 0.016);
+        tick(&mut app, 0.016);
+        let last = |app: &App| app.world().resource::<CameraChanges>().0.last().copied();
+        assert_eq!(last(&app), Some((false, false)));
+        move_to(&mut app, hero, Vec3::new(8.0, 0.0, 2.0));
+        tick(&mut app, 0.016);
+        assert_eq!(last(&app), Some((false, true)));
         app.world_mut()
             .get_mut::<Window>(window)
             .unwrap()
             .resolution
             .set(390.0, 844.0);
-        app.update();
-        assert_eq!(
-            app.world().resource::<CameraChanges>().0.last(),
-            Some(&(true, true))
-        );
-        app.update();
-        assert_eq!(
-            app.world().resource::<CameraChanges>().0.last(),
-            Some(&(false, false))
-        );
+        tick(&mut app, 0.016);
+        assert_eq!(last(&app), Some((true, true)));
     }
 
     #[derive(Resource, Default)]
@@ -511,7 +412,7 @@ mod tests {
             window::{WindowCreated, WindowResized, WindowScaleFactorChanged},
         };
 
-        let (mut app, window, _, camera) = fixture((1280, 720), Vec3::new(-8.2, 0.0, 0.0));
+        let (mut app, window, _, camera) = fixture((1280, 720), Vec3::ZERO);
         app.init_resource::<Assets<Image>>()
             .init_resource::<ManualTextureViews>()
             .init_resource::<TargetProjectionChanges>()
@@ -588,186 +489,5 @@ mod tests {
             app.world().resource::<TargetProjectionChanges>().0,
             [false, false]
         );
-    }
-
-    #[test]
-    fn tiny_windows_keep_a_nonempty_safe_rect_inside_viewport() {
-        for size in [Vec2::ONE, Vec2::new(40.0, 30.0), Vec2::new(200.0, 120.0)] {
-            let safe = gameplay_rect(size, false);
-            assert!(safe.min.cmpge(Vec2::ZERO).all());
-            assert!(safe.max.cmple(size).all());
-            assert!(safe.width() > 0.0 && safe.height() > 0.0);
-        }
-    }
-    #[test]
-    fn fallen_hero_holds_battle_view_through_resize_then_respawn_resumes_follow() {
-        let (mut app, window, hero, camera) = fixture((1280, 720), Vec3::new(-10., 0., 12.));
-        app.update();
-        let before = app.world().get::<Transform>(camera).unwrap().translation;
-        app.world_mut()
-            .resource_mut::<crate::game::HeroVitals>()
-            .alive = false;
-        app.world_mut()
-            .get_mut::<Transform>(hero)
-            .unwrap()
-            .translation = Vec3::new(0., -1000., 0.);
-        app.update();
-        let fallen = app.world().get::<Transform>(camera).unwrap().translation;
-        println!("FALLEN_CAMERA before={before:?} fallen={fallen:?}");
-        assert_eq!(
-            fallen, before,
-            "hidden fallen hero must not pull the camera below the arena"
-        );
-        app.world_mut()
-            .get_mut::<Window>(window)
-            .unwrap()
-            .resolution
-            .set(390., 844.);
-        app.update();
-        let resized = app.world().get::<Transform>(camera).unwrap().translation;
-        let expected = before + responsive_base(Vec2::new(390., 844.))
-            - responsive_base(Vec2::new(1280., 720.));
-        assert!((resized - expected).length() < 0.001);
-        for _ in 0..4 {
-            app.update();
-            assert_eq!(
-                app.world().get::<Transform>(camera).unwrap().translation,
-                resized
-            );
-        }
-        app.world_mut()
-            .resource_mut::<crate::game::HeroVitals>()
-            .alive = true;
-        app.world_mut()
-            .get_mut::<Transform>(hero)
-            .unwrap()
-            .translation = Vec3::new(10., 0., -12.);
-        app.update();
-        let pose = app.world().get::<Transform>(camera).unwrap();
-        assert_eq!(pose.rotation, initial_transform().rotation);
-        let point =
-            app.world().get::<Transform>(hero).unwrap().translation + Vec3::Y * BODY_CENTER_HEIGHT;
-        let pixel = projected(point, pose.translation, Vec2::new(390., 844.));
-        let safe = gameplay_rect(Vec2::new(390., 844.), false);
-        assert!(pixel.distance(pixel.clamp(safe.min, safe.max)) < 0.001);
-    }
-    #[test]
-    fn collision_regression_frames_complete_body_in_narrow_views() {
-        for size in [
-            Vec2::new(320., 240.),
-            Vec2::new(844., 390.),
-            Vec2::new(1479., 1054.),
-            Vec2::new(390., 844.),
-        ] {
-            for touch in [false, true] {
-                let safe = gameplay_rect(size, touch);
-                for x in [-10., 10.] {
-                    for z in [-4.4, 4.4] {
-                        let center = Vec3::new(x, BODY_CENTER_HEIGHT, z);
-                        let base = hero_base(center, size, touch);
-                        for dx in [-0.65, 0.65] {
-                            for dz in [-0.65, 0.65] {
-                                for y in [0., 2.4] {
-                                    let pixel =
-                                        bevy_projected(Vec3::new(x + dx, y, z + dz), base, size);
-                                    assert!(
-                                        pixel.x >= safe.min.x - 0.001
-                                            && pixel.x <= safe.max.x + 0.001
-                                            && pixel.y >= safe.min.y - 0.001
-                                            && pixel.y <= safe.max.y + 0.001,
-                                        "body clipped: {size:?} touch={touch} world={center:?} pixel={pixel:?} safe={safe:?}"
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn paused_resize_and_boundary_recovery_keep_live_body_visible() {
-        let (mut app, window, hero, camera) = fixture((1479, 1054), Vec3::new(-10., 0., 4.4));
-        super::super::super::road_collision::install(&mut app);
-        app.configure_sets(
-            PostUpdate,
-            super::super::super::road_collision::HeroBoundarySet.before(update_battle_camera),
-        );
-        app.update();
-        app.world_mut().resource_mut::<GameSession>().paused = true;
-        for size in [
-            Vec2::new(844., 390.),
-            Vec2::new(320., 240.),
-            Vec2::new(390., 844.),
-        ] {
-            app.world_mut()
-                .get_mut::<Window>(window)
-                .unwrap()
-                .resolution
-                .set(size.x, size.y);
-            app.world_mut()
-                .get_mut::<Transform>(hero)
-                .unwrap()
-                .translation = Vec3::new(90., 0., 12.);
-            app.update();
-            let point = app.world().get::<Transform>(hero).unwrap().translation;
-            assert!(point.x <= 10. && point.z <= 4.4);
-            let base = app.world().get::<Transform>(camera).unwrap().translation;
-            let safe = gameplay_rect(size, false);
-            for y in [0., 2.4] {
-                let pixel = bevy_projected(point + Vec3::Y * y, base, size);
-                assert!(
-                    pixel.x >= safe.min.x
-                        && pixel.x <= safe.max.x
-                        && pixel.y >= safe.min.y
-                        && pixel.y <= safe.max.y
-                );
-            }
-        }
-    }
-    #[test]
-    fn maximum_screen_shake_keeps_complete_body_inside_safe_view() {
-        for size in [
-            Vec2::new(320., 240.),
-            Vec2::new(844., 390.),
-            Vec2::new(1479., 1054.),
-            Vec2::new(390., 844.),
-        ] {
-            for touch in [false, true] {
-                let safe = gameplay_rect(size, touch);
-                for x in [-10., 10.] {
-                    for z in [-4.4, 4.4] {
-                        let base = hero_base(Vec3::new(x, BODY_CENTER_HEIGHT, z), size, touch);
-                        for sx in [-1., 1.] {
-                            for sy in [-1., 1.] {
-                                let pose = initial_transform();
-                                let shaken = base
-                                    + (*pose.right() * sx + *pose.up() * sy)
-                                        * super::super::super::hit_feedback::MAX_SHAKE_OFFSET;
-                                for dx in [-0.65, 0.65] {
-                                    for dz in [-0.65, 0.65] {
-                                        for y in [0., 2.4] {
-                                            let p = bevy_projected(
-                                                Vec3::new(x + dx, y, z + dz),
-                                                shaken,
-                                                size,
-                                            );
-                                            assert!(
-                                                p.x >= safe.min.x - 0.001
-                                                    && p.x <= safe.max.x + 0.001
-                                                    && p.y >= safe.min.y - 0.001
-                                                    && p.y <= safe.max.y + 0.001,
-                                                "shake clipped body: {p:?} / {safe:?}"
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }

@@ -26,7 +26,6 @@ METRICS = [
     "skill_ranks_by_id",
     "rng_state",
     "enemy_peak",
-    "enemy_rejected",
     "gate_breaks",
     "exposed_secs",
     "min_gate_hp",

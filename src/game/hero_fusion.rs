@@ -1,10 +1,10 @@
 //! Permanent, unique hero legacies; one rotating weapon echo per four eligible attack opportunities.
-use super::attack_vfx::{WeaponCues, WeaponFlight};
-use super::basic_attacks::{self, BasicAttackArt, PendingSwing};
+use super::basic_attacks::{self, PendingSwing};
 use super::bonds::{DamageClass, DamageElement, DamageProfile};
 use super::combat::CombatSet;
-use super::pooling::CombatPools;
-use super::{Enemy, GameAssets, GameSession, Hero, HeroKind, HeroVitals};
+use super::figures::Figure;
+use super::missiles;
+use super::{Enemy, GameSession, Hero, HeroKind, HeroVitals};
 use bevy::prelude::*;
 
 #[derive(Resource, Default)]
@@ -164,12 +164,8 @@ fn emit(
     bonds: Option<Res<super::bonds::BondRuntime>>,
     mut fusion: ResMut<HeroFusion>,
     requests: Query<(Entity, &FusionRequest)>,
-    heroes: Query<&Transform, With<Hero>>,
+    heroes: Query<(&Transform, Option<&Figure>), With<Hero>>,
     enemies: Query<(&Enemy, &Transform, Option<&super::combat::EliteAffix>), Without<Hero>>,
-    assets: Option<Res<GameAssets>>,
-    art: Option<Res<BasicAttackArt>>,
-    mut pools: ResMut<CombatPools>,
-    mut cues: ResMut<WeaponCues>,
 ) {
     if session.paused {
         return;
@@ -179,7 +175,7 @@ fn emit(
         if session.finished || !vitals.can_act() {
             continue;
         }
-        let (Ok(hero), Ok((enemy, target, affix))) =
+        let (Ok((hero, figure)), Ok((enemy, target, affix))) =
             (heroes.get(request.hero), enemies.get(request.target))
         else {
             continue;
@@ -207,7 +203,6 @@ fn emit(
             // current hero can still wield an absorbed melee legacy.
             let origin = target.translation.with_y(0.0) - direction * 0.6;
             commands.spawn((
-                Name::new("Fusion legacy melee"),
                 FusionAttack {
                     kind: request.kind,
                     origin,
@@ -225,16 +220,6 @@ fn emit(
                 },
             ));
         } else {
-            let Some(assets) = &assets else { continue };
-            let (mesh, material) = art
-                .as_deref()
-                .map(|art| art.projectile_at_level(request.kind, vitals.level))
-                .unwrap_or_else(|| {
-                    (
-                        assets.projectile_mesh.clone(),
-                        assets.projectile_material.clone(),
-                    )
-                });
             let mut targets: Vec<_> = enemies
                 .iter()
                 .filter(|(enemy, transform, affix)| {
@@ -268,45 +253,33 @@ fn emit(
                         (f32::from(shot) - (f32::from(class_stats.shots) - 1.0) * 0.5) * 0.14,
                     ) * direction
                 };
-                let Some(projectile) = pools.rent_projectile(
-                    &mut commands,
-                    mesh.clone(),
-                    material.clone(),
-                    Transform::from_translation(hero.translation + Vec3::Y * 0.25)
-                        .looking_to(direction, Vec3::Y)
-                        .with_scale(Vec3::splat(
-                            basic_attacks::basic_attack_visual_tier(vitals.level).projectile_scale,
-                        )),
-                    super::Projectile {
-                        velocity: direction * request.speed,
-                        damage: request.damage * 0.45,
-                        radius: 0.48,
-                        remaining_hits: match request.kind {
-                            HeroKind::StormSavant | HeroKind::StarWagerer => 2_u8,
-                            HeroKind::GroveArtificer | HeroKind::FrostOracle => 1,
-                            _ => 0,
-                        }
-                        .saturating_add(build.as_ref().map_or(0, |build| build.pierce)),
-                        lifetime: 1.4,
-                    },
-                ) else {
-                    continue;
-                };
-                commands.entity(projectile).insert((
-                    Name::new("Fusion legacy projectile"),
-                    FusionAttack {
-                        kind: request.kind,
-                        origin: hero.translation,
-                    },
-                    WeaponFlight::new(request.kind),
-                    profile(request.kind),
-                ));
-                if basic_attacks::basic_attack_visual_tier(vitals.level).index < 2 {
-                    commands
-                        .entity(projectile)
-                        .insert(super::skill_lighting::NoGroundProjection);
-                }
-                cues.push(request.kind, hero.translation, direction, false);
+                let lane = hero.translation + Vec3::Y * super::combat::LANE_HEIGHT;
+                let muzzle = missiles::muzzle(figure, hero.translation, direction);
+                let projectile = commands
+                    .spawn((
+                        Transform::from_translation(lane).looking_to(direction, Vec3::Y),
+                        super::Projectile {
+                            velocity: direction * request.speed,
+                            damage: request.damage * 0.45,
+                            radius: 0.48,
+                            remaining_hits: match request.kind {
+                                HeroKind::StormSavant | HeroKind::StarWagerer => 2_u8,
+                                HeroKind::GroveArtificer | HeroKind::FrostOracle => 1,
+                                _ => 0,
+                            }
+                            .saturating_add(build.as_ref().map_or(0, |build| build.pierce)),
+                            lifetime: 1.4,
+                        },
+                        missiles::of_class(request.kind)
+                            .grown(0.8)
+                            .leaving(muzzle, lane),
+                        FusionAttack {
+                            kind: request.kind,
+                            origin: hero.translation,
+                        },
+                        profile(request.kind),
+                    ))
+                    .id();
                 if class_stats.bounces > 0 {
                     commands
                         .entity(projectile)

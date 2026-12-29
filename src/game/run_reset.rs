@@ -68,9 +68,10 @@ pub fn reset_run(world: &mut World, stage: usize) {
     }
     // Bevy resources live on IsResource entities. They are excluded from scene
     // disposal and reset explicitly, preserving assets and permanent progress.
-    // All transient pool roots have gone; their leases must never outlive a run.
     onboarding::reset_run(world);
-    world.insert_resource(CombatPools::default());
+    world.insert_resource(Roster::default());
+    world.insert_resource(deeds::Deeds::default());
+    world.insert_resource(cast_lock::HeroCastLock::default());
     world.insert_resource(campaign::fresh_session(rules));
     world.insert_resource(PlayerBuild::default());
     world.insert_resource(HeroVitals::default());
@@ -100,21 +101,18 @@ pub fn reset_run(world: &mut World, stage: usize) {
     #[cfg(any(debug_assertions, feature = "dev-tools"))]
     debug_menu::reset_run(world);
     world.insert_resource(basic_attacks::BasicAttackAim::default());
-    world.insert_resource(attack_vfx::WeaponCues::default());
-    world.insert_resource(ultimate_vfx::UltimateCues::default());
-    world.insert_resource(bond_feedback::BondCelebrationState::default());
+    world.insert_resource(hero_abilities::UltimateCues::default());
+    if let Some(mut fx) = world.get_resource_mut::<fx::Fx>() {
+        fx.clear();
+    }
     hero::reset_run(world);
     hero_abilities::reset_run(world);
     combat::reset_run(world);
     bosses::reset_run(world);
-    boss_vfx::reset_run(world);
-    elite_vfx::reset_run(world);
     progression::reset_run(world);
     ui::reset_run(world);
-    skill_feedback::reset_run(world);
     audio::reset_run(world);
     hit_feedback::reset_run(world);
-    motion::reset_run(world);
     gate_feedback::reset_run(world);
     settings::reset_run(world);
     campaign_progress::reset_run_progress(world);
@@ -140,12 +138,15 @@ pub fn reset_run(world: &mut World, stage: usize) {
     if let Some(mut messages) = world.get_resource_mut::<Messages<EnemyAttackCue>>() {
         messages.clear();
     }
-    for (mut transform, mut visibility) in world
-        .query_filtered::<(&mut Transform, &mut Visibility), With<Hero>>()
+    for (mut transform, figure) in world
+        .query_filtered::<(&mut Transform, Option<&mut figures::Figure>), With<Hero>>()
         .iter_mut(world)
     {
         *transform = Transform::from_translation(resources::HERO_RESPAWN_POSITION);
-        *visibility = Visibility::Visible;
+        if let Some(mut figure) = figure {
+            let look = hero::look(SelectedHero::default().kind);
+            *figure = figures::Figure::new(look).facing(Vec2::X);
+        }
     }
 }
 
@@ -203,12 +204,7 @@ mod tests {
             .spawn((Name::new("Persistent scene"), ArenaEntity))
             .id();
         let hero = world
-            .spawn((
-                Hero,
-                Transform::from_xyz(8.0, -1000.0, 0.0),
-                Visibility::Hidden,
-                ArenaEntity,
-            ))
+            .spawn((Hero, Transform::from_xyz(8.0, 0.0, 0.0), ArenaEntity))
             .id();
         remember_scene(&mut world);
         let late_controller = world.spawn(Gamepad::default()).id();
@@ -287,7 +283,6 @@ mod tests {
         assert_eq!(world.resource::<CampaignProgress>().upgrades[0], 3);
         assert_eq!(world.resource::<CampaignRun>().stage, 1);
         assert_eq!(world.resource::<CampaignRun>().run_id, 1);
-        assert_eq!(world.get::<Visibility>(hero), Some(&Visibility::Visible));
         assert_eq!(
             world.get::<Transform>(hero).unwrap().translation,
             resources::HERO_RESPAWN_POSITION

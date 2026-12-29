@@ -1,6 +1,43 @@
 {
- "seed": 1,
+ "seed": 2,
  "look": "Sunrise in the high mountains in autumn. Low golden sunlight rakes across the warm limestone road and lights the front of the fortress gate, long soft violet-blue shadows, glowing golden larch trees, blue morning mist filling the deep valley under the viaduct.",
  "materials": "warm honey-grey limestone blocks with worn pale edges, large worn paving stones with quiet shallow joints, dark oak doors with black iron bands and a bronze sun crest, crimson and gold banners, golden larches, dry grass, grey-brown cliff rock",
- "detail": "worn bevelled edges on every stone block, fine cracks, lichen, dry grass in the joints, wood grain and iron rivets, woven cloth, small golden leaves"
+ "detail": "worn bevelled edges on every stone block, fine cracks, lichen, dry grass in the joints, wood grain and iron rivets, woven cloth, small golden leaves",
+ "light": {
+  "key": [
+   1.0,
+   0.8,
+   0.56,
+   1.15
+  ],
+  "sky": [
+   0.5,
+   0.58,
+   0.8
+  ],
+  "ground": [
+   0.36,
+   0.27,
+   0.2
+  ],
+  "rim": [
+   1.0,
+   0.86,
+   0.62,
+   0.55
+  ],
+  "shade": [
+   0.5,
+   0.53,
+   0.72
+  ],
+  "mist": [
+   0.62,
+   0.7,
+   0.86,
+   1.0
+  ],
+  "clouds": 0.55,
+  "wind": 1.0
+ }
 }

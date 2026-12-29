@@ -92,7 +92,7 @@ class Painter:
     def __init__(self, place, raw, work, seed):
         self.words = json.load(open(f"{HERE}/places/{place}.json")); self.raw, self.meta, self.seed = raw, json.load(open(f"{raw}/place.json")), seed or self.words.get("seed", 1); self.text = STYLE.format(materials=self.words["materials"], look=self.words["look"])
         # work is kept per layout, wording and seed, so an interrupted run continues and a changed one starts again
-        mark = hashlib.md5(open(f"{raw}/beauty.whole.png", "rb").read() + json.dumps([STYLE, REFINE, self.words, self.seed, self.meta["mist"]]).encode()).hexdigest()[:8]; self.work = f"{work}/{place}-{mark}"; os.makedirs(self.work, exist_ok=True)
+        mark = hashlib.md5(open(f"{raw}/beauty.whole.png", "rb").read() + json.dumps([STYLE, REFINE, {k: v for k, v in self.words.items() if k != "light"}, self.seed, self.meta["mist"]]).encode()).hexdigest()[:8]; self.work = f"{work}/{place}-{mark}"; os.makedirs(self.work, exist_ok=True)
 
     def file(self, name): return f"{self.work}/{name}.png"
 
@@ -147,7 +147,7 @@ def main():
             if not os.path.exists(f):
                 img = p.base(state); img = keep_light(base, img, 90) if state != "fallen" else img.astype(np.float32); new = p.fine(img[y0:y1, x0:x1].astype(np.uint8), state, (W, H)); m = cv2.resize(mask[y0:y1, x0:x1], (W, H), interpolation=cv2.INTER_CUBIC)[..., None]; cv2.imwrite(f, np.clip(old * (1 - m) + new * m, 0, 255).astype(np.uint8))
             crops[state] = cv2.imread(f)
-        export.write(a.raw, a.out, whole, crops, box)
+        export.write(a.raw, a.out, whole, crops, box, p.words["light"])
     print("painted", a.place)
 
 

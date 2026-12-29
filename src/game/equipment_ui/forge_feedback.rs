@@ -134,7 +134,6 @@ fn present(
                     ForgeCaption,
                     Text::new(""),
                     TextFont {
-                        font: assets.load(super::super::localization::UI_FONT_PATH).into(),
                         font_size: FontSize::Px(12.),
                         ..default()
                     },

@@ -21,7 +21,7 @@ async function main() {
     const directory = path.join(temporary, revision);
     await fs.cp(path.join(ROOT, 'web'), directory, {recursive: true});
     await fs.mkdir(path.join(directory, 'assets/fonts'), {recursive: true});
-    await fs.copyFile(path.join(ROOT, 'assets/fonts/rogue_commander_ui.ttf'), path.join(directory, 'assets/fonts/rogue_commander_ui.ttf'));
+    await fs.copyFile(path.join(ROOT, 'assets/fonts/text.ttf'), path.join(directory, 'assets/fonts/text.ttf'));
     await fs.writeFile(path.join(directory, 'changed.txt'), revision);
     await fs.mkdir(path.join(directory, 'assets/models'), {recursive: true});
     await fs.writeFile(path.join(directory, 'assets/models/test.glb'), 'shared-combat-fixture');

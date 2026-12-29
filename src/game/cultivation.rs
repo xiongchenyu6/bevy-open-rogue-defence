@@ -1,53 +1,18 @@
 //! Cultivation card procs. Damage is resolved by the existing typed strike pipeline.
 use super::bonds::{BondRuntime, DamageClass, DamageElement, DamageProfile};
 use super::combat::CombatSet;
-use super::{GameSession, Hero, HeroVitals, PlayerBuild, RunRng};
+use super::{GameSession, Hero, HeroVitals, PlayerBuild, RunRng, fx::Fx, skills::SkillStrike};
 use bevy::prelude::*;
+
+/// Everybody this close to the hero is pressed down.
+const SUPPRESSION: f32 = 4.0;
+const JADE: Vec3 = Vec3::new(0.12, 1.0, 0.46);
 
 pub(crate) struct CultivationPlugin;
 impl Plugin for CultivationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup)
-            .add_systems(Update, (suppress, animate).chain().after(CombatSet));
+        app.add_systems(Update, suppress.after(CombatSet));
     }
-}
-#[derive(Resource)]
-struct Art {
-    bowl: Handle<Mesh>,
-    rim: Handle<Mesh>,
-    leg: Handle<Mesh>,
-    bronze: Handle<StandardMaterial>,
-    jade: Handle<StandardMaterial>,
-}
-fn setup(
-    mut commands: Commands,
-    meshes: Option<ResMut<Assets<Mesh>>>,
-    materials: Option<ResMut<Assets<StandardMaterial>>>,
-) {
-    let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
-        return;
-    };
-    commands.insert_resource(Art {
-        bowl: meshes.add(Sphere::new(0.65)),
-        rim: meshes.add(Torus::new(0.53, 0.69)),
-        leg: meshes.add(Cuboid::new(0.18, 0.7, 0.18)),
-        bronze: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.35, 0.24, 0.06),
-            metallic: 0.8,
-            perceptual_roughness: 0.3,
-            ..default()
-        }),
-        jade: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.2, 1.0, 0.55),
-            emissive: LinearRgba::rgb(1.0, 7.0, 3.0),
-            ..default()
-        }),
-    });
-}
-#[derive(Component)]
-struct Seal {
-    remaining: f32,
-    origin: Vec3,
 }
 fn adaptive_profile(vitals: &HeroVitals) -> DamageProfile {
     DamageProfile::new(
@@ -76,7 +41,7 @@ fn suppress(
     hero: Query<&Transform, With<Hero>>,
     mut bonds: ResMut<BondRuntime>,
     mut rng: ResMut<RunRng>,
-    art: Option<Res<Art>>,
+    mut fx: ResMut<Fx>,
 ) {
     if session.paused {
         return;
@@ -91,71 +56,13 @@ fn suppress(
         return;
     }
     let origin = hero.translation.with_y(0.0);
-    super::skills::schedule_typed_fixed_strike(
-        &mut commands,
+    commands.spawn(SkillStrike::at(
         origin,
+        SUPPRESSION,
         build.attack_damage * bonds.suppression_multiplier() * count as f32,
-        0.0,
-        4.0,
-        true,
-        4.0,
         adaptive_profile(&vitals),
-    );
-    let Some(art) = art else { return };
-    commands
-        .spawn((
-            Name::new("Cultivation cauldron suppression"),
-            Seal {
-                remaining: 0.7,
-                origin,
-            },
-            Transform::from_translation(origin + Vec3::Y * 2.3),
-            Visibility::default(),
-        ))
-        .with_children(|p| {
-            p.spawn((
-                Mesh3d(art.bowl.clone()),
-                MeshMaterial3d(art.bronze.clone()),
-                Transform::default().with_scale(Vec3::new(1.0, 0.7, 1.0)),
-            ));
-            p.spawn((
-                Mesh3d(art.rim.clone()),
-                MeshMaterial3d(art.jade.clone()),
-                Transform::from_xyz(0.0, 0.3, 0.0),
-            ));
-            for n in 0..3 {
-                let angle = n as f32 * std::f32::consts::TAU / 3.0;
-                p.spawn((
-                    Mesh3d(art.leg.clone()),
-                    MeshMaterial3d(art.bronze.clone()),
-                    Transform::from_xyz(angle.cos() * 0.45, -0.45, angle.sin() * 0.45),
-                ));
-            }
-            p.spawn((
-                Mesh3d(art.rim.clone()),
-                MeshMaterial3d(art.jade.clone()),
-                Transform::from_xyz(0.0, -2.25, 0.0).with_scale(Vec3::splat(5.6)),
-            ));
-        });
-}
-fn animate(
-    mut commands: Commands,
-    time: Res<Time>,
-    session: Res<GameSession>,
-    mut seals: Query<(Entity, &mut Seal, &mut Transform)>,
-) {
-    if session.paused {
-        return;
-    }
-    for (entity, mut seal, mut transform) in &mut seals {
-        seal.remaining -= time.delta_secs();
-        if session.finished || seal.remaining <= 0.0 {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        transform.translation = seal.origin + Vec3::Y * (2.1 + seal.remaining * 0.3);
-        transform.scale = Vec3::splat(1.0 + (0.7 - seal.remaining) * 0.4);
-    }
+    ));
+    fx.sign(origin, SUPPRESSION, JADE, 0.6);
 }
 #[cfg(test)]
 mod tests {

@@ -69,33 +69,19 @@ fn frost_market_splash_outcome(reverse: bool, reallocate: bool, tied: bool) -> (
     app.world_mut()
         .insert_resource(RunRng(12_628_136_444_139_491_497));
     app.world_mut()
-        .run_system_once(
-            move |mut commands: Commands,
-                  assets: Res<GameAssets>,
-                  mut pools: ResMut<CombatPools>| {
-                let profile = super::super::hero_fusion::profile(HeroKind::FrostOracle);
-                assert_eq!(profile.element, DamageElement::Frost);
-                assert!(profile.card_proc && !profile.market_proc);
-                let carrier = rent_market_projectile(
-                    &mut commands,
-                    &mut pools,
-                    &assets,
+        .run_system_once(move |mut commands: Commands| {
+            let profile = super::super::hero_fusion::profile(HeroKind::FrostOracle);
+            assert_eq!(profile.element, DamageElement::Frost);
+            assert!(profile.card_proc && !profile.market_proc);
+            let carrier = strike_at(&mut commands, origin, 100., 0.05, 0, profile);
+            commands
+                .entity(carrier)
+                .insert(super::super::hero_fusion::FusionAttack {
+                    kind: HeroKind::FrostOracle,
                     origin,
-                    100.,
-                    0.05,
-                    0,
-                    profile,
-                )
-                .unwrap();
-                commands
-                    .entity(carrier)
-                    .insert(super::super::hero_fusion::FusionAttack {
-                        kind: HeroKind::FrostOracle,
-                        origin,
-                    });
-                restrict_projectile_to_target(&mut commands, carrier, source);
-            },
-        )
+                });
+            restrict_projectile_to_target(&mut commands, carrier, source);
+        })
         .unwrap();
     app.world_mut().run_system_once(projectile_hits).unwrap();
     let source_hp = app.world().get::<Enemy>(source).unwrap().hp;

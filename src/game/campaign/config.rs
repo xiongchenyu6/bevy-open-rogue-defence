@@ -140,7 +140,7 @@ fn loading_screen(
     });
     let font_ready = font
         .as_ref()
-        .is_some_and(|font| server.is_loaded_with_dependencies(font.0.id()));
+        .is_some_and(|font| server.is_loaded_with_dependencies(font.text.id()));
     let chinese = font_ready && language.is_some_and(|language| language.is_chinese());
     if *drawn == Some((failed, chinese)) && !roots.is_empty() {
         return;
@@ -157,7 +157,7 @@ fn loading_screen(
     };
     let text_font = TextFont {
         font: if font_ready {
-            font.as_ref().unwrap().0.clone().into()
+            font.as_ref().unwrap().text.clone().into()
         } else {
             default()
         },

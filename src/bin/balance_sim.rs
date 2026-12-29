@@ -9,9 +9,9 @@ use bevy::{
     winit::WinitPlugin,
 };
 use rogue_commander::game::{
-    BasicAttackCounter, BondCardId, BondDrawButton, CombatPools, DraftButton, DraftChoice,
-    DraftState, EncounterState, Enemy, EnemyPressureSettings, GamePlugin, GameSession, Hero,
-    HeroVitals, PlayerBuild, Projectile, RecruitmentProgress, RunRng, RunSeed, SelectedHero,
+    BasicAttackCounter, BondCardId, BondDrawButton, DraftButton, DraftChoice, DraftState,
+    EncounterState, Enemy, EnemyPressureSettings, GamePlugin, GameSession, Hero, HeroVitals,
+    PlayerBuild, Projectile, RecruitmentProgress, Roster, RunRng, RunSeed, SelectedHero,
     SkillCastTelemetry, SkillDrawButton, SkillEconomy, SkillId, bond_cost, skill_cost,
 };
 use std::{env, time::Duration};
@@ -494,11 +494,13 @@ struct Metrics {
     min_alive_health_fraction: f32,
     max_health_deficit: f32,
     injured_secs: f32,
+    enemy_peak: usize,
 }
 impl Metrics {
     fn observe(&mut self, world: &World) {
         let s = world.resource::<GameSession>();
         let h = world.resource::<HeroVitals>();
+        self.enemy_peak = self.enemy_peak.max(world.resource::<Roster>().foes());
         let down = s.core_hp <= 0.0 || s.gate_revive_remaining > 0.0;
         if down && !self.gate_down {
             self.gate_breaks += 1;
@@ -555,7 +557,6 @@ fn checkpoint(world: &mut World, frame: u32, metrics: &Metrics) {
         .iter()
         .map(|v| u32::from(*v))
         .sum();
-    let pools = world.resource::<CombatPools>().snapshot();
     let gate_breaks = metrics.gate_breaks;
     let exposed_secs = metrics.exposed_secs;
     let min_gate_hp = metrics.min_gate_hp;
@@ -564,7 +565,7 @@ fn checkpoint(world: &mut World, frame: u32, metrics: &Metrics) {
     let max_health_deficit = metrics.max_health_deficit;
     let injured_secs = metrics.injured_secs;
     println!(
-        "{{\"type\":\"checkpoint\",\"frame\":{frame},\"actual_chapter\":{actual_chapter},\"permanent_upgrades\":{permanent_upgrades:?},\"actual_run_seed\":{actual_seed},\"rng_state\":{rng_state},\"skill_ranks_by_id\":{skill_ranks_by_id:?},\"actual_hero_id\":{actual_hero},\"owned_bond_ids\":[{owned_bond_ids}],\"absorbed_strength\":{absorbed_strength},\"command_health_multiplier\":{command_health_multiplier},\"max_hero_hp\":{max_hero_hp},\"elapsed\":{:.3},\"wave\":{},\"level\":{},\"kills\":{},\"gate_hp\":{:.2},\"gate_breaks\":{gate_breaks},\"exposed_secs\":{exposed_secs:.3},\"min_gate_hp\":{min_gate_hp:.2},\"min_hero_hp\":{min_hero_hp:.2},\"min_alive_health_fraction\":{min_alive_health_fraction:.6},\"max_health_deficit\":{max_health_deficit:.3},\"injured_secs\":{injured_secs:.3},\"hero_hp\":{:.2},\"deaths\":{},\"gold\":{},\"wood\":{},\"bosses\":{},\"attacks\":{attacks},\"damage_skill_casts\":{casts},\"skill_ranks\":{skills},\"enemy_peak\":{},\"enemy_rejected\":{},\"paused\":{},\"finished\":{},\"victory\":{}}}",
+        "{{\"type\":\"checkpoint\",\"frame\":{frame},\"actual_chapter\":{actual_chapter},\"permanent_upgrades\":{permanent_upgrades:?},\"actual_run_seed\":{actual_seed},\"rng_state\":{rng_state},\"skill_ranks_by_id\":{skill_ranks_by_id:?},\"actual_hero_id\":{actual_hero},\"owned_bond_ids\":[{owned_bond_ids}],\"absorbed_strength\":{absorbed_strength},\"command_health_multiplier\":{command_health_multiplier},\"max_hero_hp\":{max_hero_hp},\"elapsed\":{:.3},\"wave\":{},\"level\":{},\"kills\":{},\"gate_hp\":{:.2},\"gate_breaks\":{gate_breaks},\"exposed_secs\":{exposed_secs:.3},\"min_gate_hp\":{min_gate_hp:.2},\"min_hero_hp\":{min_hero_hp:.2},\"min_alive_health_fraction\":{min_alive_health_fraction:.6},\"max_health_deficit\":{max_health_deficit:.3},\"injured_secs\":{injured_secs:.3},\"hero_hp\":{:.2},\"deaths\":{},\"gold\":{},\"wood\":{},\"bosses\":{},\"attacks\":{attacks},\"damage_skill_casts\":{casts},\"skill_ranks\":{skills},\"enemy_peak\":{},\"paused\":{},\"finished\":{},\"victory\":{}}}",
         s.elapsed,
         s.wave,
         s.level,
@@ -575,8 +576,7 @@ fn checkpoint(world: &mut World, frame: u32, metrics: &Metrics) {
         s.gold,
         s.wood,
         s.bosses_defeated,
-        pools.enemies.peak(),
-        pools.enemies.rejected(),
+        metrics.enemy_peak,
         s.paused,
         s.finished,
         s.victory
@@ -733,6 +733,7 @@ fn main() {
         min_alive_health_fraction: 1.0,
         max_health_deficit: 0.0,
         injured_secs: 0.0,
+        enemy_peak: 0,
     };
     for frame in 1..=frames {
         app.update();
@@ -919,6 +920,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(GameSession::default());
         world.insert_resource(HeroVitals::default());
+        world.init_resource::<Roster>();
         let mut metrics = Metrics {
             gate_breaks: 0,
             gate_down: false,
@@ -929,6 +931,7 @@ mod tests {
             min_alive_health_fraction: 1.0,
             max_health_deficit: 0.0,
             injured_secs: 0.0,
+            enemy_peak: 0,
         };
         metrics.observe(&world);
         world.resource_mut::<GameSession>().elapsed = 2.0;

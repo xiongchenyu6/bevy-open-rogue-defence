@@ -108,9 +108,13 @@ fn decision_phase_app() -> App {
     app.world_mut().resource_mut::<AttackClock>().0.pause();
     app.world_mut().resource_mut::<ActiveSkill>().remaining = 10_000.;
     app.world_mut()
-        .run_system_once(|mut commands: Commands, mut pools: ResMut<CombatPools>| {
-            pools.retire_all_projectiles(&mut commands);
-        })
+        .run_system_once(
+            |mut commands: Commands, projectiles: Query<Entity, With<Projectile>>| {
+                for projectile in &projectiles {
+                    commands.entity(projectile).despawn();
+                }
+            },
+        )
         .unwrap();
     app
 }
@@ -170,28 +174,23 @@ fn production_decision_phase_g_pauses_before_actual_contact() {
         .spawn((enemy, Transform::from_translation(position)))
         .id();
     app.world_mut()
-        .run_system_once(
-            move |mut commands: Commands, mut pools: ResMut<CombatPools>| {
-                let projectile = pools
-                    .rent_projectile(
-                        &mut commands,
-                        Handle::default(),
-                        Handle::default(),
-                        Transform::from_translation(position),
-                        Projectile {
-                            velocity: Vec3::ZERO,
-                            damage: 25.,
-                            radius: 0.1,
-                            remaining_hits: 0,
-                            lifetime: 2.,
-                        },
-                    )
-                    .unwrap();
-                commands
-                    .entity(projectile)
-                    .insert(DamageProfile::PHYSICAL_ATTACK);
-            },
-        )
+        .run_system_once(move |mut commands: Commands| {
+            let projectile = commands
+                .spawn((
+                    Transform::from_translation(position),
+                    Projectile {
+                        velocity: Vec3::ZERO,
+                        damage: 25.,
+                        radius: 0.1,
+                        remaining_hits: 0,
+                        lifetime: 2.,
+                    },
+                ))
+                .id();
+            commands
+                .entity(projectile)
+                .insert(DamageProfile::PHYSICAL_ATTACK);
+        })
         .unwrap();
     decision_phase_key(
         &mut app,

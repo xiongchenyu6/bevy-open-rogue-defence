@@ -7,16 +7,53 @@ use super::combat::SurvivalSet;
 #[cfg(test)]
 use super::content::Attribute;
 use super::content::{ContentId, HEROES, Rarity, SKILLS};
+use super::figures::{Figure, cast};
+#[cfg(test)]
 use super::localization::hero_name;
 use super::{
-    Autoplay, GameAssets, GameLanguage, GameSession, Hero, HeroIdentity, HeroKind,
-    HeroProgressionDelta, HeroVisual, HeroVitals, PlayerBuild, RecruitmentProgress,
-    RecruitmentSource, RunRng, RunSeed, SelectedHero,
+    Autoplay, GameLanguage, GameSession, Hero, HeroIdentity, HeroKind, HeroProgressionDelta,
+    HeroVitals, PlayerBuild, RecruitmentProgress, RecruitmentSource, RunRng, RunSeed, SelectedHero,
 };
 
 #[path = "hero_draft.rs"]
 pub(super) mod draft;
 use draft::spawn_hero_selector;
+
+/// The figure of a commander.
+pub(crate) fn look(kind: HeroKind) -> &'static cast::Look {
+    cast::look(match kind {
+        HeroKind::StormSavant => "storm_savant",
+        HeroKind::EmberRanger => "ember_ranger",
+        HeroKind::StoneWarden => "stone_warden",
+        HeroKind::SpiritKeeper => "spirit_keeper",
+        HeroKind::TideWalker => "tide_walker",
+        HeroKind::StarWagerer => "star_wagerer",
+        HeroKind::FrostOracle => "frost_oracle",
+        HeroKind::IronBerserker => "iron_berserker",
+        HeroKind::RiftDancer => "rift_dancer",
+        HeroKind::GroveArtificer => "grove_artificer",
+        HeroKind::SolarVanguard => "solar_vanguard",
+        HeroKind::VoidReaper => "void_reaper",
+    })
+}
+
+/// The one colour of light that belongs to a commander, linear.
+pub(crate) const fn colour(kind: HeroKind) -> Vec3 {
+    match kind {
+        HeroKind::StormSavant => Vec3::new(0.52, 0.42, 1.0),
+        HeroKind::EmberRanger => Vec3::new(1.0, 0.36, 0.06),
+        HeroKind::StoneWarden => Vec3::new(1.0, 0.62, 0.20),
+        HeroKind::SpiritKeeper => Vec3::new(0.20, 0.90, 0.68),
+        HeroKind::TideWalker => Vec3::new(0.06, 0.62, 0.90),
+        HeroKind::StarWagerer => Vec3::new(1.0, 0.76, 0.24),
+        HeroKind::FrostOracle => Vec3::new(0.36, 0.80, 1.0),
+        HeroKind::IronBerserker => Vec3::new(1.0, 0.20, 0.10),
+        HeroKind::RiftDancer => Vec3::new(0.92, 0.22, 0.78),
+        HeroKind::GroveArtificer => Vec3::new(0.44, 0.90, 0.22),
+        HeroKind::SolarVanguard => Vec3::new(1.0, 0.80, 0.36),
+        HeroKind::VoidReaper => Vec3::new(0.62, 0.20, 0.96),
+    }
+}
 
 pub struct HeroPlugin;
 
@@ -29,7 +66,7 @@ impl Plugin for HeroPlugin {
             .init_resource::<HeroState>()
             .init_resource::<RecruitmentProgress>()
             .init_resource::<HeroFusion>()
-            .add_systems(Startup, (setup_hero_ui, draft::load_art))
+            .add_systems(Startup, draft::load_art)
             .add_systems(
                 Update,
                 (
@@ -38,12 +75,8 @@ impl Plugin for HeroPlugin {
                     handle_hero_choice,
                     draft::update_feedback,
                     draft::refresh_language,
-                    refresh_hero_language,
-                    update_hero_selector_panel_visibility,
-                    place_hero_selector_panel,
                     synchronize_hero_growth,
                     trigger_recruitment,
-                    update_hero_status,
                 )
                     .chain()
                     .before(super::progression::ProgressionSet)
@@ -74,12 +107,6 @@ impl Default for HeroState {
 }
 
 #[derive(Component)]
-struct HeroSelectButton;
-
-#[derive(Component)]
-struct HeroSelectorStatusPanel;
-
-#[derive(Component)]
 pub(super) struct HeroSelectorRoot;
 
 #[derive(Component)]
@@ -96,76 +123,6 @@ struct HeroChoiceOrdinal(usize);
 struct HeroOffer {
     kind: HeroKind,
     starting_skill: ContentId,
-}
-
-#[derive(Component)]
-struct HeroStatusText;
-
-const HERO_SELECTOR_PANEL_WIDTH: f32 = 168.0;
-
-fn setup_hero_ui(mut commands: Commands, language: Res<GameLanguage>) {
-    let status = format!(
-        "[R] {} · {} 0/3",
-        hero_name(*language, HeroKind::StormSavant),
-        language.pick("RECRUIT", "招募")
-    );
-    let choose_hero = language.pick("CHOOSE HERO", "选择英雄");
-    commands
-        .spawn((
-            HeroSelectorStatusPanel,
-            Node {
-                position_type: PositionType::Absolute,
-                left: percent(43),
-                top: px(64),
-                width: px(HERO_SELECTOR_PANEL_WIDTH),
-                padding: UiRect::all(px(8)),
-                flex_direction: FlexDirection::Column,
-                row_gap: px(6),
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(9)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.025, 0.055, 0.09, 0.82)),
-            BorderColor::all(Color::srgba(0.2, 0.66, 0.85, 0.5)),
-            GlobalZIndex(16),
-            Visibility::Inherited,
-        ))
-        .with_children(|panel| {
-            panel.spawn((
-                HeroStatusText,
-                Text::new(status),
-                TextFont {
-                    font_size: FontSize::Px(13.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.62, 0.9, 1.0)),
-            ));
-            panel
-                .spawn((
-                    Button,
-                    HeroSelectButton,
-                    Node {
-                        width: percent(100),
-                        height: px(48),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        border_radius: BorderRadius::all(px(7)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.08, 0.23, 0.34)),
-                ))
-                .with_children(|button| {
-                    button.spawn((
-                        HeroStaticCopy::Choose,
-                        Text::new(choose_hero),
-                        TextFont {
-                            font_size: FontSize::Px(12.0),
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                    ));
-                });
-        });
 }
 
 fn open_hero_selector(
@@ -195,57 +152,6 @@ fn open_hero_selector(
     state.root = Some(spawn_hero_selector(&mut commands, &offers, &art, *language));
 }
 
-fn update_hero_selector_panel_visibility(
-    selected_hero: Res<SelectedHero>,
-    mut panels: Query<&mut Visibility, With<HeroSelectorStatusPanel>>,
-) {
-    let visibility = if selected_hero.locked {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
-    };
-    for mut panel_visibility in &mut panels {
-        *panel_visibility = visibility;
-    }
-}
-
-/// Landscape keeps the panel beside the top toolbar. A portrait window has no
-/// free top row and its upper half holds the HUD, camp labels and the lane's
-/// far end, so the panel becomes a centred call to action above the bottom bar.
-/// Returns `(left, top, bottom)`.
-fn hero_selector_panel_position(width: f32, height: f32) -> (Val, Val, Val) {
-    if height > width {
-        (
-            px((width - HERO_SELECTOR_PANEL_WIDTH) * 0.5),
-            Val::Auto,
-            px(64),
-        )
-    } else {
-        (percent(43), px(64), Val::Auto)
-    }
-}
-
-fn place_hero_selector_panel(
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut panels: Query<&mut Node, With<HeroSelectorStatusPanel>>,
-) {
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    let (left, top, bottom) = hero_selector_panel_position(window.width(), window.height());
-    for mut node in &mut panels {
-        node.reborrow()
-            .map_unchanged(|node| &mut node.left)
-            .set_if_neq(left);
-        node.reborrow()
-            .map_unchanged(|node| &mut node.top)
-            .set_if_neq(top);
-        node.reborrow()
-            .map_unchanged(|node| &mut node.bottom)
-            .set_if_neq(bottom);
-    }
-}
-
 #[derive(SystemParam)]
 struct RecruitmentInheritance<'w> {
     fusion: ResMut<'w, HeroFusion>,
@@ -268,14 +174,13 @@ fn handle_hero_choice(
     ),
     ordinals: Query<(&HeroChoiceButton, &HeroChoiceOrdinal)>,
     mut input: HeroChoiceInput,
-    assets: Option<Res<GameAssets>>,
     mut session: ResMut<GameSession>,
     mut build: ResMut<PlayerBuild>,
     mut vitals: ResMut<HeroVitals>,
     mut state: ResMut<HeroState>,
     mut selected_hero: ResMut<SelectedHero>,
     mut identities: Query<&mut HeroIdentity, With<Hero>>,
-    mut visuals: Query<&mut WorldAssetRoot, With<HeroVisual>>,
+    mut figures: Query<&mut Figure, With<Hero>>,
     mut progress: ResMut<RecruitmentProgress>,
     mut runtime: Option<ResMut<super::bonds::BondRuntime>>,
     autoplay: Option<Res<Autoplay>>,
@@ -417,10 +322,9 @@ fn handle_hero_choice(
     for mut identity in &mut identities {
         identity.0 = offer.kind;
     }
-    if let Some(assets) = assets.as_deref() {
-        for mut scene in &mut visuals {
-            scene.0 = assets.hero_scenes[state.selected.index()].clone();
-        }
+    for mut figure in &mut figures {
+        figure.change(look(offer.kind));
+        figure.play("rise");
     }
     close_overlay(&mut commands, &mut session, &mut state);
 }
@@ -595,25 +499,6 @@ fn apply_hero_stats(
             .rarity
             .starting_skill_rank()
             .min(SKILLS[skill_index].max_rank);
-    }
-}
-
-fn update_hero_status(
-    selected: Res<SelectedHero>,
-    progress: Res<RecruitmentProgress>,
-    language: Res<GameLanguage>,
-    mut text: Query<&mut Text, With<HeroStatusText>>,
-) {
-    if let Ok(mut text) = text.single_mut() {
-        text.reborrow()
-            .map_unchanged(|value| &mut value.0)
-            .set_if_neq(format!(
-                "[{}] {} · {} {}/3",
-                HEROES[selected.kind.index()].rarity.label(),
-                hero_name(*language, selected.kind),
-                language.pick("RECRUIT", "招募"),
-                progress.claimed_milestones.count_ones()
-            ));
     }
 }
 
@@ -1074,48 +959,6 @@ mod tests {
     }
 
     #[test]
-    fn selector_status_panel_clears_the_portrait_hud_and_keeps_its_landscape_slot() {
-        assert_eq!(
-            hero_selector_panel_position(1280.0, 720.0),
-            (percent(43), px(64), Val::Auto)
-        );
-        for (width, height) in [(390.0, 844.0), (720.0, 1280.0)] {
-            let (left, top, bottom) = hero_selector_panel_position(width, height);
-            // Anchored above the bottom bar, never in the HUD's top band.
-            assert_eq!((top, bottom), (Val::Auto, px(64)));
-            let Val::Px(left) = left else {
-                panic!("portrait panel uses pixel placement");
-            };
-            assert!(left >= 0.0 && left + HERO_SELECTOR_PANEL_WIDTH <= width);
-            assert!((left + HERO_SELECTOR_PANEL_WIDTH * 0.5 - width * 0.5).abs() < 0.01);
-        }
-    }
-
-    #[test]
-    fn selector_status_panel_hides_only_after_hero_is_locked() {
-        let mut app = App::new();
-        app.init_resource::<SelectedHero>()
-            .add_systems(Update, update_hero_selector_panel_visibility);
-        let panel = app
-            .world_mut()
-            .spawn((HeroSelectorStatusPanel, Visibility::Inherited))
-            .id();
-
-        app.update();
-        assert_eq!(
-            app.world().get::<Visibility>(panel),
-            Some(&Visibility::Inherited)
-        );
-
-        app.world_mut().resource_mut::<SelectedHero>().locked = true;
-        app.update();
-        assert_eq!(
-            app.world().get::<Visibility>(panel),
-            Some(&Visibility::Hidden)
-        );
-    }
-
-    #[test]
     fn hero_offers_are_seeded_and_replayable() {
         let first = roll_hero_offers(0xA11CE, 0);
         let replay = roll_hero_offers(0xA11CE, 0);
@@ -1261,24 +1104,6 @@ mod tests {
                 HEROES[offer.kind.index()].rarity.starting_skill_rank()
             );
         }
-    }
-}
-
-#[derive(Component)]
-enum HeroStaticCopy {
-    Choose,
-}
-fn refresh_hero_language(
-    language: Res<GameLanguage>,
-    mut labels: Query<(&HeroStaticCopy, &mut Text)>,
-) {
-    if !language.is_changed() {
-        return;
-    }
-    for (_, mut text) in &mut labels {
-        text.reborrow()
-            .map_unchanged(|value| &mut value.0)
-            .set_if_neq(language.pick("CHOOSE HERO", "选择英雄").into());
     }
 }
 

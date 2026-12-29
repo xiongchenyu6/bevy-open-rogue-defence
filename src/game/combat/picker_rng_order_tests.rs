@@ -34,12 +34,9 @@ fn picker_contact_order_outcome(contact_first: bool) -> PickerOrderOutcome {
     enemy.elite = false;
     let target = app.world_mut().spawn((enemy, Transform::default())).id();
     app.world_mut()
-        .run_system_once(|mut commands: Commands, mut pools: ResMut<CombatPools>| {
-            let entity = pools
-                .rent_projectile(
-                    &mut commands,
-                    Handle::default(),
-                    Handle::default(),
+        .run_system_once(|mut commands: Commands| {
+            let entity = commands
+                .spawn((
                     Transform::default(),
                     Projectile {
                         velocity: Vec3::ZERO,
@@ -48,8 +45,8 @@ fn picker_contact_order_outcome(contact_first: bool) -> PickerOrderOutcome {
                         remaining_hits: 0,
                         lifetime: 2.,
                     },
-                )
-                .unwrap();
+                ))
+                .id();
             commands
                 .entity(entity)
                 .insert(DamageProfile::PHYSICAL_ATTACK);

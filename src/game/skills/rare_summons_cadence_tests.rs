@@ -1,4 +1,4 @@
-//! Finite pooled summon output under equal simulated time, including expiry.
+//! Output of summons with a limited time under equal simulated time, including expiry.
 use super::{
     tests::{app, enemy},
     *,
@@ -33,14 +33,6 @@ impl FiniteSummon {
             Self::Colossus => 3.0,
         }
     }
-    fn visual(self) -> SummonVisual {
-        match self {
-            Self::Tide => SummonVisual::TideElemental,
-            Self::Turret => SummonVisual::BoltTurret,
-            Self::Wyrm => SummonVisual::FrostWyrm,
-            Self::Colossus => SummonVisual::AncestorColossus,
-        }
-    }
     fn update(self, app: &mut App) {
         match self {
             Self::Tide | Self::Turret => {
@@ -67,52 +59,43 @@ fn finite_fixture(kind: FiniteSummon, lifetime: f32) -> (App, Entity) {
     app.world_mut().resource_mut::<PlayerBuild>().skills[kind.skill()] = 1;
     let entity = app
         .world_mut()
-        .run_system_once(
-            move |mut commands: Commands, mut pools: ResMut<CombatPools>| {
-                let entity = pools
-                    .rent_scene_summon(
-                        &mut commands,
-                        kind.visual(),
-                        Handle::default(),
-                        Transform::default(),
-                    )
-                    .unwrap();
-                let mut entity_commands = commands.entity(entity);
-                entity_commands.insert(SkillSummon);
-                match kind {
-                    FiniteSummon::Tide => {
-                        entity_commands.insert(TideElemental {
-                            remaining: lifetime,
-                            attack_remaining: 0.0,
-                            damage: 50.0,
-                        });
-                    }
-                    FiniteSummon::Turret => {
-                        entity_commands.insert(BoltTurret {
-                            remaining: lifetime,
-                            attack_remaining: 0.0,
-                            damage: 50.0,
-                        });
-                    }
-                    FiniteSummon::Wyrm => {
-                        entity_commands.insert(FrostWyrm {
-                            remaining: lifetime,
-                            attack_remaining: 0.0,
-                            damage: 50.0,
-                            frost_hits: default(),
-                        });
-                    }
-                    FiniteSummon::Colossus => {
-                        entity_commands.insert(AncestorColossus {
-                            remaining: lifetime,
-                            slam_remaining: 0.0,
-                            damage: 50.0,
-                        });
-                    }
+        .run_system_once(move |mut commands: Commands, mut field: Field| {
+            let entity = call(&mut commands, &mut field, kind.skill(), 1, Vec3::ZERO).unwrap();
+            let mut entity_commands = commands.entity(entity);
+            entity_commands.insert(SkillSummon);
+            match kind {
+                FiniteSummon::Tide => {
+                    entity_commands.insert(TideElemental {
+                        remaining: lifetime,
+                        attack_remaining: 0.0,
+                        damage: 50.0,
+                    });
                 }
-                entity
-            },
-        )
+                FiniteSummon::Turret => {
+                    entity_commands.insert(BoltTurret {
+                        remaining: lifetime,
+                        attack_remaining: 0.0,
+                        damage: 50.0,
+                    });
+                }
+                FiniteSummon::Wyrm => {
+                    entity_commands.insert(FrostWyrm {
+                        remaining: lifetime,
+                        attack_remaining: 0.0,
+                        damage: 50.0,
+                        frost_hits: default(),
+                    });
+                }
+                FiniteSummon::Colossus => {
+                    entity_commands.insert(AncestorColossus {
+                        remaining: lifetime,
+                        slam_remaining: 0.0,
+                        damage: 50.0,
+                    });
+                }
+            }
+            entity
+        })
         .unwrap();
     (app, entity)
 }
@@ -151,64 +134,18 @@ fn take_finite_output(app: &mut App, kind: FiniteSummon) -> (usize, f64) {
             .map(|(_, damage)| damage)
             .sum(),
     );
-    // Return projectiles to their real pool; despawn would strand active slots.
-    app.world_mut()
-        .run_system_once(
-            move |mut commands: Commands, mut pools: ResMut<CombatPools>| {
-                for &(entity, _) in &projectiles {
-                    pools.retire_projectile(&mut commands, entity);
-                }
-                for &(entity, _) in &strikes {
-                    commands.entity(entity).despawn();
-                }
-            },
-        )
-        .unwrap();
-    app.world_mut()
-        .run_system_once(crate::game::pooling::finalize_recycles)
-        .unwrap();
-    assert_eq!(
-        app.world_mut()
-            .query::<&Projectile>()
-            .iter(app.world())
-            .count(),
-        0,
-        "retired shells must not retain Projectile"
-    );
-    assert_eq!(
-        app.world_mut()
-            .query::<&SkillStrike>()
-            .iter(app.world())
-            .count(),
-        0
-    );
+    for (entity, _) in projectiles.into_iter().chain(strikes) {
+        app.world_mut().despawn(entity);
+    }
     output
 }
 fn finite_step(app: &mut App, kind: FiniteSummon, delta: Duration) -> (usize, f64) {
-    // Every previous output was drained, so all queried gameplay components
-    // after this update belong to emissions from this step, including overflow.
-    // ActivePooledProjectile is private to pooling; visibility would wrongly
-    // exclude active logic-only overflow projectiles.
-    assert_eq!(
-        app.world_mut()
-            .query::<&Projectile>()
-            .iter(app.world())
-            .count(),
-        0
-    );
-    assert_eq!(
-        app.world_mut()
-            .query::<&SkillStrike>()
-            .iter(app.world())
-            .count(),
-        0
-    );
     app.world_mut().resource_mut::<Time>().advance_by(delta);
     kind.update(app);
     take_finite_output(app, kind)
 }
 fn finite_output(kind: FiniteSummon, step: Duration) -> (usize, f64) {
-    let (mut app, summon) = finite_fixture(kind, 8.0);
+    let (mut app, _) = finite_fixture(kind, 8.0);
     // Colossus only pulls distances >1.55; this target remains stationary.
     let target = enemy(&mut app, 0.5);
     let mut elapsed = Duration::ZERO;
@@ -225,9 +162,10 @@ fn finite_output(kind: FiniteSummon, step: Duration) -> (usize, f64) {
         );
         elapsed += delta;
     }
-    assert!(
-        app.world().get::<SkillSummon>(summon).is_none(),
-        "{kind:?} must retire through the real pool"
+    assert_eq!(
+        app.world().resource::<crate::game::Roster>().summons(),
+        0,
+        "{kind:?} must leave the roster"
     );
     assert_eq!(app.world().get::<Enemy>(target).unwrap().hp, 1000.0);
     assert_eq!(result.1, result.0 as f64 * 50.0);

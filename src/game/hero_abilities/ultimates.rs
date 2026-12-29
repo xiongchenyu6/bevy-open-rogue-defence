@@ -7,13 +7,11 @@ pub(super) fn observe_ultimate_cast(
     mut vitals: ResMut<HeroVitals>,
     mut active: ResMut<ActiveSkill>,
     mut cues: ResMut<UltimateCues>,
-    assets: Option<Res<GameAssets>>,
     mut session: ResMut<GameSession>,
     build: Res<PlayerBuild>,
     market_effects: Res<MarketEffects>,
     hero: Query<&Transform, With<Hero>>,
     core: Query<&Transform, (With<Core>, Without<Hero>)>,
-    player_summons: Query<(), With<PlayerSummon>>,
     mut enemies: Query<
         (
             Entity,
@@ -26,7 +24,7 @@ pub(super) fn observe_ultimate_cast(
         With<Enemy>,
     >,
     mut runtime: ResMut<HeroAbilityRuntime>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
 ) {
     if runtime.ultimate_gap > 0.0
         || runtime.sequence.is_some()
@@ -37,7 +35,7 @@ pub(super) fn observe_ultimate_cast(
     {
         return;
     }
-    let (Some(assets), Ok(hero)) = (assets.as_deref(), hero.single()) else {
+    let Ok(hero) = hero.single() else {
         return;
     };
     let target = enemies
@@ -51,13 +49,7 @@ pub(super) fn observe_ultimate_cast(
                 .total_cmp(&hero.translation.distance_squared(b.2.translation))
         })
         .map(|(_, _, transform, _, _, _)| transform.translation);
-    let available = player_summon_slots(
-        player_summons
-            .iter()
-            .count()
-            .max(pools.summon_active_count()),
-        market_effects.summon_cap_bonus(),
-    );
+    let available = player_summon_slots(field.roster.summons(), market_effects.summon_cap_bonus());
     let useful = |kind| {
         automatic_ultimate_useful(
             kind,
@@ -112,7 +104,7 @@ pub(super) fn observe_ultimate_cast(
     } else {
         target
     };
-    cues.push(kind, cast_origin, cast_target, UltimatePhase::Cast);
+    cues.cast(&mut field.fx, kind, cast_origin, cast_target);
     let ability_scale = HEROES[kind.index()].rarity.hero_ability_multiplier();
     let control_scale = HEROES[kind.index()].rarity.hero_stat_multiplier();
 
@@ -156,19 +148,11 @@ pub(super) fn observe_ultimate_cast(
             });
         }
         HeroKind::SpiritKeeper => {
-            let available = player_summon_slots(
-                player_summons
-                    .iter()
-                    .count()
-                    .max(pools.summon_active_count()),
-                market_effects.summon_cap_bonus(),
-            );
             for spirit in 0..6.min(available) {
                 let angle = spirit as f32 / 6.0 * std::f32::consts::TAU;
                 spawn_spirit(
                     &mut commands,
-                    &mut pools,
-                    assets,
+                    &mut field,
                     hero.translation,
                     angle,
                     2.0,
@@ -208,10 +192,9 @@ pub(super) fn observe_ultimate_cast(
                         })
                         .map(|(position, _, _)| position)
                         .unwrap_or(hero.translation);
-                    spawn_ultimate_zone(
+                    spawn_damage_zone(
                         &mut commands,
-                        &mut pools,
-                        assets,
+                        &mut field.fx,
                         HeroKind::StarWagerer,
                         target,
                         build.attack_damage * 6.0 + session.level as f32 * 20.0,
@@ -221,14 +204,10 @@ pub(super) fn observe_ultimate_cast(
                 FateOutcome::Healing => {
                     let repair = (240.0 + session.level as f32 * 10.0) * ability_scale;
                     session.heal_gate(repair);
-                    spawn_ability_fx(
-                        &mut commands,
-                        &mut pools,
-                        assets,
-                        HeroKind::StarWagerer,
-                        hero.translation,
-                        5.5,
-                        0.8,
+                    show::sign(
+                        &mut field.fx,
+                        HeroKind::SolarVanguard,
+                        crate::game::GATE_POSITION,
                     );
                 }
                 FateOutcome::Resources => {
@@ -241,15 +220,7 @@ pub(super) fn observe_ultimate_cast(
                     session.kills = session
                         .kills
                         .saturating_add((30.0 * ability_scale).round() as u32);
-                    spawn_ability_fx(
-                        &mut commands,
-                        &mut pools,
-                        assets,
-                        HeroKind::StarWagerer,
-                        hero.translation,
-                        3.4,
-                        0.8,
-                    );
+                    field.fx.coins(hero.translation, 16);
                 }
             }
         }
@@ -345,12 +316,10 @@ pub(super) fn observe_ultimate_cast(
 
 pub(super) fn tick_ultimate_sequence(
     mut commands: Commands,
-    mut cues: ResMut<UltimateCues>,
     time: Res<Time>,
     session: Res<GameSession>,
     vitals: Res<HeroVitals>,
     build: Res<PlayerBuild>,
-    assets: Option<Res<GameAssets>>,
     hero: Query<&Transform, With<Hero>>,
     core: Query<&Transform, (With<Core>, Without<Hero>)>,
     enemies: Query<(&Transform, Option<&BossEnemy>), With<Enemy>>,
@@ -364,7 +333,7 @@ pub(super) fn tick_ultimate_sequence(
         With<Enemy>,
     >,
     mut runtime: ResMut<HeroAbilityRuntime>,
-    mut pools: ResMut<CombatPools>,
+    mut field: Field,
 ) {
     if session.paused || session.finished {
         return;
@@ -376,7 +345,7 @@ pub(super) fn tick_ultimate_sequence(
     let Some(mut sequence) = runtime.sequence else {
         return;
     };
-    let (Some(assets), Ok(hero)) = (assets.as_deref(), hero.single()) else {
+    let Ok(hero) = hero.single() else {
         return;
     };
 
@@ -399,23 +368,33 @@ pub(super) fn tick_ultimate_sequence(
     } else {
         hero.translation
     };
-    cues.push(
+    let radius = match sequence.kind {
+        HeroKind::StormSavant => 2.5,
+        HeroKind::TideWalker => 3.5,
+        HeroKind::FrostOracle => 3.0,
+        HeroKind::IronBerserker => 2.8,
+        HeroKind::RiftDancer => 1.6,
+        HeroKind::GroveArtificer => 5.0,
+        HeroKind::SolarVanguard => 3.2,
+        HeroKind::VoidReaper => 4.0,
+        _ => 0.0,
+    };
+    show::pulse(
+        &mut field.fx,
         sequence.kind,
         effect_origin,
         effect_target,
-        UltimatePhase::Pulse,
+        radius,
     );
     match sequence.kind {
         HeroKind::StormSavant => {
             if let Some(target) = preferred_target(Some(hero), &enemies) {
                 spawn_ultimate_zone(
                     &mut commands,
-                    &mut pools,
-                    assets,
                     sequence.kind,
                     target,
                     45.0 + session.level as f32 * 5.0 + build.attack_damage * 0.45,
-                    2.5,
+                    radius,
                 );
             }
         }
@@ -423,8 +402,6 @@ pub(super) fn tick_ultimate_sequence(
             if let Some(target) = preferred_target(Some(hero), &enemies) {
                 spawn_projectile_fan(
                     &mut commands,
-                    &mut pools,
-                    assets,
                     sequence.kind,
                     hero.translation,
                     target,
@@ -438,15 +415,13 @@ pub(super) fn tick_ultimate_sequence(
         HeroKind::TideWalker => {
             spawn_ultimate_zone(
                 &mut commands,
-                &mut pools,
-                assets,
                 sequence.kind,
                 effect_target,
                 build.attack_damage * 0.9,
-                3.5,
+                radius,
             );
             for (entity, transform, boss, speed) in &targets {
-                if transform.translation.distance(effect_target) <= 3.5 {
+                if transform.translation.distance(effect_target) <= radius {
                     commands.entity(entity).insert((
                         WetMark { remaining: 8.0 },
                         merged_speed_effect(speed, if boss.is_some() { 0.55 } else { 0.25 }, 3.0),
@@ -458,59 +433,49 @@ pub(super) fn tick_ultimate_sequence(
             if let Some(target) = preferred_target(Some(hero), &enemies) {
                 spawn_ultimate_zone(
                     &mut commands,
-                    &mut pools,
-                    assets,
                     sequence.kind,
                     target,
                     build.attack_damage * 0.6 + session.level as f32 * 5.0,
-                    3.0,
+                    radius,
                 );
             }
         }
         HeroKind::IronBerserker => {
             spawn_ultimate_zone(
                 &mut commands,
-                &mut pools,
-                assets,
                 sequence.kind,
                 hero.translation,
                 build.attack_damage * 0.75,
-                2.8,
+                radius,
             );
         }
         HeroKind::RiftDancer => {
             spawn_ultimate_zone(
                 &mut commands,
-                &mut pools,
-                assets,
                 sequence.kind,
                 effect_target,
                 build.attack_damage * 1.15,
-                1.6,
+                radius,
             );
         }
         HeroKind::GroveArtificer => {
             let center = effect_target;
             spawn_ultimate_zone(
                 &mut commands,
-                &mut pools,
-                assets,
                 sequence.kind,
                 center,
                 build.attack_damage * 0.65,
-                5.0,
+                radius,
             );
         }
         HeroKind::SolarVanguard => {
             if let Some(target) = preferred_target(Some(hero), &enemies) {
                 spawn_ultimate_zone(
                     &mut commands,
-                    &mut pools,
-                    assets,
                     sequence.kind,
                     target,
                     build.attack_damage * 0.8,
-                    3.2,
+                    radius,
                 );
             }
         }
@@ -526,12 +491,10 @@ pub(super) fn tick_ultimate_sequence(
             }
             spawn_ultimate_zone(
                 &mut commands,
-                &mut pools,
-                assets,
                 sequence.kind,
                 sequence.target,
                 build.attack_damage * 1.15,
-                4.0,
+                radius,
             );
         }
         HeroKind::SpiritKeeper | HeroKind::StarWagerer => {}

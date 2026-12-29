@@ -17,15 +17,6 @@ pub(crate) struct Infection {
 }
 
 impl Infection {
-    pub(crate) fn rank(&self) -> u8 {
-        self.rank
-    }
-    pub(crate) fn generation(&self) -> u8 {
-        self.generation
-    }
-    pub(crate) fn remaining(&self) -> f32 {
-        self.remaining
-    }
     pub(crate) fn new(rank: u8, generation: u8, damage: f32) -> Self {
         Self {
             rank: rank.clamp(1, 5),
@@ -94,16 +85,11 @@ pub(super) fn update(
         infection.tick_remaining -= active_delta;
         infection.spread_remaining -= active_delta;
         while infection.tick_remaining <= 0.0 {
-            schedule_typed_strike(
-                &mut commands,
+            commands.spawn(SkillStrike::on(
                 entity,
                 infection.damage,
-                0.0,
-                0.05,
-                false,
-                0.55,
                 DamageProfile::for_skill(18),
-            );
+            ));
             infection.tick_remaining += 1.0;
         }
         if !infection.spread

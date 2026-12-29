@@ -3,8 +3,7 @@ use bevy::prelude::*;
 #[derive(Component)]
 pub struct Hero;
 
-/// Marks every active player-owned summon, regardless of which gameplay
-/// module created it. The marker is removed while a pooled shell is idle.
+/// Marks everybody who fights for the player, whoever called them.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerSummon;
 
@@ -60,15 +59,13 @@ impl HeroKind {
 pub struct HeroIdentity(pub HeroKind);
 
 #[derive(Component)]
-pub struct HeroVisual;
-
-#[derive(Component)]
 pub struct Core;
 
 #[derive(Component)]
 pub struct ArenaEntity;
 
 #[derive(Component)]
+#[require(super::combat::Assault)]
 pub struct Enemy {
     pub hp: f32,
     pub max_hp: f32,
@@ -84,30 +81,11 @@ pub struct Enemy {
 #[derive(Component)]
 pub struct EnemyArchetype(pub u8);
 
-/// Per-enemy cadence for archetypes that leave the gate lane to pressure the hero.
+/// It comes up the road under the ground. A blow that finds it there drives it out.
 #[derive(Component, Debug, Clone, Copy)]
-pub struct EnemyHeroThreat {
-    pub attack_remaining: f32,
-    pub emerged: bool,
-    pub stun_applied: bool,
-}
-
-impl EnemyHeroThreat {
-    pub const fn ranged() -> Self {
-        Self {
-            attack_remaining: 0.35,
-            emerged: true,
-            stun_applied: false,
-        }
-    }
-
-    pub const fn burrowed() -> Self {
-        Self {
-            attack_remaining: 0.0,
-            emerged: false,
-            stun_applied: false,
-        }
-    }
+pub struct Burrowed {
+    /// What it had when it dug itself in.
+    pub hp: f32,
 }
 
 #[derive(Component)]
@@ -135,13 +113,6 @@ pub struct Projectile {
     pub radius: f32,
     pub remaining_hits: u8,
     pub lifetime: f32,
-}
-
-#[derive(Component)]
-pub struct ImpactFx {
-    pub lifetime: f32,
-    pub start_scale: f32,
-    pub end_scale: f32,
 }
 
 #[derive(Component)]
@@ -214,14 +185,18 @@ pub enum DraftAction {
 #[derive(Component)]
 pub struct DraftActionButton(pub DraftAction);
 
-/// Emitted by a resolved hostile action; presentation never invents attack cadence.
+/// An enemy begins a blow. The rules decide what comes of it when it lands; whoever shows it lets
+/// the arm come down at that moment.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct EnemyAttackCue {
     pub source: Entity,
     pub origin: Vec3,
     pub target: Vec3,
     pub kind: EnemyAttackKind,
+    /// Seconds until it lands.
+    pub contact: f32,
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnemyAttackKind {
     Shot,
