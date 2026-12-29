@@ -1,76 +1,49 @@
 # Rogue Commander
 
-使用 Bevy 制作的守门生存塔防：控制英雄移动与闪避，让自动攻击、技能、召唤物和城墙共同抵挡敌群，在一局中组合英雄传承、羁绊与装备。
+守住一座关门二十五分钟。用 Bevy 0.19 写的守门肉鸽：玩家走位、闪避、选牌、决定冒哪些险，普攻、技能、召唤物、终结技和城墙自己作战。桌面、浏览器和 Android 同一套代码，英文与简体中文。
 
-项目仍在开发。当前规则见[玩法设计总览](docs/game-design.md)，实际通过的版本、测试范围和剩余交付门槛见[发售体验验收](docs/release-readiness.md)。
-
-## 玩法
-
-- 从基础英雄开局，防守波次、精英与主线首领，获取资源并选择构筑。
-- 城墙有有限耐久，倒塌后倒计时重建；英雄生命次数有限，最后一条生命耗尽则结束远征。
-- 普攻、已学技能和终结技自动执行。职业有不同武器、被动和终结技，武器与技能表现随成长变化。
-- 技能、羁绊卡点击即生效，支持连续选择；详细模式展示冷却、属性来源和升级收益，简洁模式保留关键差异。
-- 羁绊收集不同成员组成组合，完成后获得能力并开放后续卡池。开局先完成固定的“启程”成员。
-- 等级里程碑和转职果实提供征募机会；吞噬旧英雄后保留技能、装备与羁绊，并继承武器回响和英雄能力。
-- 爬塔、金币试炼和上下营地提供可选压力与奖励；黑市装备可以进入装备栏，并按配方合成进阶装备。
-- 战役逐章解锁，战果用于永久强化。局内构筑与永久进度分开保存。
-
-设置中可切换英文／简体中文、卡牌说明模式、音乐和效果音音量，以及桌面窗口／全屏。首次远征提供可跳过、可重播的玩法指南。
+一条长路上有六座关门，每座是一幅手绘的地方；十二位指挥官，三十二种技能，五位首领，三处路旁的巢穴。规则见[玩法设计](docs/game-design.md)，还没有做到的事见[验收](docs/release-readiness.md)。
 
 ## 运行
-
-在仓库目录进入开发环境并启动：
 
 ```sh
 nix develop
 cargo run
 ```
 
-`cargo run` 默认启动游戏。需要固定语言或种子时可使用：
+`ROGUE_COMMANDER_LANG=zh-CN` 和 `ROGUE_COMMANDER_SEED=0xA11CE` 固定语言和随机种子。
+
+## 操作
+
+WASD 或方向键走动，空格或 Shift 闪避，G 技能牌，F 羁绊牌，数字键选牌，T 倍速，Esc 暂停，F11 全屏。触屏和手柄也能完成一局，完整表格见[输入](docs/controller-input.md)。
+
+## 构建与检查
 
 ```sh
-ROGUE_COMMANDER_LANG=zh-CN ROGUE_COMMANDER_SEED=0xA11CE cargo run
-```
-
-不使用开发环境的玩家可查看[Linux桌面候选包说明](docs/desktop-release.md)，其中记录安装包位置、运行方法和独立验收范围。
-
-## 键鼠操作
-
-| 按键 | 操作 |
-| --- | --- |
-| `↑ ↓ ← →` | 移动 |
-| `Shift` | 闪避 |
-| `G` / `F` | 技能训练／羁绊获取 |
-| `Q` / `W` | 爬塔／金币试炼 |
-| `B` / `I` | 黑市／装备栏 |
-| `H` | 羁绊图鉴 |
-| `E` | 打开可用奇遇选择 |
-| 数字键 | 选择当前卡牌 |
-| `T` | 提高战斗倍速；减速和还原使用界面按钮 |
-| `F11` | 切换全屏／窗口 |
-| `Esc` | 关闭当前面板；战斗中暂停／恢复 |
-
-界面按钮也可执行对应操作。点击英雄头像可查看属性；挑战面板可分别开启自动爬塔和自动金币试炼。触屏和手柄输入另见[手柄与输入说明](docs/controller-input.md)，实际设备覆盖以验收记录为准。
-
-## 构建与验证
-
-```sh
-cargo fmt --all
-cargo test --lib
+cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
+cargo test --lib
+python3 -m unittest discover -s tools -p 'test_*.py'
 ```
 
-Linux发行构建见[桌面发行](docs/desktop-release.md)。其他构建入口包括[Web脚本](scripts/build-wasm.sh)和[Android脚本](tools/build_android.sh)；存在构建入口不代表最新浏览器部署、移动设备或各桌面平台已完成验收。
+看一眼真正的游戏，不需要窗口：
 
-视觉和交互改动需要原生画面对照；测试、平衡与性能记录都必须注明版本和覆盖范围。第六章完整通关、更多配方的自然获取与合成链路、长期平衡与真实设备覆盖仍按[验收清单](docs/release-readiness.md)推进，当前不声明已达到Steam发售标准。
+```sh
+cargo run --bin capture -- out/ 'size 1280x720; auto; wait 60; shot one; film fight 30'
+```
 
-## 素材与参考
+量一量难度：`tools/balance.py`，方法和结果见[平衡](docs/combat-balance.md)。
 
-角色和场景采用注明来源的CC0模型，中文字库为Noto Sans SC子集并保留OFL许可。装备插画包含本项目生成的原创图片；音效由项目工具合成。各类来源与许可分别记录在：
+- 浏览器：`scripts/build-wasm.sh`，写到 `dist/`，需要 `wasm-bindgen-cli` 0.2.126。菜单、战斗和每座关门是各自的下载包，内容不变就不重新下载。`main` 分支由 GitHub Actions 发布。
+- Linux 桌面包：[桌面发行](docs/desktop-release.md)。
+- Android：`tools/build_android.sh`。
 
-- [模型来源](assets/models/SOURCES.md)、[UI素材来源](assets/ui/SOURCES.md)。
-- [黑市插画](assets/ui/market/SOURCE.md)、[合成装备插画](assets/ui/recipes/SOURCE.md)。
-- [字体来源](assets/fonts/SOURCE.md)、[音效来源](assets/audio/SOURCES.md)。
-- [Rust依赖许可](licenses/rust/)。
+## 文档
 
-《刀塔指挥家》参考资料的核实范围及本作适配、扩充内容见[参考记录](docs/dota-commander-reference.md)。玩法参考与素材来源分别记录，避免把未核实的扩充内容写成原图规则。
+- [玩法设计](docs/game-design.md)、[平衡](docs/combat-balance.md)、[地图交互原则](docs/map-interaction-principles.md)、[输入](docs/controller-input.md)
+- [画面怎样做](docs/art.md)、[声音怎样做](docs/audio.md)
+- 玩法参考的核实记录：[刀塔指挥家](docs/dota-commander-reference.md)、[研究笔记](docs/research-notes.md)
+
+## 素材来源
+
+画面由本项目生成：图片用 FLUX.2 klein 4B 和 Z-Image Turbo（Apache-2.0），模型用 TRELLIS.2（MIT）和 Blender，人形动作改自 Mesh2Motion（CC0）。声音由 `tools/audio` 合成，混入注明来源的录音。逐项记录：[界面图](assets/ui/SOURCES.md)、[声音](assets/audio/SOURCES.md)、[字体](assets/fonts/SOURCE.md)、[Rust 依赖许可](licenses/rust/)。

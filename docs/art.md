@@ -1,70 +1,56 @@
-# How the picture is made
+# 画面怎样做
 
-One direction for everything: **six named gates on one long road, painted by hand in warm key light, with
-modelled figures that carry the same paint, an ink line and the light of the place.** Enemies are dark
-bodies with hot orange glow, ours are bright with one colour per class, what is called is cyan, loot is gold,
-danger on the ground is red-orange. The interface is ink plates with a bronze line and painted tiles.
+一个方向贯穿所有画面：**一条长路上的六座关门，每座都是一幅暖色主光下的手绘，里面的立体人物带着同样的颜料、墨线和当地的光。** 敌人是暗色的身体加炽热的橙光，我方明亮、每个职业一种颜色，召唤物带青色，战利品是金色，地上的危险是红橙色。界面是墨色底板、青铜细线和手绘图块。
 
-## Places (`assets/places/<gate>/`)
+## 场景（`assets/places/<关门>/`）
 
-A place is a painting on one quad, seen from a fixed parallel camera (yaw 30°, pitch 42°). It is 33 × 20.6 m at
-4096 × 2560 and writes real depth, so figures walk behind parapets and towers and cast their shadows on it.
+一个场景是铺在一个四边形上的画，从固定的平行镜头看（偏航 30°，俯角 42°），33 × 20.6 米，4096 × 2560 像素。它写出真实深度，所以人物会走到护墙和塔的后面，影子也落在画上。
 
-| file | what |
+| 文件 | 内容 |
 | --- | --- |
-| `plate.mips.webp` | the painting |
-| `gate.mips.webp` | the gate cracked, broken and fallen, laid over the painting |
-| `height.webp` | height of every pixel |
-| `aux.webp` | what is water, what sways, what the painted sun reaches |
-| `place.json` | camera, light, lamps, lairs, where the road is lit, what drifts through the air |
+| `plate.mips.webp` | 画 |
+| `gate.mips.webp` | 开裂、破损和倒塌的城门，叠在画上 |
+| `height.webp` | 每个像素的高度 |
+| `aux.webp` | 哪里是水、什么会摇动、画里的太阳照到哪里 |
+| `place.json` | 镜头、光、灯、巢穴、路上的光、空中飘的东西 |
 
-The layout is the same everywhere, because the rules are: road half as wide as 4.9 m, door at x −5.2, lairs at
-x 2.2 / 7.3 / 12.4 behind the parapet, outer towers at x 17. `tools/world/fort.py` builds these shared parts,
-`kit.py` holds stone, wood, plants and water, `places/<gate>.py` the place itself, `<gate>.json` its words and light.
+各处布局相同，因为规则相同：路半宽 4.9 米，门在 x −5.2，巢穴在护墙外 x 2.2 / 7.3 / 12.4，外塔在 x 17。`tools/world/fort.py` 造共同的部分，`kit.py` 是石、木、植物和水，`places/<关门>.py` 是地方本身，`<关门>.json` 是它的描述和光。
 
 ```sh
-blender -b -P tools/world/place.py -- <gate> <raw> --draft          # a quick look
-blender -b -P tools/world/place.py -- <gate> <raw> --samples 64     # four states, colour and data
-python tools/world/paint.py <gate> <raw> <work> --out <out>         # paints over the render, writes the files above
+blender -b -P tools/world/place.py -- <关门> <raw> --draft          # 先看一眼
+blender -b -P tools/world/place.py -- <关门> <raw> --samples 64     # 四种城门状态、颜色和数据
+python tools/world/paint.py <关门> <raw> <work> --out <out>         # 在渲染上作画，写出上面的文件
 ```
 
-`paint.py` calls an image model through `$PAINTER` and an enlarger through `$ENLARGER` (FLUX.2 klein 4B and
-Real-ESRGAN were used). It paints in tiles over the render, so that every edge stays where the rules have it.
-Names in Blender carry meaning: `water…` flows, `water_fall…` falls, `tree`, `grass`, `reed`, `banner`, `tent` sway.
+`paint.py` 通过 `$PAINTER` 调用图像模型，通过 `$ENLARGER` 放大（用的是 FLUX.2 klein 4B 和 Real-ESRGAN）。它一块一块地画在渲染图上，每条边都留在规则要它在的地方。Blender 里的名字有含义：`water…` 流动，`water_fall…` 落下，`tree`、`grass`、`reed`、`banner`、`tent` 摇动。
 
-## Figures (`assets/figures/`)
+## 人物（`assets/figures/`）
 
-`<name>.fig` holds mesh, skeleton and moves, `<name>.mips.webp` the skin; its transparency is what glows by itself.
-All people share the moves of `human.clips`. Who looks and moves how is the table in `src/game/figures/cast.rs`.
+`<名字>.fig` 是网格、骨架和动作，`<名字>.mips.webp` 是皮肤，其中的透明度表示哪里自己发光。所有人形共用 `human.clips` 的动作（来自 Mesh2Motion，CC0）。谁长什么样、怎样动，都在 `src/game/figures/cast.rs` 的表里；换一身颜色的亲族用 `.kin(身体, 颜色)`。
 
-1. A picture of the figure (`FLUX.2 klein 4B`), made into a model (`TRELLIS.2`).
-2. People get a skeleton with weights, beasts one of their own; `tools/cast/props.py` builds the bolt thrower and the banner.
-3. `tools/cast/fig.py figure <name> <body.glb> assets/figures` packs it: `--glow colour:reach` marks what shines,
-   `--lift` brightens or darkens the skin, `--clips` takes the moves out of the file, `@seconds` is when a blow lands.
+1. 画一张人物图（FLUX.2 klein 4B），做成模型（TRELLIS.2）。
+2. `tools/cast/thin.py` 焊接并减面，不撕裂表皮。人形套上共同骨架；`tools/cast/beast.py` 按 `beasts.json` 里的关节给兽造骨架、权重和动作。
+3. `tools/cast/weapons.py` 用代码造出手里的武器，`props.py` 造弩炮和战旗。
+4. `tools/cast/fig.py figure` 打包。每个人物的选项写在 `tools/cast/pack.txt`：`--weapon 武器 手`、`--glow 颜色:范围` 标出发光处、`--grade 暗,中,亮` 给灰暗的皮肤换一套颜色、`--eyes` 点亮眼睛、`--clips` 带自己的动作，`@秒` 是命中的时刻。
 
-A horde figure has about 5 000 faces and a 512 px skin, heroes and lords 10 000 to 13 000 and 768 px. `src/game/figures`
-moves the bones on the processor and hands them to the shader in one texture, so that hundreds share a draw call.
+路上的敌人约 5 000 面、512 像素皮肤，指挥官和首领 10 000 到 13 000 面、768 像素。`src/game/figures` 在处理器上算骨骼，用一张纹理交给着色器，几百个人物共用很少的绘制调用。
 
-## Effects
+## 效果
 
-`src/game/fx` draws everything short-lived as quads in one mesh (`Mote`) and small solids in another (`Chip`). Bursts,
-splashes, smoke and fire are film sheets (`assets/fx/books.webp`, made by `tools/fx/books.py`). Recipes for a
-hit, a blast, a shock ring or a warning on the ground are in `fx/recipes.rs`; a warning always has the shape of the blow.
+`src/game/fx` 把短暂的东西画成一个网格里的四边形（`Mote`）和另一个网格里的小实体（`Chip`）。爆发、水花、烟和火是影片图集（`assets/fx/books.webp`，由 `tools/fx/books.py` 生成）。命中、爆炸、冲击环和地面警示的配方在 `fx/recipes.rs`；警示的形状永远等于攻击的形状。
 
-## Interface
+## 界面
 
-- `assets/ui/kit.webp` + `kit.json`: plates, buttons, bars and card frames, drawn by `tools/ui/kit.py`.
-- `assets/ui/tiles.mips.webp` + `tiles.json`: every picture on a card or button, one square tile each. What is on
-  them is in `tools/ui/tiles.json`; `tools/ui/tiles.py list` writes the prompts, `pack` puts the pictures on the sheet.
-- `assets/ui/portraits/<hero>.webp`, `assets/ui/places/<gate>.webp`: commanders and gates.
-- `assets/fonts/text.ttf`, `title.ttf`: cut down to the characters the game uses. Run `tools/ui/font.py` after
-  changing what the player reads; a test names the missing characters.
+- `assets/ui/kit.webp` + `kit.json`：底板、按钮、条和卡框，由 `tools/ui/kit.py` 画出。
+- `assets/ui/tiles.mips.webp` + `tiles.json`：卡牌和按钮上的每幅图，一格一幅。内容写在 `tools/ui/tiles.json`；`tools/ui/tiles.py list` 写出提示词，`pack` 把图放进图集。
+- `assets/ui/portraits/<指挥官>.webp`、`assets/ui/places/<关门>.mips.webp`：指挥官和关门。
+- `assets/fonts/text.ttf`、`title.ttf`：只含游戏用到的字。改了玩家看到的文字后运行 `tools/ui/font.py`，有测试会指出缺的字。
 
-## Looking at it
+## 看一看
 
 ```sh
-cargo run --bin viewer  -- out/ cast:stone_warden,rift_sapper 120 10            # figures, effects (`fx`, `warn`), `gate:2`
-cargo run --bin capture -- out/ 'size 844x390; touch; auto; wait 60; shot one'  # the real game, played by itself
+cargo run --bin viewer  -- out/ cast:stone_warden,rift_sapper 120 10            # 人物、效果（fx、warn）、gate:2
+cargo run --bin capture -- out/ 'size 844x390; touch; auto; wait 60; shot one'  # 真正的游戏，自己玩
 ```
 
-Both draw without a window. `capture` without arguments prints its words.
+两者都不需要窗口。`capture` 不带参数时打印它懂的词。

@@ -1,26 +1,23 @@
 Rogue Commander
 
-Launch rogue_commander. Keep the assets and third-party folders beside it.
-This Linux build targets Steam Linux Runtime 3 (sniper). It needs a compatible
-Vulkan graphics driver. It does not require Rust, Nix or a development checkout.
+Start rogue_commander. Keep the folders assets and third-party beside it.
+This Linux build targets Steam Linux Runtime 3 (sniper) and needs a graphics
+driver with Vulkan.
 
-Choose a chapter and a basic commander. Attacks and ultimate abilities fire
-automatically. Build your skills and bonds to withstand increasingly strong waves.
-The gate has limited health and rebuilds after falling. Your hero has three lives;
-losing the last life ends the expedition. Cleared chapters and permanent training
-carry over to later expeditions.
+Hold a gate for twenty-five minutes. Attacks, skills and ultimates happen by
+themselves; you walk, dodge, choose cards and decide which risks to take. The gate
+rebuilds itself four seconds after it falls. Your commander has three lives.
 
-Move: arrow keys. Dodge: Shift.
-Use the skill, equipment, bond and challenge buttons to inspect and grow your build.
-Settings offers English or Simplified Chinese, detailed or simple card descriptions,
-music and effect volume, and fullscreen. F11 switches fullscreen; Escape closes
-an open panel or pauses play. Return to chapters or quit through Settings.
-Leaving an unfinished expedition discards its current build and unspent resources.
+Walk: WASD or the arrow keys. Dodge: Space or Shift.
+G skills, F bonds, B market, E encounter, V recruitment, Q and R trials,
+C commander, H bonds, I equipment, T speed, P or Escape pause, F11 full screen.
+Touch and game controllers work as well. "How to play" in the settings tells the rest.
 
-Preferences and campaign progress are saved in your user configuration directory,
-under rogue-commander. They are separate from the installation folder. Keep the
-whole package together when moving it. Third-party credits and license texts are
-included in third-party and assets/licenses; the UI font's license is assets/fonts/OFL.txt.
+The settings hold the language (English or Simplified Chinese), the volumes and
+full screen. Leaving an unfinished expedition gives up what was gathered in it.
 
-This is a development release candidate. Full campaign balance and all supported
-hardware combinations are still being tested.
+Settings and progress are kept in your configuration folder under
+rogue-commander, apart from this folder.
+
+Sources and licences: third-party (Rust libraries), assets/fonts/OFL.txt (fonts),
+assets/audio/SOURCES.md (recordings).
