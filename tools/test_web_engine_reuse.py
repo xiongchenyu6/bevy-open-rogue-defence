@@ -211,6 +211,7 @@ class BuildWrapperTests(unittest.TestCase):
             (root / 'web/index.html').write_text('<html>original</html>')
             (root / 'web/sw.js').write_text('const MANIFEST = /* BUILD_MANIFEST */ null;')
             (root / 'assets/fonts/text.ttf').write_bytes(b'font')
+            (root / 'assets/fonts/title.ttf').write_bytes(b'font')
             (root / 'assets/fonts/OFL.txt').write_text('license')
             (root / 'assets/data/campaign.json').write_text('{"damage":1}')
             commands = {

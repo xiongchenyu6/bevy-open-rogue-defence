@@ -9,11 +9,20 @@ TOKEN = '/* BUILD_MANIFEST */ null'
 EXCLUDED = {'sw.js', 'asset-manifest.json', 'build.json', 'release-index.json', '.nojekyll'}
 
 
+# The gates in the order of the campaign: each has a battlefield of its own (`src/game/campaign.rs`).
+GATES = ('dawn_pass', 'tidal_causeway', 'ember_foundry', 'frozen_bridge', 'green_cloister', 'rift_citadel')
+# What the page and the menus read before an expedition begins (`menu_asset` in `src/game/demand_assets.rs`).
+MENU = ('assets/fonts/', 'assets/ui/kit.webp', 'assets/ui/tiles.mips.webp', 'assets/ui/places/', 'assets/data/')
+
+
 def resource_group(path: str):
-    if path.startswith(('THIRD_PARTY_NOTICES/', 'assets/licenses/')) or (path.startswith('assets/') and path.endswith(('.txt', '.md', '.json')) and not path.startswith('assets/data/')):
+    if path.startswith('THIRD_PARTY_NOTICES/') or (path.startswith('assets/') and path.endswith(('.txt', '.md', '.json')) and not path.startswith('assets/data/')):
         return 'optional'
-    if not path.startswith('assets/') or path.startswith(('assets/fonts/', 'assets/ui/icons/', 'assets/ui/controls/', 'assets/data/')):
+    if not path.startswith('assets/') or path.startswith(MENU):
         return 'core'
+    for number, gate in enumerate(GATES, 1):
+        if path.startswith(f'assets/places/{gate}/'):
+            return f'gate-{number}'
     return 'combat'
 
 

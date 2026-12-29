@@ -84,7 +84,7 @@ class RetentionTests(unittest.TestCase):
             template = root / 'sw.js'
             template.write_text(TOKEN)
             files = {'index.html': 'core', 'assets/data/campaign.json': 'core',
-                     'assets/ui/icons/fire.png': 'core', 'assets/models/boss.glb': 'combat',
+                     'assets/ui/kit.webp': 'core', 'assets/figures/stone_warden.fig': 'combat',
                      'assets/audio/shot.wav': 'combat', 'THIRD_PARTY_NOTICES/license.txt': 'optional'}
             for path in files:
                 target = root / path

@@ -5,7 +5,8 @@ project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$project_root"
 
 required_web_assets=(
-  "assets/fonts/rogue_commander_ui.ttf"
+  "assets/fonts/text.ttf"
+  "assets/fonts/title.ttf"
   "assets/fonts/OFL.txt"
 )
 

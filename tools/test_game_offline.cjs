@@ -23,7 +23,7 @@ const assert = require('node:assert/strict');
   };
   const ready = async page => {
     await page.locator('#start').click();
-    await page.waitForFunction(()=>document.body.classList.contains('playing'),null,{timeout:180000});
+    await page.waitForFunction(()=>document.querySelector('#loading').classList.contains('hidden'),null,{timeout:180000});
     await page.waitForTimeout(30000); // Software WebGL shader/font warm-up; screenshots must still be inspected.
   };
   try {

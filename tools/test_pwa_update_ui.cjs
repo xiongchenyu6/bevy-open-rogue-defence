@@ -21,10 +21,15 @@ async function main() {
     const directory = path.join(temporary, revision);
     await fs.cp(path.join(ROOT, 'web'), directory, {recursive: true});
     await fs.mkdir(path.join(directory, 'assets/fonts'), {recursive: true});
-    await fs.copyFile(path.join(ROOT, 'assets/fonts/text.ttf'), path.join(directory, 'assets/fonts/text.ttf'));
+    await fs.mkdir(path.join(directory, 'assets/ui/places'), {recursive: true});
+    for (const file of ['assets/fonts/text.ttf', 'assets/fonts/title.ttf', 'assets/ui/places/dawn_pass.webp']) await fs.copyFile(path.join(ROOT, file), path.join(directory, file));
     await fs.writeFile(path.join(directory, 'changed.txt'), revision);
     await fs.mkdir(path.join(directory, 'assets/models'), {recursive: true});
     await fs.writeFile(path.join(directory, 'assets/models/test.glb'), 'shared-combat-fixture');
+    for (const gate of ['dawn_pass', 'tidal_causeway', 'ember_foundry', 'frozen_bridge', 'green_cloister', 'rift_citadel']) {
+      await fs.mkdir(path.join(directory, 'assets/places', gate), {recursive: true});
+      await fs.writeFile(path.join(directory, 'assets/places', gate, 'plate.webp'), gate);
+    }
     await fs.mkdir(path.join(directory, 'THIRD_PARTY_NOTICES'), {recursive: true});
     await fs.writeFile(path.join(directory, 'THIRD_PARTY_NOTICES/test.txt'), 'optional-notice');
     await fs.writeFile(path.join(directory, 'rogue_commander.js'), `export default async function init(options) { if (!options?.module_or_path) throw Error('Missing prepared WASM'); window.fixtureEngineVersion = '${revision}'; }`);
@@ -81,7 +86,7 @@ async function main() {
     context = await launch();
     let page = await context.newPage(); observe(page);
     await page.goto(base);
-    await page.locator('#cache-status').filter({hasText: 'Save the launcher first'}).waitFor();
+    await page.locator('#cache-status').filter({hasText: 'Each gate is downloaded'}).waitFor();
     await page.locator('[data-language="zh-CN"]').click();
     assert.equal(await page.locator('#start').innerText(), '开始游戏');
     await page.locator('[data-language="en"]').click();
@@ -101,7 +106,7 @@ async function main() {
     await page.setViewportSize({width: 1280, height: 720});
     releaseDownload();
     pass('language switches before Start and during resource preparation without resetting loading state');
-    await page.waitForFunction(() => document.body.classList.contains('playing'));
+    await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v1');
     assert.equal(requests.filter(r => r.path === 'rogue_commander_bg.wasm.gz').length, 1);
     assert.equal(requests.filter(r => r.path === 'rogue_commander_bg.wasm').length, 0);
@@ -109,9 +114,9 @@ async function main() {
 
     requests.length = 0;
     await page.reload();
-    await page.locator('#cache-status').filter({hasText: 'Launcher saved'}).waitFor();
+    await page.locator('#cache-status').filter({hasText: 'Game saved'}).waitFor();
     await page.locator('#start').click();
-    await page.waitForFunction(() => document.body.classList.contains('playing'));
+    await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v1');
     assert.equal(requests.filter(r => r.path !== 'sw.js').length, 0, JSON.stringify(requests));
     pass('actual second Start initializes from saved resources with zero asset downloads');
@@ -155,9 +160,11 @@ async function main() {
 
     requests.length = 0;
     await page.evaluate(() => window.roguePrepareChapter(1));
+    await page.waitForFunction(() => document.querySelector('#downloads-dialog').open && !document.querySelector('#downloads-confirm').disabled);
+    await page.locator('#downloads-confirm').click();
     await page.waitForFunction(() => window.rogueChapterDownload.stage === 1 && window.rogueChapterDownload.status === 'ready');
-    assert.equal(requests.filter(r => r.path !== 'sw.js').length, 0);
-    pass('another chapter starts from the saved shared pack without another download prompt');
+    assert.deepEqual(requests.map(r => r.path).filter(file => file !== 'sw.js'), ['assets/places/tidal_causeway/plate.webp']);
+    pass('another gate downloads its own battlefield and nothing else');
 
     // Delay only the release transport to reproduce an in-flight return-to-menu
     // request crossing an immediate new chapter entry. The worker/RPC stay real.
@@ -170,9 +177,9 @@ async function main() {
       };
       window.restoreFixturePostMessage = () => { ServiceWorker.prototype.postMessage = original; };
       window.rogueReleaseChapter();
-      window.roguePrepareChapter(2);
+      window.roguePrepareChapter(0);
     });
-    await page.waitForFunction(() => window.rogueChapterDownload.stage === 2 && window.rogueChapterDownload.status === 'ready');
+    await page.waitForFunction(() => window.rogueChapterDownload.stage === 0 && window.rogueChapterDownload.status === 'ready');
     await page.evaluate(() => window.restoreFixturePostMessage());
     await page.evaluate(() => window.rogueOpenDownloads());
     await page.waitForFunction(() => !document.querySelector('#downloads-remove').disabled);
@@ -257,7 +264,7 @@ async function main() {
     await page.locator('#cache-later').click();
     await page.locator('#cache-update').waitFor({state: 'hidden'});
     await page.locator('#start').click();
-    await page.waitForFunction(() => document.body.classList.contains('playing'));
+    await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v1');
     pass('Later starts the old engine instead of silently upgrading');
 
@@ -269,9 +276,9 @@ async function main() {
     assert.match(await page.locator('#cache-status').textContent(), /new version/);
     pass('update offer survives a full browser restart and natural worker activation');
     await page.locator('#cache-update').click();
-    await page.waitForFunction(() => document.querySelector('#cache-status').textContent.includes('Launcher saved'));
+    await page.waitForFunction(() => document.querySelector('#cache-status').textContent.includes('Game saved'));
     await page.locator('#start').click();
-    await page.waitForFunction(() => document.body.classList.contains('playing'));
+    await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v2');
     pass('Download & update commits, reloads and starts the new engine');
 
@@ -285,7 +292,7 @@ async function main() {
     assert.match(await page.locator('#cache-update').textContent(), /Retry update/);
     await page.screenshot({path: path.join(OUTPUT, 'failed-update-old-version-available.png')});
     await page.locator('#start').click();
-    await page.waitForFunction(() => document.body.classList.contains('playing'));
+    await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v2');
     pass('failed update shows retry while keeping Start available for previous engine');
 
@@ -309,7 +316,7 @@ async function main() {
     let migrations = 0;
     page.on('request', request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) migrations++; });
     await page.locator('#start').click();
-    await page.waitForFunction(() => document.body.classList.contains('playing'), null, {timeout: 45000});
+    await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'), null, {timeout: 45000});
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v1');
     assert.equal(migrations, 1, `Unexpected migration reload count: ${migrations}`);
     assert.equal(await page.evaluate(() => sessionStorage.getItem('rogue-cache-resume-start')), null);
@@ -336,13 +343,13 @@ async function main() {
       };
     });
     await page.goto(base);
-    await page.locator('#cache-status').filter({hasText:'Save the launcher first'}).waitFor();
+    await page.locator('#cache-status').filter({hasText:'Each gate is downloaded'}).waitFor();
     requests.length = 0;
     await page.evaluate(async () => { await navigator.serviceWorker.ready; });
     await page.waitForTimeout(100);
     await page.evaluate(() => { window.forceActivationRace = true; });
     await page.locator('#start').click();
-    await page.waitForFunction(() => document.body.classList.contains('playing'));
+    await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.ok(requests.some(r => r.path === 'changed.txt'), 'Activation must not skip core preparation');
     pass('worker activating during its STATUS reply retains the inspected reference and prepares core');
     await context.close();
@@ -351,7 +358,7 @@ async function main() {
     page = await context.newPage(); observe(page);
     await page.goto(base);
     await page.locator('#start').click();
-    await page.waitForFunction(() => document.body.classList.contains('playing'));
+    await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     await page.evaluate(() => window.roguePrepareChapter(0));
     await page.waitForFunction(() => !document.querySelector('#downloads-confirm').disabled);
     await page.locator('#downloads-confirm').click();
@@ -378,9 +385,9 @@ async function main() {
     await page.screenshot({path:path.join(OUTPUT,'live-update-ready-after-expedition.png')});
     await page.locator('#downloads-update-apply').click();
     await page.locator('#start').waitFor({state:'visible'});
-    await page.locator('#cache-status').filter({hasText:'Launcher saved'}).waitFor();
+    await page.locator('#cache-status').filter({hasText:'Game saved'}).waitFor();
     await page.locator('#start').click();
-    await page.waitForFunction(() => document.body.classList.contains('playing'));
+    await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v2');
     assert.equal(requests.filter(r => r.path === 'rogue_commander_bg.wasm.gz').length, 0, 'unchanged WASM must be reused');
     pass('settings update after returning to chapters activates new engine and reuses unchanged WASM');
@@ -403,7 +410,7 @@ async function main() {
     assert.equal(await page.locator('#start').isEnabled(), true);
     await page.locator('#cache-later').click();
     await page.locator('#start').click();
-    await page.waitForFunction(() => document.body.classList.contains('playing'));
+    await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v2');
     pass('quick Start racing delayed initial STATUS offers waiting update before loading engine; explicit Later starts installed version');
     assert.deepEqual(errors, []);

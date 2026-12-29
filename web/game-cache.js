@@ -28,8 +28,8 @@ const copy = {
   en: {
     notice: 'New version available. Open Settings → Downloads & offline play to update after your expedition.',
     checking: 'Checking saved game resources…',
-    first: 'Save the launcher first. Expedition resources download when you choose a chapter.',
-    ready: 'Launcher saved · Chapters download only when needed',
+    first: 'Each gate is downloaded the first time you march to it.',
+    ready: 'Game saved. New gates are downloaded on the first march.',
     available: () => total === 0 ? 'Update saved · Ready to switch versions' : `A new version is available · ${total < 104858 ? "< 0.1" : mb(total)} MB to download`,
     progress: () => `Saving game resources · ${mb(amount)} / ${mb(total)} MB`,
     switching: 'Update ready. Restarting…',
@@ -41,8 +41,8 @@ const copy = {
   'zh-CN': {
     notice: '发现新版本。远征结束后，可在设置 → 下载与离线游玩中更新。',
     checking: '正在检查已保存的游戏资源…',
-    first: '先保存启动资源，选择章节时再下载战斗内容。',
-    ready: '启动资源已保存 · 章节内容按需下载',
+    first: '每座城关在首次出征时下载。',
+    ready: '游戏已保存，新的城关在首次出征时下载。',
     available: () => total === 0 ? '新版本已保存 · 可直接更新' : `发现新版本 · 需下载 ${total < 104858 ? "小于 0.1" : mb(total)} MB`,
     progress: () => `正在保存游戏资源 · ${mb(amount)} / ${mb(total)} MB`,
     switching: '更新已就绪，正在重新启动…',

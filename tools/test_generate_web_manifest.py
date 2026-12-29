@@ -1,8 +1,11 @@
 import hashlib
+import re
 import tempfile
 import unittest
 from pathlib import Path
-from generate_web_manifest import generate, TOKEN
+from generate_web_manifest import GATES, MENU, TOKEN, generate, resource_group
+
+GAME = Path(__file__).resolve().parents[1] / 'src/game'
 
 
 class ManifestTests(unittest.TestCase):
@@ -38,6 +41,21 @@ class ManifestTests(unittest.TestCase):
             metadata_only = generate(root, 'other-revision', template)
             self.assertEqual(changed['version'], metadata_only['version'])
             self.assertNotEqual(changed['revision'], metadata_only['revision'])
+
+    def test_menu_shared_pack_and_every_gate_are_groups_of_their_own(self):
+        for path in ('index.html', 'assets/fonts/text.ttf', 'assets/ui/kit.webp', 'assets/ui/places/dawn_pass.webp', 'assets/data/campaign.json'):
+            self.assertEqual(resource_group(path), 'core', path)
+        for path in ('assets/figures/stone_warden.fig', 'assets/ui/portraits/stone_warden.webp', 'assets/audio/shot.wav', 'assets/shaders/plate.wgsl'):
+            self.assertEqual(resource_group(path), 'combat', path)
+        self.assertEqual(resource_group('assets/places/dawn_pass/plate.mips.webp'), 'gate-1')
+        self.assertEqual(resource_group('assets/places/rift_citadel/height.webp'), 'gate-6')
+        self.assertEqual(resource_group('assets/places/dawn_pass/place.json'), 'optional')
+
+    def test_page_and_game_speak_of_the_same_files(self):
+        campaign = (GAME / 'campaign.rs').read_text()
+        self.assertEqual(tuple(re.findall(r'"([a-z_]+)"', campaign.split('PLACES: [')[1].split('= [')[1].split(']')[0])), GATES)
+        listed = (GAME / 'demand_assets.rs').read_text().split('fn menu_asset')[1].split('[')[1].split(']')[0]
+        self.assertEqual([name.removeprefix('assets/').rstrip('/') for name in MENU], re.findall(r'"([^"]+)"', listed))
 
     def test_missing_entrypoint_and_invalid_template_fail(self):
         with tempfile.TemporaryDirectory() as directory:
