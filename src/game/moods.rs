@@ -1,15 +1,17 @@
-//! What the rules did to somebody, seen on his body: ice holds him, he burns, he staggers, a line
-//! of colour around him says that he is more than one of the horde. Nothing here changes a rule.
+//! What the rules did to somebody, seen on his body: ice holds him, he burns, he staggers, a small
+//! shield over his head says that he is more than one of the horde. Nothing here changes a rule.
 use super::{
     BossEnemy, ChallengeKind, EliteAffix, Enemy, GameSession, Hero, HeroVitals, TrialEnemy,
     archive::ArchiveEcho,
     bonds::DamageElement,
     combat::EliteAffixKind,
+    encounter_bosses::EncounterBoss,
     figures::{Animate, Figure},
-    fx::{Chip, Film, Mote, Painter, Shape, Show, Solid, colour_of},
+    fx::{Chip, Crest, Mote, Painter, Shape, Show, Solid, colour_of},
     skills::{SkillRuntime, infection::Infection},
+    stage::{RIGHT, UP},
 };
-use bevy::prelude::*;
+use bevy::{platform::collections::HashMap, prelude::*};
 use std::f32::consts::TAU;
 
 const ICE: Vec3 = Vec3::new(0.62, 0.86, 1.0);
@@ -20,8 +22,7 @@ const STEEL: Vec3 = Vec3::new(0.45, 0.66, 1.0);
 const GOLD: Vec3 = Vec3::new(1.0, 0.70, 0.20);
 /// Who was sent by the tower, and the echo of a hero of old.
 const VIOLET: Vec3 = Vec3::new(0.66, 0.32, 1.0);
-/// Whoever leads the enemy.
-const DOOM: Vec3 = Vec3::new(1.0, 0.22, 0.04);
+const LIFE: Vec3 = Vec3::new(0.86, 0.10, 0.06);
 
 /// What holds somebody at the moment.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -53,7 +54,7 @@ impl Plight {
         if self.frozen {
             ICE.extend(0.62)
         } else if self.infected {
-            PLAGUE.extend(0.28)
+            PLAGUE.extend(0.40)
         } else if self.slowed {
             ICE.extend(0.26)
         } else if self.burning {
@@ -77,42 +78,38 @@ impl Plight {
     }
 }
 
-/// The ink around everybody of the horde has blood in it.
-const HOSTILE: Vec4 = Vec4::new(0.34, 0.03, 0.015, 0.55);
+/// The line around the hero, and nobody else has one like it.
+pub(crate) const CREAM: Vec3 = Vec3::new(1.0, 0.94, 0.80);
 
-/// The line of colour around a foe, and how much of it.
-fn rank(
+/// The little shield over the head of somebody who is more than one of the horde: its sign says
+/// what he does, its colour whose he is.
+fn crest(
     affix: Option<&EliteAffix>,
     elite: bool,
-    boss: bool,
     trial: Option<ChallengeKind>,
     echo: bool,
-    beat: f32,
-) -> Vec4 {
-    if boss {
-        return DOOM.extend(0.55 + 0.15 * beat);
-    }
+) -> Option<(Crest, Vec3)> {
     match trial {
-        Some(ChallengeKind::Gold) => return GOLD.extend(0.8),
-        Some(ChallengeKind::Tower) => return VIOLET.extend(0.7),
+        Some(ChallengeKind::Gold) => return Some((Crest::Bars, GOLD)),
+        Some(ChallengeKind::Tower) => return Some((Crest::Up, VIOLET)),
         None => {}
     }
     if echo {
-        return VIOLET.extend(0.8);
+        return Some((Crest::Ring, VIOLET));
     }
     let Some(affix) = affix else {
-        return if elite { GOLD.extend(0.6) } else { HOSTILE };
+        return elite.then_some((Crest::Up, GOLD));
     };
-    match affix.kind() {
-        EliteAffixKind::Frenzy => Vec3::new(1.0, 0.10, 0.10).extend(0.75),
-        EliteAffixKind::Bulwark => STEEL.extend(if affix.shield_active() { 0.95 } else { 0.55 }),
-        EliteAffixKind::Volatile => Vec3::new(1.0, 0.45, 0.05).extend(0.5 + 0.4 * beat),
-        EliteAffixKind::Regeneration => Vec3::new(0.28, 1.0, 0.34).extend(0.6),
-        EliteAffixKind::Commander => GOLD.extend(0.85),
-        EliteAffixKind::YellowSign => Vec3::new(1.0, 0.95, 0.15).extend(0.7),
-        EliteAffixKind::Brood => Vec3::new(0.85, 0.25, 0.75).extend(0.65),
-        EliteAffixKind::Siege => Vec3::new(1.0, 0.82, 0.62).extend(0.65),
-    }
+    Some(match affix.kind() {
+        EliteAffixKind::Frenzy => (Crest::Up, Vec3::new(1.0, 0.10, 0.10)),
+        EliteAffixKind::Bulwark => (Crest::Ring, STEEL),
+        EliteAffixKind::Volatile => (Crest::Burst, Vec3::new(1.0, 0.42, 0.05)),
+        EliteAffixKind::Regeneration => (Crest::Cross, Vec3::new(0.24, 0.90, 0.30)),
+        EliteAffixKind::Commander => (Crest::Bars, Vec3::new(1.0, 0.94, 0.80)),
+        EliteAffixKind::YellowSign => (Crest::Burst, Vec3::new(1.0, 0.92, 0.15)),
+        EliteAffixKind::Brood => (Crest::Bars, Vec3::new(0.85, 0.25, 0.75)),
+        EliteAffixKind::Siege => (Crest::Down, Vec3::new(1.0, 0.62, 0.30)),
+    })
 }
 
 fn foes_wear(
@@ -125,15 +122,12 @@ fn foes_wear(
         Has<Infection>,
         Option<&EliteAffix>,
         Has<BossEnemy>,
-        Option<&TrialEnemy>,
         Has<ArchiveEcho>,
     )>,
 ) {
     let beat = (session.elapsed * 5.0).sin() * 0.5 + 0.5;
-    for (entity, enemy, mut figure, infected, affix, boss, trial, echo) in &mut foes {
+    for (entity, enemy, mut figure, infected, affix, boss, echo) in &mut foes {
         Plight::of(&runtime, entity, infected).wear(&mut figure);
-        let trial = trial.map(|trial| trial.kind);
-        figure.edge = rank(affix, enemy.elite, boss, trial, echo, beat);
         figure.ghost = if echo { 0.3 } else { 0.0 };
         figure.glow = match affix {
             // it is about to burst
@@ -161,31 +155,114 @@ fn hero_wears(
     // he is easy to find in any crowd, and he shines while nothing can hurt him
     let safe = vitals.invulnerable_remaining > 0.0;
     let beat = (session.elapsed * 14.0).sin() * 0.5 + 0.5;
-    let colour = super::hero::colour(vitals.kind);
-    figure.edge = colour.extend(if safe { 0.6 + 0.4 * beat } else { 0.45 });
+    let bright = if safe { 1.0 + 0.9 * beat } else { 1.0 };
+    figure.edge = (CREAM * bright).extend(0.92);
+}
+
+/// A light goes with the hero wherever he is, and smoke gets out of the way of him and of whoever
+/// leads the enemy.
+fn stand_out(
+    mut painter: Painter,
+    vitals: Res<HeroVitals>,
+    heroes: Query<(&Transform, &Figure), With<Hero>>,
+    leaders: Query<
+        (&Transform, &Figure),
+        (With<Enemy>, Or<(With<BossEnemy>, With<EncounterBoss>)>),
+    >,
+) {
+    if vitals.alive
+        && let Ok((at, figure)) = heroes.single()
+        && !figure.fallen()
+    {
+        let at = at.translation;
+        painter.make_room(at + Vec3::Y * figure.tall * 0.5, figure.tall * 0.72);
+        let fx = &mut painter.fx;
+        fx.show(
+            Mote::flat(Shape::Glow, at, 1.5)
+                .colour(CREAM * 0.55)
+                .cover(0.2)
+                .alpha(0.75)
+                .how([0.35, 0.0, 0.0, 0.0]),
+        );
+        fx.show(
+            Mote::flat(Shape::Ring, at, 0.92)
+                .colour(CREAM * 1.6)
+                .cover(0.8)
+                .how([0.90, 0.0, 0.0, 1.0]),
+        );
+    }
+    for (at, figure) in &leaders {
+        painter.make_room(
+            at.translation + Vec3::Y * figure.tall * 0.5,
+            figure.tall * 0.62,
+        );
+    }
+}
+
+/// What somebody has left, over his head, beside his little shield.
+fn badge(painter: &mut Painter, head: Vec3, left: f32, before: f32, crest: Option<(Crest, Vec3)>) {
+    const HALF: Vec2 = Vec2::new(0.62, 0.085);
+    let fx = &mut painter.fx;
+    let aside = if crest.is_some() { 0.16 } else { 0.0 };
+    let (wide, high) = (RIGHT * HALF.x, UP * HALF.y);
+    fx.show(
+        Mote::plane(Shape::Bar, head + RIGHT * aside, wide, high)
+            .colour(LIFE)
+            .cover(1.0)
+            .how([left, before, 0.0, 0.0])
+            .front(4.0),
+    );
+    if let Some((sign, colour)) = crest {
+        fx.show(
+            Mote::new(Shape::Crest, head + RIGHT * (aside - HALF.x - 0.10), 0.27)
+                .colour(colour)
+                .cover(1.0)
+                .how([sign as u32 as f32, 0.0, 0.0, 0.0])
+                .front(4.1),
+        );
+    }
 }
 
 /// The things that hang on them.
+#[expect(clippy::type_complexity, reason = "everything that can hang on a foe")]
 fn show(
     mut painter: Painter,
     runtime: Res<SkillRuntime>,
     vitals: Res<HeroVitals>,
-    foes: Query<
-        (
-            Entity,
-            &Transform,
-            &Figure,
-            Has<Infection>,
-            Option<&EliteAffix>,
-        ),
-        With<Enemy>,
-    >,
+    foes: Query<(
+        Entity,
+        &Transform,
+        &Figure,
+        &Enemy,
+        Has<Infection>,
+        Option<&EliteAffix>,
+        Option<&TrialEnemy>,
+        (Has<ArchiveEcho>, Has<BossEnemy>, Has<EncounterBoss>),
+    )>,
     heroes: Query<(&Transform, &Figure), With<Hero>>,
+    mut wounds: Local<HashMap<Entity, f32>>,
 ) {
     let clock = painter.clock();
-    for (entity, at, figure, infected, affix) in &foes {
+    let heals = 1.0 - (-painter.dt() * 5.0).exp();
+    wounds.retain(|entity, _| foes.contains(*entity));
+    for (entity, at, figure, enemy, infected, affix, trial, (echo, boss, lord)) in &foes {
         let plight = Plight::of(&runtime, entity, infected);
         let (at, tall) = (at.translation.with_y(0.0), figure.tall);
+        let crest = crest(affix, enemy.elite, trial.map(|trial| trial.kind), echo);
+        // the life of a boss is written at the top of the picture
+        if (crest.is_some() || lord) && !boss {
+            let left = (enemy.hp / enemy.max_hp.max(1.0)).clamp(0.0, 1.0);
+            let before = wounds.entry(entity).or_insert(left);
+            *before = before.lerp(left, heals).max(left);
+            let before = *before;
+            badge(
+                &mut painter,
+                at + Vec3::Y * (tall * 1.05 + 0.35),
+                left,
+                before,
+                crest,
+            );
+        }
         if plight != Plight::default() {
             hang(&mut painter, plight, at, tall);
         }
@@ -242,13 +319,15 @@ fn hang(painter: &mut Painter, plight: Plight, at: Vec3, tall: f32) {
         let size = 0.36 * tall;
         painter.fx.flame(at + up + aside, size, FLAME, 0.42);
     }
-    if plight.infected && painter.now_and_then(3.5) {
-        let up = Vec3::Y * tall * painter.fx.between(0.2, 0.7);
+    if plight.infected && painter.now_and_then(5.0) {
+        let up = Vec3::Y * tall * painter.fx.between(0.3, 0.8);
+        let aside = painter.fx.anywhere().with_y(0.0) * 0.2 * tall;
         painter.fx.add(
-            Mote::film(Film::Wisp, at + up, 0.5 * tall, 0.9)
+            Mote::new(Shape::Glow, at + up + aside, 0.09)
                 .colour(PLAGUE)
-                .alpha(0.7)
-                .fade(0.15, 0.5),
+                .cover(0.9)
+                .weight(7.0)
+                .life(0.45),
         );
     }
     if plight.wet && painter.now_and_then(4.0) {
@@ -295,7 +374,7 @@ fn stars(painter: &mut Painter, at: Vec3, tall: f32) {
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_systems(PostUpdate, (foes_wear, hero_wears).before(Animate))
-        .add_systems(PostUpdate, show.in_set(Show));
+        .add_systems(PostUpdate, (stand_out, show).in_set(Show));
 }
 
 #[cfg(test)]
@@ -329,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn everybody_who_is_not_one_of_many_has_a_line_of_his_own() {
+    fn everybody_who_is_not_one_of_many_wears_a_shield_of_his_own() {
         let kinds = [
             EliteAffixKind::Frenzy,
             EliteAffixKind::Bulwark,
@@ -340,15 +419,19 @@ mod tests {
             EliteAffixKind::Brood,
             EliteAffixKind::Siege,
         ];
-        let lines: Vec<_> = kinds
-            .map(|kind| rank(Some(&EliteAffix::new(kind)), true, false, None, false, 0.5))
-            .to_vec();
-        for (i, a) in lines.iter().enumerate() {
-            assert!(a.w > 0.4);
-            for b in &lines[..i] {
-                assert!(a.truncate().distance(b.truncate()) > 0.15, "{a} and {b}");
+        let worn: Vec<_> = kinds
+            .iter()
+            .filter_map(|kind| crest(Some(&EliteAffix::new(*kind)), true, None, false))
+            .collect();
+        assert_eq!(worn.len(), kinds.len());
+        for (i, (sign, colour)) in worn.iter().enumerate() {
+            for (other, tone) in &worn[..i] {
+                assert!(
+                    sign != other || colour.distance(*tone) > 0.3,
+                    "{sign:?} {colour} and {tone}"
+                );
             }
         }
-        assert_eq!(rank(None, false, false, None, false, 0.5), HOSTILE);
+        assert_eq!(crest(None, false, None, false), None, "one of many");
     }
 }

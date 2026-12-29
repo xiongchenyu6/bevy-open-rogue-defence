@@ -275,7 +275,6 @@ fn meteor(painter: &mut Painter, place: Vec3, radius: f32, left: f32) {
         painter.fx.flame(at + aside, size * 1.3, colour, 0.36);
     }
     let fx = &mut painter.fx;
-    // our own signs are drawn in gold: they are no danger for the hero
     fx.show(
         Mote::flat(Shape::Rune, place, radius)
             .colour(GOLD)
@@ -292,8 +291,8 @@ fn meteor(painter: &mut Painter, place: Vec3, radius: f32, left: f32) {
     );
     let mut stone = Chip::new(Solid::Stone, at, size);
     stone.turn = Quat::from_euler(EulerRot::XYZ, clock * 7.0, 0.6, clock * 4.0);
-    stone.colour = Vec3::new(0.55, 0.20, 0.08);
-    stone.glow = 0.9;
+    stone.colour = BASALT * 0.45;
+    stone.glow = 2.6;
     fx.show_chip(stone);
     let tail = from.normalize();
     for (long, wide, tone) in [
@@ -486,7 +485,7 @@ fn blades_circle(
         let out = (blade.translation - centre).with_y(0.0);
         let along = out.cross(Vec3::Y);
         let mut edge = Chip::new(Solid::Shard, centre + out, 1.0).flying(along);
-        edge.size = Vec3::new(0.20, 0.10, 1.0) * size;
+        edge.size = Vec3::new(0.30, 0.12, 1.5) * size;
         edge.colour = STEEL;
         edge.glow = 0.5;
         fx.show_chip(edge);
@@ -497,7 +496,7 @@ fn blades_circle(
             Mote::plane(Shape::Ring, centre, Vec3::X * r, Vec3::NEG_Z * r)
                 .colour(STEEL)
                 .cover(0.5)
-                .alpha(0.8)
+                .alpha(0.34)
                 .how([1.0 - 0.32 * size / r, 0.0, turn, 0.13]),
         );
     }

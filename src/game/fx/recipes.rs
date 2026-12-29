@@ -268,7 +268,7 @@ impl Fx {
         let ground = at.with_y(0.0);
         self.sound(Cue::blast(element), ground);
         self.shock(ground, radius, colour);
-        self.flash(ground + Vec3::Y * 0.6, Vec3::Y, radius * 0.9, colour, 0.3);
+        self.flash(ground + Vec3::Y * 0.6, Vec3::Y, radius * 0.7, colour, 0.3);
         self.sparks(
             ground + Vec3::Y * 0.5,
             Vec3::Y * 0.8,
@@ -280,15 +280,17 @@ impl Fx {
         let mirror = if start < PI { -1.0 } else { 1.0 };
         match element {
             DamageElement::Flame | DamageElement::Physical | DamageElement::Pure => {
-                if element != DamageElement::Physical {
+                if element == DamageElement::Physical {
+                    self.rubble(ground, Vec3::Y, 7, 0.24, STONE);
+                } else if self.catches_fire(ground) {
+                    // the ball of fire goes out before it is a ball of soot
                     self.add(
-                        Mote::film(Film::Burst, ground, radius * 0.72, 0.85)
+                        Mote::film(Film::Burst, ground, radius * 0.42, 0.42)
                             .stretched(mirror, 1.0)
                             .colour(colour)
-                            .fade(0.0, 0.3),
+                            .change([0.62, 0.0, 0.0, 0.0])
+                            .fade(0.0, 0.45),
                     );
-                } else {
-                    self.rubble(ground, Vec3::Y, 7, 0.24, STONE);
                 }
                 self.ring_of_dust(ground, radius * 1.15, DUST);
             }
@@ -319,11 +321,11 @@ impl Fx {
     pub fn ring_of_dust(&mut self, at: Vec3, radius: f32, colour: Vec3) {
         let mirror = if self.unit() < 0.5 { -1.0 } else { 1.0 };
         self.add(
-            Mote::film(Film::Slam, at, radius * 0.42, 0.8)
+            Mote::film(Film::Slam, at, radius * 0.42, 0.6)
                 .stretched(mirror, 1.0)
                 .colour(colour)
-                .alpha(0.9)
-                .fade(0.0, 0.5),
+                .alpha(0.34)
+                .fade(0.0, 0.6),
         );
     }
 
@@ -432,24 +434,16 @@ impl Fx {
         // the plane leans towards the viewer, or it would be a mere line
         let lean = Quat::from_axis_angle(along, 0.35 * turns.signum());
         let left = lean * Vec3::Y.cross(along);
-        let half = turns.abs() * 0.5;
-        let from = 1.0 - half;
-        let seed = self.unit() * 0.2;
+        let from = 1.0 - turns.abs() * 0.5;
+        let seed = self.unit();
         self.add(
-            Mote::plane(
-                Shape::Ring,
-                at,
-                along * reach,
-                left * reach * turns.signum(),
-            )
-            .colour(colour)
-            .cover(0.75)
-            .how([0.34, -0.1 + seed, from, turns.abs()])
-            .change([0.42, 0.75, 0.0, 0.0])
-            .life(life)
-            .grow(1.12)
-            .fade(0.0, 0.3)
-            .front(0.8),
+            Mote::plane(Shape::Cut, at, along * reach, left * reach * turns.signum())
+                .colour(colour)
+                .cover(0.6)
+                .how([0.55, seed, from, turns.abs()])
+                .life(life)
+                .fade(0.0, 0.2)
+                .front(0.8),
         );
     }
 
@@ -519,8 +513,8 @@ impl Fx {
             Mote::flat(Shape::Danger, at, radius)
                 .colour(Vec3::ONE)
                 .cover(1.0)
-                .alpha(0.55 * left)
-                .how([1.0, 0.03, 0.0, 0.0]),
+                .alpha(0.6 * left)
+                .how([1.0, 0.0, 0.0, 0.0]),
         );
         if self.unit() > dt * radius * 7.0 {
             return;
@@ -549,23 +543,24 @@ impl Fx {
         }
     }
 
-    /// The front of a wave that rolls along: a row of crests, foam behind it.
+    /// The front of a wave that rolls along: a wall of water that leans forward, its back behind it.
     pub fn surge(&mut self, front: Vec3, along: Vec3, half_width: f32, colour: Vec3, clock: f32) {
+        const HIGH: f32 = 1.7;
         let front = front.with_y(0.0);
-        let across = Vec3::Y.cross(along).normalize_or(Vec3::Z);
-        let crests = (half_width * 2.0 / 0.62).ceil().max(2.0) as usize;
-        for i in 0..crests {
-            let aside = (i as f32 + 0.5) / crests as f32 * 2.0 - 1.0;
-            let sway = (clock * 11.0 + i as f32 * 2.4).sin();
-            let mirror = if i % 2 == 0 { 1.0 } else { -1.0 };
-            // the middle runs a little ahead
-            let at = front + across * aside * half_width - along * aside * aside * 0.5;
-            let mut crest = Mote::film(Film::Splash, at, 0.72 + 0.08 * sway, 1.0)
-                .stretched(mirror, 1.15)
-                .colour(colour);
-            crest.how.x = 0.36 + 0.07 * sway;
-            crest.change = Vec4::ZERO;
-            self.show(crest);
+        let across = Vec3::Y.cross(along).normalize_or(Vec3::Z) * half_width;
+        let crest = front + along * 0.35 + Vec3::Y * HIGH;
+        for (back, foot, tone) in [(1.0, front - along * 2.6, 0.9), (0.0, front, 1.0)] {
+            self.show(
+                Mote::plane(
+                    Shape::Wave,
+                    (foot + crest) * 0.5,
+                    across,
+                    (crest - foot) * 0.5,
+                )
+                .colour(colour * tone)
+                .cover(1.0)
+                .how([back, clock, front.z * 0.7, 0.0]),
+            );
         }
     }
 
@@ -581,12 +576,12 @@ impl Fx {
         }
     }
 
-    /// Red ground: here it will hurt, when the filling reaches the rim.
+    /// Bloody ground: here it will hurt, when the filling reaches the rim.
     pub fn warn(&mut self, at: Vec3, radius: f32, filled: f32) {
         self.show(warning(
             Mote::flat(Shape::Danger, at.with_y(0.0), radius),
             filled,
-            radius,
+            1.0,
         ));
     }
 
@@ -595,9 +590,7 @@ impl Fx {
         let left = Vec3::Y.cross(along).normalize_or(Vec3::Z) * half_width;
         let mut mote = Mote::flat(Shape::Strip, from.with_y(0.0) + along, 1.0);
         (mote.wide, mote.high) = (along, left);
-        let mut mote = warning(mote, filled, half_width);
-        mote.how.y = along.length() / half_width;
-        self.show(mote);
+        self.show(warning(mote, filled, along.length() / half_width));
     }
 
     pub fn warn_cone(&mut self, from: Vec3, along: Vec3, reach: f32, half_angle: f32, filled: f32) {
@@ -606,16 +599,14 @@ impl Fx {
         let left = Vec3::Y.cross(along).normalize_or(Vec3::Z) * half_width;
         let mut mote = Mote::flat(Shape::Cone, from.with_y(0.0) + along, 1.0);
         (mote.wide, mote.high) = (along, left);
-        let mut mote = warning(mote, filled, reach);
-        mote.how.y = half_angle;
-        self.show(mote);
+        self.show(warning(mote, filled, half_angle));
     }
 }
 
-fn warning(mote: Mote, filled: f32, size: f32) -> Mote {
+fn warning(mote: Mote, filled: f32, form: f32) -> Mote {
     let flash = ((filled - 0.9) / 0.1).clamp(0.0, 1.0) * 0.5;
     mote.colour(Vec3::ONE)
         .cover(1.0)
         .alpha((filled * 8.0).clamp(0.35, 1.0))
-        .how([filled, (0.10 / size).min(0.2), flash, 0.0])
+        .how([filled, form, flash, 0.0])
 }

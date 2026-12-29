@@ -10,16 +10,17 @@ mod rows;
 pub use act::{Figure, yaw_of};
 pub use rows::Rows;
 
-use super::{asset_readiness::Needed, resources::GameSession};
+use super::{asset_readiness::Needed, resources::GameSession, stage::Stage};
 use bevy::{
-    camera::primitives::Aabb,
+    camera::{primitives::Aabb, visibility::NoFrustumCulling},
+    light::NotShadowCaster,
     math::Affine3A,
     mesh::{MeshTag, MeshVertexBufferLayoutRef},
     pbr::{MaterialPipeline, MaterialPipelineKey},
     platform::collections::HashMap,
     prelude::*,
     render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+        AsBindGroup, CompareFunction, RenderPipelineDescriptor, SpecializedMeshPipelineError,
     },
     shader::ShaderRef,
 };
@@ -64,14 +65,114 @@ impl Material for FigureMaterial {
         layout: &MeshVertexBufferLayoutRef,
         _: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        descriptor.vertex.buffers = vec![layout.0.get_layout(&[
-            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            NORMAL.at_shader_location(1),
-            UV.at_shader_location(2),
-            JOINTS.at_shader_location(3),
-            WEIGHTS.at_shader_location(4),
-        ])?];
-        Ok(())
+        lay_out(descriptor, layout)
+    }
+}
+
+fn lay_out(
+    descriptor: &mut RenderPipelineDescriptor,
+    layout: &MeshVertexBufferLayoutRef,
+) -> Result<(), SpecializedMeshPipelineError> {
+    descriptor.vertex.buffers = vec![layout.0.get_layout(&[
+        Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+        NORMAL.at_shader_location(1),
+        UV.at_shader_location(2),
+        JOINTS.at_shader_location(3),
+        WEIGHTS.at_shader_location(4),
+    ])?];
+    Ok(())
+}
+
+/// Draws a body only where something hides it.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+struct VeilMaterial {
+    #[texture(
+        0,
+        sample_type = "float",
+        filterable = false,
+        visibility(vertex, fragment)
+    )]
+    rows: Handle<Image>,
+}
+
+impl Material for VeilMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/figure_veil.wgsl".into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        "shaders/figure_veil.wgsl".into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+    /// After everything else.
+    fn depth_bias(&self) -> f32 {
+        100.0
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn specialize(
+        _: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(depth) = &mut descriptor.depth_stencil {
+            depth.depth_compare = Some(CompareFunction::Less);
+        }
+        lay_out(descriptor, layout)
+    }
+}
+
+/// It shines through whatever stands in front of it.
+#[derive(Component)]
+pub struct NeverLost;
+
+#[derive(Component)]
+struct Veil;
+
+fn weave(mut commands: Commands, mut veils: ResMut<Assets<VeilMaterial>>, rows: Res<Rows>) {
+    commands.spawn((
+        Name::new("Shape of the hero behind walls"),
+        Veil,
+        Mesh3d::default(),
+        MeshMaterial3d(veils.add(VeilMaterial { rows: rows.image() })),
+        MeshTag(0),
+        Visibility::Hidden,
+        NoFrustumCulling,
+        NotShadowCaster,
+    ));
+}
+
+type Wearer = (With<NeverLost>, Without<Veil>);
+
+/// The veil has the body and the row of whoever wears it.
+fn veil(
+    wearers: Query<(&Figure, &Mesh3d, &MeshTag, &InheritedVisibility), Wearer>,
+    mut veils: Query<(&mut Mesh3d, &mut MeshTag, &mut Visibility), With<Veil>>,
+) {
+    let Ok((mut mesh, mut tag, mut seen)) = veils.single_mut() else {
+        return;
+    };
+    let wearer = wearers
+        .single()
+        .ok()
+        .filter(|(figure, _, _, seen)| seen.get() && !figure.fallen());
+    seen.set_if_neq(match wearer {
+        Some(_) => Visibility::Visible,
+        None => Visibility::Hidden,
+    });
+    if let Some((_, own_mesh, own_tag, _)) = wearer {
+        if mesh.0 != own_mesh.0 {
+            mesh.0 = own_mesh.0.clone();
+        }
+        if tag.0 != own_tag.0 {
+            tag.0 = own_tag.0;
+        }
     }
 }
 
@@ -222,6 +323,7 @@ fn undress(
 fn animate(
     time: Res<Time>,
     session: Option<Res<GameSession>>,
+    stage: Option<Res<Stage>>,
     models: Res<Assets<FigureModel>>,
     library: Res<Assets<Moves>>,
     mut wardrobe: ResMut<Wardrobe>,
@@ -257,6 +359,8 @@ fn animate(
         state[3] = figure.edge;
         state[4] = here.extend(figure.tall);
         state[5] = Vec4::from(figure.look.dye);
+        let sun = stage.as_ref().map_or(1.0, |stage| stage.place.sun(here));
+        state[6] = Vec4::new(sun, 0.0, 0.0, 0.0);
     }
 }
 
@@ -276,21 +380,25 @@ fn bury(mut commands: Commands, corpses: Query<(Entity, &Figure), With<Corpse>>)
 pub struct Animate;
 
 pub fn plugin(app: &mut App) {
-    app.add_plugins((MaterialPlugin::<FigureMaterial>::default(), rows::plugin))
-        .init_asset::<FigureModel>()
-        .init_asset::<Moves>()
-        .init_asset_loader::<FigureLoader>()
-        .init_asset_loader::<MovesLoader>()
-        .init_resource::<Wardrobe>()
-        .init_resource::<Taken>()
-        .init_resource::<Needed>()
-        .add_observer(undress)
-        .add_systems(Startup, invite)
-        .add_systems(
-            PostUpdate,
-            (reserve, dress, animate, bury)
-                .chain()
-                .in_set(Animate)
-                .before(TransformSystems::Propagate),
-        );
+    app.add_plugins((
+        MaterialPlugin::<FigureMaterial>::default(),
+        MaterialPlugin::<VeilMaterial>::default(),
+        rows::plugin,
+    ))
+    .init_asset::<FigureModel>()
+    .init_asset::<Moves>()
+    .init_asset_loader::<FigureLoader>()
+    .init_asset_loader::<MovesLoader>()
+    .init_resource::<Wardrobe>()
+    .init_resource::<Taken>()
+    .init_resource::<Needed>()
+    .add_observer(undress)
+    .add_systems(Startup, (invite, weave))
+    .add_systems(
+        PostUpdate,
+        (reserve, dress, animate, veil, bury)
+            .chain()
+            .in_set(Animate)
+            .before(TransformSystems::Propagate),
+    );
 }

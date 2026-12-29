@@ -94,6 +94,8 @@ pub struct PlaceLight {
     pub mist: Vec4,
     pub clouds: f32,
     pub wind: f32,
+    /// How pale the ground is, 0..1: on pale ground spells are laid on like paint.
+    pub glare: f32,
     pub air: Air,
 }
 
@@ -170,6 +172,8 @@ pub struct Lamp {
 pub struct Stage {
     pub place: Place,
     lamps: Vec<Lamp>,
+    /// Around whom smoke makes room in this frame: middle, radius.
+    rooms: Vec<Vec4>,
 }
 
 impl Default for Stage {
@@ -183,17 +187,27 @@ impl Default for Stage {
 struct Plate(usize);
 
 const MAX_LAMPS: usize = 14;
+/// The hero and a boss.
+const MAX_ROOMS: usize = 2;
+/// Where they stand in the row, behind the lamps.
+const ROOMS: usize = 8 + MAX_LAMPS * 2;
 
 impl Stage {
     pub fn of(place: Place) -> Self {
         Self {
             place,
             lamps: Vec::new(),
+            rooms: Vec::new(),
         }
     }
 
     pub fn lamp(&mut self, at: Vec3, reach: f32, colour: Vec3) {
         self.lamps.push(Lamp { at, reach, colour });
+    }
+
+    /// Smoke and fire get out of the way of somebody who has to be seen, for one frame.
+    pub fn make_room(&mut self, at: Vec3, radius: f32) {
+        self.rooms.push(at.extend(radius));
     }
 }
 
@@ -341,7 +355,11 @@ pub const CAMERA_DISTANCE: f32 = 60.0;
 
 /// Writes the light of the place into the row that all shaders read.
 fn shine(time: Res<Time>, mut stage: ResMut<Stage>, mut rows: ResMut<Rows>) {
-    let Stage { place, lamps } = &mut *stage;
+    let Stage {
+        place,
+        lamps,
+        rooms,
+    } = &mut *stage;
     let light = &place.light;
     let now = time.elapsed_secs();
     for (i, lamp) in place.lamps.iter().enumerate() {
@@ -363,13 +381,16 @@ fn shine(time: Res<Time>, mut stage: ResMut<Stage>, mut rows: ResMut<Rows>) {
     row[2] = light.sky.extend(light.wind);
     row[3] = light.ground.extend(light.clouds);
     row[4] = light.rim;
-    row[5] = light.shade.extend(0.0);
+    row[5] = light.shade.extend(light.glare);
     row[6] = Vec4::new(lamps.len() as f32, 0.0, 0.0, 0.0);
     row[7] = light.mist;
     for (texels, lamp) in row[8..].as_chunks_mut::<2>().0.iter_mut().zip(lamps.iter()) {
         *texels = [lamp.at.extend(lamp.reach), lamp.colour.extend(0.0)];
     }
     lamps.clear();
+    rooms.resize(MAX_ROOMS, Vec4::ZERO);
+    row[ROOMS..ROOMS + MAX_ROOMS].copy_from_slice(rooms);
+    rooms.clear();
 }
 
 /// The gate shows how much it has left.

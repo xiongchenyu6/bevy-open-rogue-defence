@@ -190,17 +190,9 @@ pub const CAST: &[Look] = &[
 
 /// Looks whose own body is not finished yet, and whose they wear until then.
 const BORROWED: &[(&str, &str)] = &[
-    ("split_spore", "rift_sapper"),
-    ("cinder_colossus", "rift_sapper"),
-    ("abyssal_leviathan", "rift_sapper"),
-    ("dread_veil", "rift_sapper"),
-    ("sun_crown_magus", "frost_oracle"),
-    ("green_regent", "spirit_keeper"),
     ("embermaw", "rift_sapper"),
     ("tidehorn", "rift_sapper"),
     ("plaguejaw", "rift_sapper"),
-    ("bone_sentry", "rift_sapper"),
-    ("frost_wyrm", "frost_oracle"),
 ];
 
 /// The body that a look has for now.

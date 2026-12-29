@@ -6,6 +6,8 @@ use bevy::prelude::*;
 
 /// Blows this close together are one number.
 const GATHERS: f32 = 0.13;
+/// More figures than this at once are a snowstorm; the small blows go without.
+const CROWD: usize = 40;
 /// From one figure to the next, as a share of their height.
 const STEP: f32 = 0.60;
 const GOLD: Vec3 = Vec3::new(1.0, 0.62, 0.08);
@@ -45,11 +47,14 @@ impl Fx {
 
     pub(super) fn call_tolls(&mut self, dt: f32) {
         let mut tolls = std::mem::take(&mut self.tolls);
+        let is_figure = |mote: &&Mote| mote.shape == Shape::Digit;
+        let mut written = self.motes.iter().filter(is_figure).count();
         tolls.retain_mut(|toll| {
             toll.age += dt;
             let waits = toll.age < GATHERS;
-            if !waits {
+            if !waits && (toll.great || written < CROWD) {
                 self.write_number(toll);
+                written += 3;
             }
             waits
         });
@@ -90,6 +95,7 @@ impl Fx {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::image::{CompressedImageFormats, ImageType};
 
     #[test]
     fn a_volley_becomes_one_number() {
@@ -104,5 +110,40 @@ mod tests {
         assert_eq!(figures, [1.0, 0.0, 1.0]);
         assert!(fx.tolls.is_empty());
         assert!(fx.motes[0].at.dot(RIGHT) < fx.motes[2].at.dot(RIGHT));
+    }
+
+    #[test]
+    fn a_great_blow_is_read_even_in_a_storm_of_small_ones() {
+        let mut fx = Fx::default();
+        for i in 0..200 {
+            let who = Entity::from_raw_u32(i + 1).unwrap();
+            fx.number(who, Vec3::ZERO, 111.0, Vec3::ONE, false);
+        }
+        let who = Entity::from_raw_u32(999).unwrap();
+        fx.number(who, Vec3::ZERO, 9_000.0, Vec3::ONE, true);
+        fx.call_tolls(1.0);
+        assert!(fx.motes.len() < CROWD + 8, "{}", fx.motes.len());
+        assert_eq!(fx.motes.last().unwrap().colour, GOLD);
+    }
+
+    #[test]
+    fn every_figure_is_drawn_on_the_sheet() {
+        let bytes = std::fs::read("assets/fx/books.webp").unwrap();
+        let sheet = Image::from_buffer(
+            &bytes,
+            ImageType::Extension("webp"),
+            CompressedImageFormats::NONE,
+            false,
+            default(),
+            default(),
+        )
+        .unwrap();
+        let alpha = |x, y| sheet.get_color_at(x, y).unwrap().alpha();
+        for figure in 0..10 {
+            let ink = (0..64 * 64)
+                .filter(|i| alpha(1024 + figure * 64 + i % 64, 3072 + i / 64) > 0.5)
+                .count();
+            assert!(ink > 300, "{figure} has {ink} points");
+        }
     }
 }

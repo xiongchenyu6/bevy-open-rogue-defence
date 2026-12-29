@@ -20,6 +20,9 @@ const AIM_HOLD: f32 = 0.7;
 /// Slower than this it stands, in body heights per second.
 const STANDING: f32 = 0.12;
 const DISSOLVE: f32 = 0.7;
+/// How much of a body lights up when it is hit, and how long it is spared after that: under a rain
+/// of blows it would be a white shape without a face.
+const DAZZLE: (f32, f32) = (0.45, 0.35);
 
 #[derive(Component, Clone)]
 #[require(Transform, Visibility)]
@@ -40,6 +43,7 @@ pub struct Figure {
     /// What it does instead of its usual idle.
     pub calm: Option<&'static str>,
     pub(super) flash: Vec4,
+    dazzled: f32,
     pub(super) dissolve: f32,
     pub(super) seed: f32,
     /// Grip and tip of its weapon in the world, for trails and muzzle flashes.
@@ -109,6 +113,7 @@ impl Figure {
             ghost: 0.0,
             calm: None,
             flash: Vec4::ZERO,
+            dazzled: 0.0,
             dissolve: 0.0,
             seed: 0.0,
             grip: Vec3::ZERO,
@@ -224,7 +229,10 @@ impl Figure {
         let push = push.normalize_or_zero();
         self.tilting = (self.tilting + push * 9.0 * power).clamp_length_max(11.0);
         self.squashing = (self.squashing - 2.2 * power).max(-3.0);
-        self.light_up(colour, 0.85);
+        if self.dazzled <= 0.0 {
+            self.light_up(colour, DAZZLE.0);
+            self.dazzled = DAZZLE.1;
+        }
     }
 
     pub fn light_up(&mut self, colour: Vec3, amount: f32) {
@@ -243,7 +251,8 @@ impl Figure {
         let falls = self.look.falls;
         let which = (self.seed.abs() * 97.0) as usize % falls.len();
         if push.length_squared() > 1e-6 {
-            self.yaw = yaw_of(-push);
+            // no two of them fall alike
+            self.yaw = yaw_of(-push) + (self.seed - 0.5) * 1.5;
         }
         self.aim = None;
         self.tempo = 1.0;
@@ -282,6 +291,13 @@ impl Figure {
         self.wish.is_some() || self.act.is_some_and(|act| act.time < act.contact)
     }
 
+    /// The weapon is on its way through the air, a moment before and after the blow lands.
+    pub fn cuts(&self) -> bool {
+        self.act.is_some_and(|act| {
+            act.contact > 0.0 && (-0.16..0.12).contains(&(act.time - act.contact))
+        })
+    }
+
     pub fn direction(&self) -> Vec2 {
         Vec2::from_angle(FRAC_PI_2 - self.yaw)
     }
@@ -289,6 +305,7 @@ impl Figure {
     /// Carries the wishes on by `dt` seconds.
     pub fn step(&mut self, here: Vec3, dt: f32, moves: &Moves) {
         self.flash.w = (self.flash.w - dt * 6.5).max(0.0);
+        self.dazzled -= dt;
         self.reel(dt);
         let moved = (here - self.last.unwrap_or(here)).xz() / dt.max(1e-4);
         self.last = Some(here);

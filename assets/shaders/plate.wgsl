@@ -95,13 +95,13 @@ fn fragment(in: VertexOutput) -> Pixel {
     colour += colour * glint + vec3(0.05, 0.09, 0.10) * max(glint, 0.0);
     let lean = aux.rg * 2.0 - 1.0;
     let n = vec3(lean.x, sqrt(max(0.0, 1.0 - dot(lean, lean))), lean.y);
-    // shadows of figures and clouds take the key light away where the painting has it
-    var clear = clouds(world);
+    // clouds and, deeper, the shadows of figures take the key light away where the painting has it
+    colour *= mix(vec3(1.0), stage(5).rgb, (1.0 - clouds(world)) * aux.a);
     if (lights.n_directional_lights > 0u) {
         let depth = (view.view_from_world * vec4(world, 1.0)).z;
-        clear *= fetch_directional_shadow(0u, vec4(world, 1.0), n, depth, in.position.xy);
+        let clear = fetch_directional_shadow(0u, vec4(world, 1.0), n, depth, in.position.xy);
+        colour *= mix(vec3(1.0), stage(5).rgb * 0.72, (1.0 - clear) * aux.a);
     }
-    colour *= mix(vec3(1.0), stage(5).rgb, (1.0 - clear) * aux.a);
     // spells and fires on it
     let glow = lamps(world, n);
     colour += (colour * 1.9 + 0.018) * glow;

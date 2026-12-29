@@ -72,12 +72,12 @@ const fn sweep(kind: HeroKind) -> (f32, f32, bool) {
     }
 }
 
-/// The blade is seen at the moment it cuts.
+/// The air is cut as far as the blow reaches; the blade itself leaves a ribbon, see `drama`.
 fn show_swing(fx: &mut Fx, kind: HeroKind, origin: Vec3, along: Vec3, range: f32) {
     let colour = super::hero::colour(kind);
     let (turns, life, back) = sweep(kind);
     let at = origin + Vec3::Y * 1.15;
-    fx.slash(at, along, range * 1.05, turns, colour, life);
+    fx.slash(at, along, range, turns, colour, life);
     if back {
         fx.slash(at + Vec3::Y * 0.2, along, range * 0.9, -turns, colour, life);
     }

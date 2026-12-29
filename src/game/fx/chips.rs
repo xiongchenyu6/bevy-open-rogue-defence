@@ -36,7 +36,7 @@ pub struct Chip {
     pub turn: Quat,
     pub size: Vec3,
     pub colour: Vec3,
-    /// How much of its colour it gives off by itself.
+    /// How much of its colour it gives off by itself; above 1 only its cracks do, like embers.
     pub glow: f32,
     pub going: Vec3,
     /// Axis times radians per second.
@@ -197,31 +197,64 @@ fn bar(z: [f32; 2], half: [f32; 2]) -> Vec<Face> {
     faces
 }
 
+/// A ball of eighty faces with lumps and hollows.
+fn rock() -> Vec<Face> {
+    const LONG: f32 = 1.618_034;
+    let points = [
+        [-1.0, LONG, 0.0],
+        [1.0, LONG, 0.0],
+        [-1.0, -LONG, 0.0],
+        [1.0, -LONG, 0.0],
+        [0.0, -1.0, LONG],
+        [0.0, 1.0, LONG],
+        [0.0, -1.0, -LONG],
+        [0.0, 1.0, -LONG],
+        [LONG, 0.0, -1.0],
+        [LONG, 0.0, 1.0],
+        [-LONG, 0.0, -1.0],
+        [-LONG, 0.0, 1.0],
+    ]
+    .map(|point| Vec3::from(point).normalize());
+    let faces = [
+        [0, 11, 5],
+        [0, 5, 1],
+        [0, 1, 7],
+        [0, 7, 10],
+        [0, 10, 11],
+        [1, 5, 9],
+        [5, 11, 4],
+        [11, 10, 2],
+        [10, 7, 6],
+        [7, 1, 8],
+        [3, 9, 4],
+        [3, 4, 2],
+        [3, 2, 6],
+        [3, 6, 8],
+        [3, 8, 9],
+        [4, 9, 5],
+        [2, 4, 11],
+        [6, 2, 10],
+        [8, 6, 7],
+        [9, 8, 1],
+    ];
+    let lump = |p: Vec3| {
+        let wave =
+            (p.x * 5.1 + 1.3).sin() * (p.y * 4.3 + 0.7).sin() + (p.z * 6.7 + 2.1).sin() * 0.6;
+        p * (0.44 + 0.055 * wave)
+    };
+    faces
+        .iter()
+        .flat_map(|face| {
+            let [a, b, c] = face.map(|i| points[i]);
+            let [ab, bc, ca] = [a + b, b + c, c + a].map(Vec3::normalize);
+            [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]].map(|face| face.map(lump))
+        })
+        .collect()
+}
+
 fn body(kind: Solid) -> Vec<Face> {
     match kind {
-        // a cube with worn, uneven corners
-        Solid::Stone => {
-            let worn = [0.86, 1.0, 0.78, 0.94, 1.0, 0.8, 0.95, 0.7];
-            let mut corner = 0;
-            let mut faces = bar([-0.5, 0.5], [0.5, 0.42]);
-            let mut known: Vec<(Vec3, f32)> = Vec::new();
-            for point in faces.iter_mut().flatten() {
-                let factor = match known
-                    .iter()
-                    .find(|(p, _)| p.distance_squared(*point) < 1e-6)
-                {
-                    Some((_, factor)) => *factor,
-                    None => {
-                        let factor = worn[corner % worn.len()];
-                        corner += 1;
-                        known.push((*point, factor));
-                        factor
-                    }
-                };
-                *point *= factor;
-            }
-            faces
-        }
+        Solid::Stone => rock(),
         Solid::Shard => {
             let ring = [0.0, 0.25, 0.5, 0.75]
                 .map(|t: f32| Vec3::new((t * TAU).cos() * 0.26, (t * TAU).sin() * 0.2, -0.2));

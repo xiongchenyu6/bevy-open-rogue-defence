@@ -48,7 +48,7 @@ pub enum Shape {
     Beam,
     /// ribbon behind a blade; age at its ends, seed, how much wider its outer edge is
     Trail,
-    /// warning on the ground, round; how far it is filled, width of the rim, flash
+    /// warning on the ground, round; how far it is filled, whether a line runs along, flash
     Danger,
     /// the same as a strip along its width; filled, length over breadth, flash
     Strip,
@@ -66,6 +66,31 @@ pub enum Shape {
     Digit,
     /// soft shadow
     Shade,
+    /// wall of water; 0 its front and 1 its back, clock, seed
+    Wave,
+    /// little shield over a head; its [`Crest`]
+    Crest,
+    /// how much life is left; now, a moment ago
+    Bar,
+    /// cut that runs along an arc; inner radius, seed, where it begins and how far it goes, in turns
+    Cut,
+}
+
+/// The signs on [`Shape::Crest`], in the order of the shader.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Crest {
+    /// strikes harder or faster
+    Up,
+    /// brings walls down
+    Down,
+    /// heals
+    Cross,
+    /// is guarded
+    Ring,
+    /// leads or calls others
+    Bars,
+    /// harms everybody near when it dies
+    Burst,
 }
 
 /// Little films of `tools/fx/books.py`, in the order of `FILMS` in the shader.
@@ -211,6 +236,17 @@ impl Mote {
         let along = (to - from) * 0.5;
         let side = LOOK.cross(along).normalize_or(UP) * half_width;
         Self::shaped(shape, from + along, along, side)
+    }
+
+    /// What a blade has just swept over: grip and tip before and now.
+    pub fn ribbon(before: [Vec3; 2], now: [Vec3; 2]) -> Self {
+        let ([old_grip, old_tip], [grip, tip]) = (before, now);
+        let (inner, outer) = (old_grip.distance(grip), old_tip.distance(tip));
+        let wide = (grip + tip - old_grip - old_tip) * 0.25;
+        let high = (old_tip + tip - old_grip - grip) * 0.25;
+        let middle = (old_grip + old_tip + grip + tip) * 0.25;
+        let flares = (outer - inner) / (outer + inner).max(1e-3);
+        Self::shaped(Shape::Trail, middle, wide, high).how([0.0, 0.0, 0.0, flares])
     }
 
     /// Lies in the plane of two directions.
@@ -390,6 +426,8 @@ pub struct Fx {
     brief_chips: Vec<Chip>,
     tolls: Vec<numbers::Toll>,
     flares: Vec<Flare>,
+    /// Where great fires broke out just now, and how long ago.
+    fires: Vec<(Vec3, f32)>,
     /// Where loot flies to.
     pub hero: Vec3,
     /// Pieces of loot that arrived in this frame.
@@ -453,6 +491,15 @@ impl Fx {
             age: 0.0,
             life,
         });
+    }
+
+    /// Whether there is room for one more great fire here: a row of them is only a wall of smoke.
+    fn catches_fire(&mut self, at: Vec3) -> bool {
+        let free = self.fires.iter().all(|(fire, _)| fire.distance(at) > 4.0);
+        if free {
+            self.fires.push((at, 0.0));
+        }
+        free
     }
 
     /// How many things are in the air.
@@ -529,6 +576,13 @@ impl Painter<'_> {
     pub fn lamp(&mut self, at: Vec3, reach: f32, colour: Vec3) {
         if let Some(stage) = self.stage.as_deref_mut() {
             stage.lamp(at, reach, colour);
+        }
+    }
+
+    /// See [`Stage::make_room`].
+    pub fn make_room(&mut self, at: Vec3, radius: f32) {
+        if let Some(stage) = self.stage.as_deref_mut() {
+            stage.make_room(at, radius);
         }
     }
 }
@@ -676,7 +730,7 @@ fn build(
 }
 
 /// Moves everything on and writes it down for the shaders: first what lies on the ground, then
-/// what covers, from the back to the front, then pure light.
+/// what covers, from the back to the front, then pure light, and over all of it what warns.
 fn fly(
     time: Res<Time>,
     session: Option<Res<GameSession>>,
@@ -693,6 +747,10 @@ fn fly(
         time.delta_secs()
     };
     fx.call_tolls(dt);
+    fx.fires.retain_mut(|(_, age)| {
+        *age += dt;
+        *age < 0.5
+    });
     fx.flares.retain_mut(|flare| {
         let left = 1.0 - flare.age / flare.life;
         flare.age += dt;
@@ -719,7 +777,9 @@ fn fly(
     });
     order.clear();
     order.extend(motes.iter().chain(brief.iter()).enumerate().map(|(i, m)| {
-        let layer = if m.flat {
+        let layer = if matches!(m.shape, Shape::Danger | Shape::Strip | Shape::Cone) {
+            3
+        } else if m.flat {
             0
         } else if m.cover > 0.0 {
             1
@@ -766,7 +826,7 @@ fn stand(mut fx: ResMut<Fx>, figures: Query<(&Figure, &Transform, &InheritedVisi
     for (figure, transform, seen) in &figures {
         let at = transform.translation;
         let ground = super::road_collision::ground(at);
-        let dark = 0.62 * (1.0 - (at.y - ground) / HIGH) * figure.solid();
+        let dark = 0.8 * (1.0 - (at.y - ground) / HIGH) * figure.solid();
         if !seen.get() || dark <= 0.02 {
             continue;
         }

@@ -39,3 +39,15 @@ fn lamps(at: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     }
     return sum;
 }
+
+// Smoke makes room for the hero and for a boss, or a fire would hide those who matter most.
+fn room(at: vec3<f32>, to_viewer: vec3<f32>) -> f32 {
+    var smoke = 1.0;
+    for (var i = 36; i < 38; i++) {
+        let who = stage(i);
+        if (who.w <= 0.0) { continue; }
+        let d = at - who.xyz;
+        smoke = min(smoke, smoothstep(0.55, 1.2, length(d - to_viewer * dot(d, to_viewer)) / who.w));
+    }
+    return smoke;
+}

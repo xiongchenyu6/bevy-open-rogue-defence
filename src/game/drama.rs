@@ -2,10 +2,11 @@
 //! blows, reeling bodies, falls and the light of what struck.
 use super::{
     EnemyAttackCue, EnemyAttackKind, GameSession, HERO_RESPAWN_POSITION, Hero, HeroVitals,
+    basic_attacks::weapon,
     combat::{CombatSet, SurvivalSet},
     deeds::{Deeds, Watch},
     figures::{Corpse, Figure},
-    fx::{DUST, Film, Fx, Mote, Shape, Show, colour_of, hot},
+    fx::{DUST, Film, Fx, Mote, Painter, Shape, Show, colour_of, hot},
     hit_feedback::{HitEvent, HitFeedback, HitFeedbackSet, HitWeight},
 };
 use bevy::{platform::collections::HashMap, prelude::*};
@@ -103,6 +104,37 @@ fn foes_act(
             }
         }
     }
+}
+
+/// The blade leaves a ribbon where it really was.
+fn blade_cuts(
+    mut painter: Painter,
+    vitals: Res<HeroVitals>,
+    heroes: Query<&Figure, With<Hero>>,
+    mut last: Local<Option<[Vec3; 2]>>,
+) {
+    let now = heroes
+        .single()
+        .ok()
+        .filter(|figure| weapon(vitals.kind).melee() && figure.cuts())
+        // the ribbon hangs on the outer half of the weapon
+        .map(|figure| [figure.grip.lerp(figure.tip, 0.4), figure.tip]);
+    if let (Some(before), Some(now)) = (*last, now)
+        && painter.dt() > 0.0
+        && before[1].distance(now[1]) < 4.0
+    {
+        let colour = super::hero::colour(vitals.kind);
+        painter.fx.add(
+            Mote::ribbon(before, now)
+                .colour(Vec3::ONE.lerp(colour, 0.45) * 1.2)
+                .cover(0.6)
+                .change([0.9, 0.9, 0.0, 0.0])
+                .life(0.17)
+                .fade(0.0, 0.8)
+                .front(0.3),
+        );
+    }
+    *last = now;
 }
 
 /// How much of a hit is seen.
@@ -287,5 +319,5 @@ pub(crate) fn plugin(app: &mut App) {
             .after(SurvivalSet)
             .after(HitFeedbackSet),
     )
-    .add_systems(PostUpdate, hero_falls_and_rises.in_set(Show));
+    .add_systems(PostUpdate, (hero_falls_and_rises, blade_cuts).in_set(Show));
 }

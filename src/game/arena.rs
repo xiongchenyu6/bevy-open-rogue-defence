@@ -40,6 +40,7 @@ fn setup_arena(
     commands.spawn((
         Hero,
         Figure::new(super::hero::look(selected.kind)).facing(Vec2::X),
+        super::figures::NeverLost,
         Transform::from_translation(HERO_RESPAWN_POSITION),
         ArenaEntity,
     ));

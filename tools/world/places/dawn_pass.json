@@ -39,6 +39,7 @@
   ],
   "clouds": 0.55,
   "wind": 1.0,
+  "glare": 0.45,
   "air": {
    "drift": "leaves",
    "colour": [

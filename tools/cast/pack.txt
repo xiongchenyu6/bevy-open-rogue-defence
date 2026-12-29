@@ -1,29 +1,31 @@
 # how every figure is packed: name | options of `fig.py figure` (beasts bring their own clips)
 stone_warden | --weapon stone_sword hand_r --glow ff8a20:14
-rift_sapper | --glow ff6a20:18 --grade 1a0f1c,63291c,c97a40 --eyes ffc040 --size 512
+rift_sapper | --glow ff6a20:18 --grade 1a1420,5b5069,b8a2ae --eyes ffc040 --size 512
 spirit_keeper | --glow 30e878:25
 frost_oracle | --glow 40b8ff:16 --lift 0.8
-gnawling | --glow ff6a20:24 --grade 160a20,6e2038,ff9a6a --size 512 --clips idle:loop walk:loop run:loop bite@0.367 roar rise fall sleep:loop
+gnawling | --glow ff6a20:24 --grade 2e0a14,a02832,ff9a78 --size 512 --clips idle:loop walk:loop run:loop bite@0.367 roar rise fall sleep:loop
 storm_savant | --weapon storm_rod hand_r --glow 5080ff:14
-shell_guard | --glow ff6a20:18 --grade 12101c,35304a,b98a5e --eyes ff7a20 --size 512
+shell_guard | --glow ff6a20:18 --grade 10141e,3a4a60,a4b6c6 --eyes ff7a20 --size 512
 void_caster | --glow ff6a20:18 --grade 150d28,4a2474,b57be6 --eyes ffb040 --size 512
-chanting_acolyte | --weapon chant_staff hand_r --glow ff6a20:10 --grade 1a0c14,7c1a24,e0a878 --eyes ffc040 --size 640
+chanting_acolyte | --weapon chant_staff hand_r --glow ff6a20:10 --grade 241018,8a2230,ecd2b0 --eyes ffc040 --size 640
 ember_ranger | --weapon ember_crossbow hand_r --glow ff7a20:18
 iron_berserker | --weapon blood_axe hand_r --glow ff2010:10
 iron_colossus | --weapon iron_maul hand_r --glow ff6a20:18 --grade 10121a,40404c,c8a07c --eyes ffb040 --size 640
-core_rusher | --glow ff6a20:18 --grade 160c12,7a2016,e8a060:0.6 --eyes ffc040 --size 512 --clips idle:loop walk:loop run:loop bite@0.458 roar rise fall sleep:loop
+core_rusher | --glow ff6a20:22 --grade 120c10,3a3036,d8a878:0.7 --eyes ffc040 --size 512 --clips idle:loop walk:loop run:loop bite@0.458 roar rise fall sleep:loop
 tide_walker | --weapon tide_blade hand_r --weapon tide_blade_left hand_l
 star_wagerer |
 rift_dancer | --weapon rift_blade hand_r --weapon rift_blade_left hand_l --glow ff20a0:16:0,1.35,0.1,0.32
 grove_artificer | --weapon gear_crossbow hand_r --glow 70ff60:45:0.36,1.5,-0.1,0.22
 solar_vanguard | --weapon sun_sword hand_r --weapon sun_shield hand_l
 void_reaper | --weapon void_scythe hand_r --glow a040ff:20 --lift 1.2
-siege_lobber | --glow ff6a20:18 --grade 12100f,4a3c34,c09a78 --eyes ff5020 --size 640
+siege_lobber | --glow ff6a20:18 --grade 0e120c,404c2a,b8bc84 --eyes ff5020 --size 640
 split_spore | --glow ff6a20:18 --grade 120e18,5a4470,d8b0e0:0.6 --eyes ff6a20 --size 512
 cinder_colossus | --glow ff6a20:18 --size 1024
 dread_veil | --glow a040ff:20 --lift 1.3 --size 1024
 green_regent | --glow 60ff20:20 --lift 1.2 --size 1024
 sun_crown_magus | --weapon crown_staff hand_r --glow ff2010:12 --size 1024
 bone_sentry | --weapon bone_sword hand_r --eyes 40fff0 --size 512
-burrow_stalker | --glow ff6a20:18 --grade 14100e,5a3a22,d8a060:0.7 --eyes ff5020 --size 512 --clips idle:loop walk:loop run:loop bite@0.38 roar rise fall sleep:loop
-null_eye | --glow ff8a20:24 --grade 120e14,4a3c48,c8a8a0:0.6 --size 512 --clips idle:loop walk:loop run:loop bite@0.481 roar rise fall sleep:loop
+burrow_stalker | --glow ff6a20:18 --grade 0a1412,1e4c3e,96d0a4:0.75 --eyes ff5020 --size 512 --clips idle:loop walk:loop run:loop bite@0.38 roar rise fall sleep:loop
+null_eye | --glow ff8a20:24 --grade 1c1208,7c5c22,f4dc8c:0.65 --size 512 --clips idle:loop walk:loop run:loop bite@0.481 roar rise fall sleep:loop
+abyssal_leviathan | --glow 20f0e0:20 --lift 1.5 --size 1024 --clips idle:loop walk:loop run:loop bite@0.529 roar rise fall sleep:loop
+frost_wyrm | --size 768 --clips idle:loop walk:loop run:loop bite@0.354 roar rise fall sleep:loop

@@ -39,6 +39,7 @@
   ],
   "clouds": 0.45,
   "wind": 0.8,
+  "glare": 0.55,
   "air": {
    "drift": "snow",
    "colour": [

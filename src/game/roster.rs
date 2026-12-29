@@ -105,7 +105,7 @@ impl Roster {
         let entity = self.call(commands, at)?;
         let mut figure = Figure::new(look).seeded(self.seed()).facing(Vec2::X);
         figure.tall *= size;
-        figure.edge = CALLED.extend(0.55);
+        figure.edge = CALLED.extend(0.75);
         figure.play("rise");
         commands.entity(entity).insert(figure);
         Some(entity)
