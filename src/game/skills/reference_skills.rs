@@ -70,6 +70,7 @@ fn show_rays(
         let end = ray.origin + course * ray.reach + Vec3::Y * 0.5;
         painter.lamp(hand + course * 1.5, 5.0, colour * 1.4 * strength);
         painter.lamp(end - course, 4.5, colour * 1.4 * strength);
+        painter.fx.sound(Cue::RayLoop, hand.midpoint(end));
         for (wide, tone, front) in [
             (2.0, colour * 0.8, 0.8),
             (1.0, Vec3::new(1.0, 0.62, 0.16) * 1.4, 0.9),

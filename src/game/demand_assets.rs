@@ -47,6 +47,10 @@ fn menu_asset(path: &std::path::Path) -> bool {
         "ui/tiles.mips.webp",
         "ui/places",
         "data",
+        "audio/pages",
+        "audio/music/menu_1.ogg",
+        "audio/music/menu_2.ogg",
+        "audio/music/menu_3.ogg",
     ]
     .iter()
     .any(|root| path.starts_with(root))
@@ -221,12 +225,16 @@ mod tests {
             "ui/tiles.mips.webp",
             "ui/places/dawn_pass.mips.webp",
             "data/campaign.json",
+            "audio/pages/tap.ogg",
+            "audio/music/menu_1.ogg",
         ] {
             assert!(menu_asset(std::path::Path::new(path)));
         }
         for path in [
             "figures/stone_warden.fig",
-            "audio/shot.wav",
+            "audio/hits/flesh.ogg",
+            "audio/music/fight_1.ogg",
+            "audio/places/dawn_pass.ogg",
             "places/dawn_pass/plate.mips.webp",
             "ui/portraits/storm_savant.webp",
         ] {

@@ -132,8 +132,6 @@ fn stage(seed: u64, plays: bool, step: f64) -> App {
             .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
     )
     .init_asset::<StandardMaterial>()
-    .init_asset::<bevy::audio::AudioSource>()
-    .init_asset_loader::<bevy::audio::AudioLoader>()
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
     .insert_resource(RunSeed(seed))
     .insert_resource(RunRng::from_seed(seed))

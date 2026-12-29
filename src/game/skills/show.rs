@@ -6,6 +6,7 @@ use super::{
 };
 use crate::game::{
     Hero, HeroVitals, PlayerBuild,
+    audio::Cue,
     bonds::DamageElement,
     figures::Figure,
     fx::{Chip, DUST, Film, Fx, Mote, Painter, Shape, Show, Solid, colour_of, hot},
@@ -52,8 +53,10 @@ pub(super) fn land(fx: &mut Fx, strike: &SkillStrike, at: Vec3) {
             fx.ray(high, ground, 0.34, colour, 0.14);
             fx.shock(ground, 1.1, colour);
             fx.flare(ground + Vec3::Y, 4.5, colour * 2.0, 0.22);
+            fx.sound(Cue::Judgment, ground);
         }
         Seen::Meteor => {
+            fx.sound(Cue::Meteor, ground);
             fx.rubble(ground, Vec3::Y, 9, 0.34, BASALT);
             // the ground stays black for a while
             fx.add(
@@ -66,6 +69,7 @@ pub(super) fn land(fx: &mut Fx, strike: &SkillStrike, at: Vec3) {
             );
         }
         Seen::Blade => {
+            fx.sound(Cue::Execution, ground);
             fx.ray(ground + Vec3::Y * 3.6, ground, 0.34, CRIMSON, 0.3);
             fx.flash(ground + CHEST, Vec3::NEG_Y, 1.6, CRIMSON, 0.8);
         }
@@ -124,6 +128,7 @@ pub(super) fn arrive(fx: &mut Fx, at: Vec3, tall: f32) {
 /// The call is over: light goes up where he stood.
 pub(super) fn depart(fx: &mut Fx, at: Vec3, tall: f32) {
     let at = at.with_y(0.0);
+    fx.sound(Cue::Depart, at);
     for i in 0..3 {
         let foot = at + around(i as f32 / 3.0 + fx.unit()) * 0.25 * tall;
         fx.add(
@@ -145,6 +150,7 @@ pub(super) fn fate(fx: &mut Fx, at: Vec3, outcome: FateOutcome) {
         FateOutcome::Gold => GOLD,
         FateOutcome::Summon => CALLED,
     };
+    fx.sound(Cue::Dice, at);
     let mut die = Chip::new(Solid::Coin, at + Vec3::Y * 1.7, 0.62);
     die.colour = colour;
     die.glow = 0.7;
@@ -165,7 +171,10 @@ pub(super) fn fate(fx: &mut Fx, at: Vec3, outcome: FateOutcome) {
     );
     fx.sign(at.with_y(0.0), 1.5, colour, 0.9);
     match outcome {
-        FateOutcome::Heal => fx.mend(at, 1.2, 12),
+        FateOutcome::Heal => {
+            fx.mend(at, 1.2, 12);
+            fx.sound(Cue::Heal, at);
+        }
         FateOutcome::Gold => fx.coins(at, 8),
         _ => {}
     }
@@ -319,6 +328,7 @@ fn zones_rage(mut painter: Painter, zones: Query<(&SkillZone, &Transform)>) {
 
 /// A small dark cloud over a circle of signs; what it strikes, [`land`] draws.
 fn thunder(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
+    painter.fx.sound(Cue::StormLoop, at);
     let colour = colour_of(DamageElement::Storm);
     let clock = painter.clock();
     let cloud = at + CLOUD;
@@ -352,6 +362,7 @@ fn thunder(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
 
 /// Ice grows out of the ground around a crystal that turns in the air.
 fn frost(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
+    painter.fx.sound(Cue::GlacierLoop, at);
     let colour = colour_of(DamageElement::Frost);
     let clock = painter.clock();
     painter.lamp(at + Vec3::Y * 1.4, radius * 1.5, colour * 0.9 * strength);
@@ -407,6 +418,7 @@ fn frost(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
 
 /// Rings of wind that widen upwards and never stand still.
 fn whirlwind(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
+    painter.fx.sound(Cue::VortexLoop, at);
     const RINGS: usize = 9;
     const HIGH: f32 = 4.2;
     let clock = painter.clock();
@@ -467,6 +479,9 @@ fn blades_circle(
     let size = rank_size(build.skills[6]).sqrt();
     let centre = hero.translation.with_y(0.95);
     let fx = &mut painter.fx;
+    if !blades.is_empty() {
+        fx.sound(Cue::BladesLoop, centre);
+    }
     for blade in &blades {
         let out = (blade.translation - centre).with_y(0.0);
         let along = out.cross(Vec3::Y);
@@ -493,6 +508,7 @@ fn wheels_spin(mut painter: Painter, wheels: Query<(&BloodWheel, &Transform)>) {
     for (wheel, at) in &wheels {
         let at = at.translation.with_y(0.85);
         painter.lamp(at, wheel.reach * 2.6, CRIMSON * 1.2);
+        painter.fx.sound(Cue::WheelLoop, at);
         let fx = &mut painter.fx;
         for i in 0..6 {
             let out = around(i as f32 / 6.0 + clock * 2.7);
@@ -557,6 +573,7 @@ fn embers_circle(
     let colour = Vec3::new(1.0, 0.50, 0.09);
     let clock = painter.clock();
     painter.lamp(at + Vec3::Y * 0.7, radius * 1.4, colour * 0.6);
+    painter.fx.sound(Cue::AuraLoop, at);
     if painter.now_and_then(radius * 9.0) {
         let far = radius * painter.fx.between(0.80, 0.98);
         let foot = at + around(painter.fx.unit()) * far;

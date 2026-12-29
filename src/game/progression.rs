@@ -1180,6 +1180,7 @@ fn choose(
         Some(DraftKind::Encounter) if encounters.banked > 0 => Some(DraftKind::Encounter),
         _ => None,
     };
+    super::audio::play(commands, super::audio::Cue::picked(choice.rarity()));
     clear_draft(commands, session, draft, skill_economy, bond_economy);
     commands.queue(move |world: &mut World| {
         let mut continuation = world.resource_mut::<DraftContinuation>();

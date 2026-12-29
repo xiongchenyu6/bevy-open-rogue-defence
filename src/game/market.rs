@@ -2,6 +2,7 @@
 //! built in `market/stall.rs`.
 use bevy::prelude::*;
 
+use super::audio::{self, Cue};
 use super::combat::SurvivalSet;
 use super::content::Rarity as BuildRarity;
 use super::crafting::{CraftingState, RecipeId};
@@ -1037,6 +1038,7 @@ fn maintain_market_stock(
 /// What he does at the stall, and what the market does for him by itself.
 #[expect(clippy::too_many_arguments, reason = "a purchase reaches everything")]
 fn act(
+    mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
     language: Res<GameLanguage>,
     mut state: ResMut<MarketState>,
@@ -1094,10 +1096,12 @@ fn act(
                 PurchaseOutcome::Bought(item) => {
                     let what = bought(language, &[item]);
                     state.tell(None, what, "");
+                    audio::play(&mut commands, Cue::Buy);
                 }
                 PurchaseOutcome::Unaffordable(_) => {
                     let kept = state.marked[place] == Some(item);
                     state.marked[place] = (!kept).then_some(item);
+                    audio::play(&mut commands, Cue::Deny);
                 }
                 PurchaseOutcome::Owned | PurchaseOutcome::Hidden => {}
             }
@@ -1130,6 +1134,7 @@ fn act(
                 ""
             };
             state.tell(herald.as_deref_mut(), bought(language, &goods), more);
+            audio::play(&mut commands, Cue::Buy);
         }
     }
 }

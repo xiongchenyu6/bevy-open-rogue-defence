@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use bevy::prelude::*;
 
 use super::archive::ArchiveEcho;
+use super::audio::{self, Cue};
 use super::bonds::{BondSet, DamageClass, DamageElement, DamageProfile, summon_cap};
 use super::combat::{
     AttackVolleyRuntime, CombatSet, ENTRANCE, LANE_HEIGHT, SurvivalSet,
@@ -692,6 +693,7 @@ pub(super) fn tick_skill_runtime(
 }
 
 fn update_triune_engine(
+    mut commands: Commands,
     time: Res<Time>,
     session: Res<GameSession>,
     mut build: ResMut<PlayerBuild>,
@@ -719,6 +721,7 @@ fn update_triune_engine(
     while runtime.triune.phase_remaining <= 0.0 {
         remove_triune_attack_bonus(&mut runtime.triune, &mut build);
         runtime.triune.phase = (runtime.triune.phase + 1) % 3;
+        audio::play(&mut commands, Cue::Triune);
         runtime.triune.phase_remaining += 4.0;
         if triune_attack_active(&runtime.triune) {
             apply_triune_attack_bonus(&mut runtime.triune, &mut build);
@@ -755,6 +758,7 @@ fn intercept_ember_rebirth(
         .invulnerable_remaining
         .max(0.8 * skill_utility_multiplier(25));
     runtime.cooldowns[25] = skill_cooldown(25);
+    audio::play(&mut commands, Cue::Rebirth);
     commands.spawn(SkillStrike::at(
         hero.translation,
         skill_effect_radius(25, rank).unwrap(),
@@ -1610,6 +1614,7 @@ fn cast_attack_procs(
             .attack_count
             .is_multiple_of(attacks_between(1, ember_rank).into())
     {
+        audio::play(commands, Cue::EmberArrow);
         let damage = scaled_skill_damage(1, ember_rank, build, vitals, runtime);
         shoot(
             commands,
@@ -1639,6 +1644,7 @@ fn cast_attack_procs(
             .attack_count
             .is_multiple_of(attacks_between(7, volley_rank).into())
     {
+        audio::play(commands, Cue::Volley);
         let count = piercing_volley_count(volley_rank);
         let base_direction = (target.position - origin).normalize_or_zero();
         for shot in 0..count {
@@ -2248,6 +2254,7 @@ fn cast_rare_skills(
             .copied()
             .max_by(|left, right| left.max_hp.total_cmp(&right.max_hp))
         {
+            field.fx.sound(Cue::Brand, target.position);
             commands.spawn(ExecutionBrand {
                 infection_rank: brand_rank,
                 infection_damage: infection::damage_per_tick(brand_rank, vitals.attack_damage()),
@@ -2629,6 +2636,7 @@ fn call(
     let size = growth::summon_size(skill, rank);
     let entity = field.roster.summon(commands, (look, size, at))?;
     show::arrive(&mut field.fx, at, look.tall * size);
+    field.fx.sound(Cue::called(skill), at);
     Some(entity)
 }
 
@@ -2653,6 +2661,9 @@ fn record_spell_and_echo(
     record: SpellRecord,
 ) {
     runtime.last_spell = Some(record);
+    if let Some(cue) = Cue::spell(record.skill_index) {
+        field.fx.sound(cue, record.center);
+    }
     if runtime.market_echo_chance > 0.0 {
         commands.spawn(MarketEchoRequest {
             record,
@@ -2703,6 +2714,7 @@ fn market_echo_triggers(chance: f32, roll: f32) -> bool {
 fn spawn_echo_replay(commands: &mut Commands, field: &mut Field, replay: SpellRecord, scale: f32) {
     // a prism lights up over whatever it repeats
     field.fx.sign(replay.center, 1.2, ECHO, 0.5);
+    field.fx.sound(Cue::Echo, replay.center);
     let damage = replay.damage * scale;
     match replay.skill_index {
         12 => spawn_skill_zone(commands, replay.center, ZoneKind::StormMatrix, damage, 3.1),
@@ -2884,6 +2896,7 @@ fn apply_static_seals(
         }
         let stacks = runtime.seals.entry(target.entity).or_default();
         if advance_static_seal(stacks) {
+            audio::play(commands, Cue::Seal);
             commands.spawn(
                 SkillStrike::on(
                     target.entity,

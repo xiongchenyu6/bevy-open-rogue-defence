@@ -11,6 +11,7 @@ pub use recipes::{DUST, Pool, colour_of, hot};
 
 use super::{
     asset_readiness::Needed,
+    audio::Cue,
     figures::{Figure, Rows},
     resources::GameSession,
     sheet::{Carrier, Sheet, carry},
@@ -366,6 +367,8 @@ const TEXELS: usize = 5;
 /// Records in one row of the sheet.
 const ACROSS: usize = 64;
 const MOTES: usize = 4096;
+/// More than this at once nobody can tell apart.
+const SOUNDS: usize = 64;
 
 /// Light that a blow throws on everything around, for a moment.
 #[derive(Clone, Copy, Debug)]
@@ -391,6 +394,8 @@ pub struct Fx {
     pub hero: Vec3,
     /// Pieces of loot that arrived in this frame.
     pub caught: usize,
+    /// What is to be heard, and where.
+    heard: Vec<(Cue, Vec3)>,
     dice: u32,
 }
 
@@ -404,6 +409,17 @@ impl Fx {
     pub fn show(&mut self, mut mote: Mote) {
         mote.fade = Vec2::ZERO;
         self.brief.push(mote);
+    }
+
+    /// A picture that is also heard. What goes on says so in every frame.
+    pub(crate) fn sound(&mut self, cue: Cue, at: Vec3) {
+        if self.heard.len() < SOUNDS {
+            self.heard.push((cue, at));
+        }
+    }
+
+    pub(crate) fn take_sounds(&mut self) -> Vec<(Cue, Vec3)> {
+        std::mem::take(&mut self.heard)
     }
 
     /// The red ground of this frame.

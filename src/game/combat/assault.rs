@@ -1,6 +1,7 @@
 //! The enemies come up the road and strike. Nobody walks through anybody, everybody stops where the
 //! arm reaches, lifts it and only then does damage: who has stepped away by then is missed. What the
 //! figures show is announced with every blow, so the picture cannot say anything else.
+use super::super::audio::Cue;
 use super::{
     super::{
         bosses::{BossAction, BossRuntime},
@@ -705,6 +706,11 @@ pub(super) fn fly(
             spent = true;
         }
         if spent {
+            match missile.kind {
+                Kind::Boulder => {}
+                Kind::Arrow => fx.sound(Cue::ArrowLands, to),
+                _ => fx.sound(Cue::OrbLands, to),
+            }
             commands.entity(entity).try_despawn();
         }
     }

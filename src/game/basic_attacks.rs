@@ -88,7 +88,6 @@ fn show_swing(fx: &mut Fx, kind: HeroKind, origin: Vec3, along: Vec3, range: f32
 
 #[derive(Component)]
 pub(crate) struct PendingSwing {
-    pub(crate) whoosh_consumed: bool,
     pub(crate) hero: Entity,
     pub(crate) target: Entity,
     pub(crate) kind: HeroKind,
@@ -315,7 +314,6 @@ mod tests {
         let spawn = |world: &mut World| {
             world
                 .spawn(PendingSwing {
-                    whoosh_consumed: false,
                     hero,
                     target: hero,
                     kind: HeroKind::StoneWarden,

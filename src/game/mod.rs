@@ -16,7 +16,6 @@ mod archive;
 mod arena;
 mod attributes;
 mod audio;
-mod audio_mix;
 mod basic_attack_details;
 mod basic_attacks;
 mod basic_relics;
@@ -91,7 +90,7 @@ mod tests;
 
 pub use archive::{ArchiveOutcome, ArchiveState};
 pub use arena::{BattleCamera, battle_view};
-pub use audio_mix::{AudioChannel, AudioPreferences, AudioSaveStatus, AudioVoice};
+pub use audio::{AudioPreferences, AudioRecorder, AudioSaveStatus};
 pub use bonds::DamageElement;
 pub use bosses::{BossAction, BossActionStage, BossDangerShape, BossPhaseCue, BossTelegraph};
 pub use campaign::{CHAPTER_COUNT, CampaignRun, ChapterCatalog, RunRequest};
@@ -146,7 +145,6 @@ impl Plugin for GamePlugin {
             .add_plugins(campaign_progress::CampaignProgressPlugin)
             .add_plugins(campaign_ui::plugin)
             .add_plugins(localization::LocalizationPlugin)
-            .add_plugins(audio_mix::AudioMixPlugin)
             .add_plugins(settings::plugin)
             .add_plugins(controller_input::ControllerInputPlugin)
             .add_plugins((figures::plugin, stage::plugin, fx::plugin, air::plugin))

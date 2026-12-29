@@ -45,10 +45,13 @@ class ManifestTests(unittest.TestCase):
     def test_menu_shared_pack_and_every_gate_are_groups_of_their_own(self):
         for path in ('index.html', 'assets/fonts/text.ttf', 'assets/ui/kit.webp', 'assets/ui/places/dawn_pass.mips.webp', 'assets/data/campaign.json'):
             self.assertEqual(resource_group(path), 'core', path)
-        for path in ('assets/figures/stone_warden.fig', 'assets/ui/portraits/stone_warden.webp', 'assets/audio/shot.wav', 'assets/shaders/plate.wgsl'):
+        for path in ('assets/figures/stone_warden.fig', 'assets/ui/portraits/stone_warden.webp', 'assets/audio/hits/flesh.ogg', 'assets/shaders/plate.wgsl'):
             self.assertEqual(resource_group(path), 'combat', path)
         self.assertEqual(resource_group('assets/places/dawn_pass/plate.mips.webp'), 'gate-1')
         self.assertEqual(resource_group('assets/places/rift_citadel/height.webp'), 'gate-6')
+        self.assertEqual(resource_group('assets/audio/places/dawn_pass.ogg'), 'gate-1')
+        self.assertEqual(resource_group('assets/audio/pages/tap.ogg'), 'core')
+        self.assertEqual(resource_group('assets/audio/music/menu_1.ogg'), 'core')
         self.assertEqual(resource_group('assets/places/dawn_pass/place.json'), 'optional')
 
     def test_page_and_game_speak_of_the_same_files(self):

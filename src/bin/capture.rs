@@ -13,10 +13,10 @@ use bevy::{
     },
 };
 use rogue_commander::game::{
-    AssetReadiness, AssetReadinessPlugin, BattleCamera, BondId, CampaignMenu, CampaignProgress,
-    CaptureTarget, ControlScheme, Enemy, GameLanguage, GamePlugin, GameSession, Hero, HeroKind,
-    HeroVitals, OnboardingPlugin, OnboardingState, PlayerBuild, RunRequest, RunRng, RunSeed,
-    SkillId, SpawnDirector,
+    AssetReadiness, AssetReadinessPlugin, AudioRecorder, BattleCamera, BondId, CampaignMenu,
+    CampaignProgress, CaptureTarget, ControlScheme, Enemy, GameLanguage, GamePlugin, GameSession,
+    Hero, HeroKind, HeroVitals, OnboardingPlugin, OnboardingState, PlayerBuild, RunRequest, RunRng,
+    RunSeed, SkillId, SpawnDirector,
     content::HEROES,
     fx::Fx,
     lead_with, parse_run_seed,
@@ -42,7 +42,8 @@ Then
                      AT: X,Y in the window, or the name or the text of a button
   set WHAT VALUE     time level xp gold wood points kills hp gate (parts of 1) horde (0 or 1)
   skill N RANK       bond N (all cards of a family)      win      lose
-  say                prints how things stand      measure S (time of a frame)";
+  say                prints how things stand      measure S (time of a frame)
+  sound NAME         keeps what is heard from here on: the mix, every bus for itself and the list of cues";
 
 /// Sixty steps a second, as on the screen of a player.
 const STEP: f32 = 1.0 / 60.0;
@@ -134,6 +135,24 @@ struct Show {
     touch: bool,
     frame: u32,
     film: Option<(String, u32, u32)>,
+    sound: Option<String>,
+}
+
+/// Sixteen bits, two channels.
+fn save_sound(file: PathBuf, sound: &[[f32; 2]]) {
+    let size = sound.len() as u32 * 4;
+    let mut bytes = Vec::with_capacity(size as usize + 44);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(size + 36).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    bytes.extend_from_slice(&AudioRecorder::RATE.to_le_bytes());
+    bytes.extend_from_slice(&(AudioRecorder::RATE * 4).to_le_bytes());
+    bytes.extend_from_slice(b"\x04\0\x10\0data");
+    bytes.extend_from_slice(&size.to_le_bytes());
+    for y in sound.iter().flatten() {
+        bytes.extend_from_slice(&((y.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    std::fs::write(file, bytes).expect("write the sound");
 }
 
 impl Show {
@@ -538,8 +557,29 @@ impl Show {
             }
             "say" => self.say(),
             "measure" => self.measure(number(1, 5.0)),
+            "sound" => {
+                self.world().resource_mut::<AudioRecorder>().running = true;
+                self.sound = Some(rest.to_owned());
+            }
             _ => panic!("'{step}'?\n{HELP}"),
         }
+    }
+
+    fn save_sounds(&mut self) {
+        let Some(name) = self.sound.take() else {
+            return;
+        };
+        let recorder = self.app.world().resource::<AudioRecorder>();
+        let file = |part: &str| self.output.join(format!("{name}{part}"));
+        save_sound(file(".wav"), &recorder.mix);
+        for (bus, sound) in recorder.buses() {
+            save_sound(file(&format!(".{bus}.wav")), sound);
+        }
+        let cues: String = recorder
+            .cues()
+            .map(|(at, cue)| format!("{at:.3}\t{cue}\n"))
+            .collect();
+        std::fs::write(file(".tsv"), cues).expect("write the list of cues");
     }
 }
 
@@ -592,6 +632,7 @@ fn main() {
         } else {
             ControlScheme::Keyboard
         })
+        .init_resource::<AudioRecorder>()
         .add_plugins(offscreen::plugins(Some(size)))
         .add_plugins((GamePlugin, AssetReadinessPlugin, OnboardingPlugin))
         .add_systems(
@@ -631,6 +672,7 @@ fn main() {
         touch,
         frame: 0,
         film: None,
+        sound: None,
     };
     let started = Instant::now();
     loop {
@@ -665,6 +707,7 @@ fn main() {
     for step in steps {
         show.perform(step);
     }
+    show.save_sounds();
     // the last pictures are still on their way
     show.film = None;
     show.wait(STEP * 8.0);
