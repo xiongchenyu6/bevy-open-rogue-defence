@@ -97,7 +97,7 @@ const drawing = (process.env.CHROMIUM_ARGS || '--use-gl=angle --use-angle=swifts
     await open(false);
     await road('1');
     assert.deepEqual([...new Set(asked.map(file => file.group))].filter(group => group !== 'core'), []);
-    console.log('PASS the road needs the first pack only,', Math.round(asked.reduce((sum, file) => sum + file.bytes, 0) / 1e5) / 10, 'MB');
+    console.log('PASS the road needs the first pack only,', Math.round([...new Set(asked)].reduce((sum, file) => sum + file.bytes, 0) / 1e5) / 10, 'MB');
     await page.keyboard.press('Enter');
     await page.locator('#downloads-dialog').waitFor({state: 'visible', timeout: 30000});
     await picture('1-download');
