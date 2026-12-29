@@ -10,6 +10,8 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var books_sampler: sampler;
 
 const TAU: f32 = 6.2831853;
+// Half the width of the road (HALF_WIDTH in src/game/road_collision.rs): warnings end where nobody can stand.
+const ROAD: f32 = 4.9;
 // The films of tools/fx/books.py: where on the sheet, frames, pixels.
 const FILMS = array<vec4<f32>, 6>(
     vec4(0.0, 0.0, 32.0, 256.0),
@@ -28,6 +30,7 @@ struct Out {
     @location(3) @interpolate(flat) how: vec4<f32>,
     @location(4) @interpolate(flat) cover: f32,
     @location(5) @interpolate(flat) size: vec2<f32>,
+    @location(6) aside: f32,
 };
 
 @vertex
@@ -52,7 +55,9 @@ fn vertex(@location(0) corner: vec3<f32>) -> Out {
     var along = corner.x;
     // the outer edge of a turn is longer than the inner one
     if (out.shape == 6) { along *= 1.0 + out.how.w * corner.y; }
-    out.position = position_world_to_clip(place.xyz + wide.xyz * along + high.xyz * corner.y);
+    let at_last = place.xyz + wide.xyz * along + high.xyz * corner.y;
+    out.aside = abs(at_last.z);
+    out.position = position_world_to_clip(at_last);
     return out;
 }
 
@@ -149,7 +154,7 @@ fn warning(inside: f32, rim: f32, filled: f32, edge: f32, flash: f32, stripe: f3
     let red = vec3(0.95, 0.16, 0.05);
     let a = max(max(0.20 + 0.10 * stripe, filled * (0.40 + 0.14 * stripe)), max(rim * 0.95, edge * 0.9));
     var rgb = mix(red * 0.8, vec3(1.0, 0.42, 0.10), max(rim, filled * 0.3));
-    rgb = mix(rgb, vec3(1.0, 0.86, 0.55), max(edge, flash));
+    rgb = mix(mix(rgb, vec3(1.0, 0.86, 0.55), edge), vec3(1.0, 0.46, 0.14), flash);
     return vec4(rgb, mix(a, 0.9, flash) * inside);
 }
 
@@ -170,6 +175,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     let r = length(p);
     let t = globals.time;
     var out = vec4(0.0);
+    if (in.shape >= 7 && in.shape <= 9 && in.aside > ROAD) { discard; }
     switch (in.shape) {
         case 0: {
             let ball = pow(max(1.0 - r, 0.0), mix(2.6, 0.7, how.x));
