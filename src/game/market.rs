@@ -1539,7 +1539,8 @@ mod tests {
         assert!((vitals.take_physical_damage(100.0) - expected).abs() < 0.001);
         let kind = super::super::HeroKind::StoneWarden;
         vitals.synchronize_level(kind, 10);
-        assert_eq!(vitals.armor, 6.0);
+        let own = super::super::content::HEROES[kind.index()].armor;
+        assert_eq!(vitals.armor, own + 6.0);
     }
 
     /// Presses a button of the stall.

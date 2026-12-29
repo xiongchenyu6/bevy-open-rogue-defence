@@ -251,7 +251,7 @@ fn card(
             flex_basis: if shape == Shape::Tall { auto() } else { px(0) },
             flex_grow: 1.0,
             flex_shrink: if shape == Shape::Tall { 0.0 } else { 1.0 },
-            height: px(shape.pick(388, 258, 118)),
+            min_height: px(shape.pick(388, 258, 118)),
             flex_direction: if shape == Shape::Tall {
                 FlexDirection::Row
             } else {
@@ -674,7 +674,7 @@ mod tests {
     #[test]
     fn a_card_shows_what_the_purchase_would_change_without_changing_it() {
         let build = PlayerBuild::default();
-        let vitals = HeroVitals::for_hero(crate::game::HeroKind::StoneWarden, 1);
+        let vitals = HeroVitals::for_hero(crate::game::HeroKind::IronBerserker, 1);
         let effects = MarketEffects::default();
         let english = GameLanguage::English;
         let facts = changes(

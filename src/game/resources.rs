@@ -238,8 +238,7 @@ impl HeroVitals {
             max_health,
             command_health_multiplier: 1.0,
             permanent_spell_power: 0.0,
-            // N1 heroes begin without innate armor; equipment may add it.
-            armor: 0.0,
+            armor: hero.armor,
             magic_resistance: 0.10,
             alive: true,
             deaths: 0,
@@ -260,7 +259,7 @@ impl HeroVitals {
             let multiplier = self.command_health_multiplier;
             let max_health = next.max_health * multiplier;
             *self = Self {
-                armor: self.armor,
+                armor: self.armor + next.armor - HEROES[self.kind.index()].armor,
                 magic_resistance: self.magic_resistance,
                 command_health_multiplier: multiplier,
                 permanent_spell_power: self.permanent_spell_power,
@@ -942,8 +941,22 @@ mod survival_tests {
                 vitals.max_health,
                 def.base_health * multiplier + vitals.strength * LIFE,
             );
+            close(vitals.armor, def.armor);
             assert_eq!(SelectedHero { kind, locked: true }.rarity(), def.rarity);
         }
+    }
+
+    #[test]
+    fn a_successor_brings_his_own_armor_and_keeps_what_was_earned() {
+        let mut vitals = HeroVitals::for_hero(HeroKind::StoneWarden, 10);
+        vitals.armor += 6.0;
+        vitals.synchronize_level(HeroKind::StormSavant, 10);
+        close(vitals.armor, 6.0);
+        vitals.synchronize_level(HeroKind::StoneWarden, 10);
+        close(
+            vitals.armor,
+            HEROES[HeroKind::StoneWarden.index()].armor + 6.0,
+        );
     }
 
     #[test]
