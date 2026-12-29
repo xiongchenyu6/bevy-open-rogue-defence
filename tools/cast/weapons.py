@@ -188,6 +188,7 @@ def gear_crossbow():
 
 
 ALL = {f.__name__: f for f in (stone_sword, blood_axe, rift_blade, tide_blade, sun_sword, sun_shield, void_scythe, storm_rod, chant_staff, crown_staff, bone_sword, iron_maul, ember_crossbow, gear_crossbow)}
+ALL.update({f.__name__ + "_left": lambda f=f: (f()[0], OTHER) for f in (rift_blade, tide_blade)})
 
 if __name__ == "__main__":
     out, *names = sys.argv[sys.argv.index("--") + 1:]

@@ -196,8 +196,6 @@ const BORROWED: &[(&str, &str)] = &[
     ("grove_artificer", "spirit_keeper"),
     ("solar_vanguard", "stone_warden"),
     ("void_reaper", "stone_warden"),
-    ("core_rusher", "rift_sapper"),
-    ("iron_colossus", "rift_sapper"),
     ("burrow_stalker", "rift_sapper"),
     ("split_spore", "rift_sapper"),
     ("null_eye", "rift_sapper"),

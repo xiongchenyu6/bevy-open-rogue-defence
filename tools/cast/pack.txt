@@ -10,3 +10,18 @@ void_caster | --glow ff6a20:18 --grade 150d28,4a2474,b57be6 --eyes ffb040 --size
 chanting_acolyte | --weapon chant_staff hand_r --glow ff6a20:10 --grade 1a0c14,7c1a24,e0a878 --eyes ffc040 --size 640
 ember_ranger | --weapon ember_crossbow hand_r --glow ff7a20:18
 iron_berserker | --weapon blood_axe hand_r --glow ff2010:10
+iron_colossus | --weapon iron_maul hand_r --glow ff6a20:18 --grade 10121a,40404c,c8a07c --eyes ffb040 --size 640
+core_rusher | --glow ff6a20:18 --grade 160c12,7a2016,e8a060:0.6 --eyes ffc040 --size 512 --clips idle:loop walk:loop run:loop bite@0.458 roar rise fall sleep:loop
+tide_walker | --weapon tide_blade hand_r --weapon tide_blade_left hand_l --glow 40e0e0:12
+star_wagerer |
+rift_dancer | --weapon rift_blade hand_r --weapon rift_blade_left hand_l --glow ff20a0:16
+grove_artificer | --weapon gear_crossbow hand_r --glow 40ff40:16
+solar_vanguard | --weapon sun_sword hand_r --weapon sun_shield hand_l
+void_reaper | --weapon void_scythe hand_r --glow a040ff:20 --lift 1.2
+siege_lobber | --glow ff6a20:18 --grade 12100f,4a3c34,c09a78 --eyes ff5020 --size 640
+split_spore | --glow ff6a20:18 --grade 120e18,5a4470,d8b0e0:0.6 --eyes ff6a20 --size 512
+cinder_colossus | --glow ff6a20:18 --size 1024
+dread_veil | --glow a040ff:20 --lift 1.3 --size 1024
+green_regent | --glow 60ff20:20 --lift 1.2 --size 1024
+sun_crown_magus | --weapon crown_staff hand_r --glow ff2010:12 --size 1024
+bone_sentry | --weapon bone_sword hand_r --eyes 40fff0 --size 512
