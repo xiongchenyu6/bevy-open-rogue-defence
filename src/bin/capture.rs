@@ -197,14 +197,26 @@ impl Show {
         }
     }
 
+    /// The battle goes on undrawn until this happens; a film gets its pictures all the same.
     fn until(&mut self, what: &str) {
         let mut left = 2400.0;
+        self.light(false);
         while !self.holds(what) {
-            self.app.update();
             left -= STEP;
             assert!(left > 0.0, "forty minutes without '{what}'");
+            if let Some((_, every, _)) = self.film
+                && (self.frame + 2).is_multiple_of(every)
+            {
+                self.light(true);
+                self.wait(STEP * 3.0);
+                self.light(false);
+            } else {
+                self.frame += 1;
+                self.app.update();
+            }
         }
-        self.wait(STEP * 2.0);
+        self.light(true);
+        self.wait(STEP * 3.0);
     }
 
     fn holds(&mut self, what: &str) -> bool {
