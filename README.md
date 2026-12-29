@@ -66,7 +66,7 @@ Linux发行构建见[桌面发行](docs/desktop-release.md)。其他构建入口
 
 ## 素材与参考
 
-角色和场景采用注明来源的CC0模型，中文字库为Noto Sans SC子集并保留OFL许可。装备插画包含本项目生成的原创图片；音效由项目工具合成。各类来源与许可分别记录在：
+角色和场景采用注明来源的CC0模型，中文字库为Noto Sans SC子集并保留OFL许可。装备插画包含本项目生成的原创图片；音乐与音效由`tools/audio`中的程序合成，并混入注明来源的公有领域、CC0与CC BY录音。各类来源与许可分别记录在：
 
 - [模型来源](assets/models/SOURCES.md)、[UI素材来源](assets/ui/SOURCES.md)。
 - [黑市插画](assets/ui/market/SOURCE.md)、[合成装备插画](assets/ui/recipes/SOURCE.md)。

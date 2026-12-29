@@ -2,6 +2,7 @@
 //! break apart, so that a glance tells who did what.
 use super::{Chip, Film, Fx, Mote, Shape, Solid};
 use crate::game::{
+    audio::Cue,
     bonds::DamageElement,
     stage::{LOOK, RIGHT, UP},
 };
@@ -265,6 +266,7 @@ impl Fx {
     pub fn blast(&mut self, at: Vec3, radius: f32, element: DamageElement) {
         let colour = colour_of(element);
         let ground = at.with_y(0.0);
+        self.sound(Cue::blast(element), ground);
         self.shock(ground, radius, colour);
         self.flash(ground + Vec3::Y * 0.6, Vec3::Y, radius * 0.9, colour, 0.3);
         self.sparks(

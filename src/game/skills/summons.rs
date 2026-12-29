@@ -152,6 +152,7 @@ pub(super) fn update_skill_summons(
         });
         if let Some((target, _)) = target {
             for _ in 0..blows {
+                field.fx.sound(Cue::BoneShot, transform.translation);
                 commands.spawn(SkillStrike::on(
                     target,
                     sentry.damage,
@@ -182,6 +183,7 @@ pub(super) fn update_skill_summons(
             });
             if let Some((target, _)) = target {
                 for _ in 0..blows {
+                    field.fx.sound(Cue::Bite, transform.translation);
                     commands.spawn(SkillStrike::on(
                         target,
                         hound.damage,
@@ -257,6 +259,7 @@ pub(super) fn update_rare_summons(
                 let from = transform.translation;
                 let way = (there - from).with_y(0.0).normalize_or(Vec3::X);
                 for _ in 0..shots {
+                    field.fx.sound(Cue::Wave, from);
                     shoot(
                         &mut commands,
                         from,
@@ -318,6 +321,7 @@ pub(super) fn update_rare_summons(
                     0,
                 );
                 for _ in 0..shots {
+                    field.fx.sound(Cue::Bolt, from);
                     commands.spawn((
                         Transform::from_translation(from).looking_to(way, Vec3::Y),
                         Projectile {
@@ -426,6 +430,7 @@ pub(super) fn update_epic_summons(
                 let from = transform.translation;
                 let way = (there - from).with_y(0.0).normalize_or(Vec3::X);
                 for _ in 0..shots {
+                    field.fx.sound(Cue::WyrmBreath, from);
                     shoot(
                         &mut commands,
                         from,
@@ -499,6 +504,7 @@ pub(super) fn update_epic_summons(
                 }
             }
             for _ in 0..slams {
+                field.fx.sound(Cue::Slam, center);
                 commands.spawn(SkillStrike::at(
                     center,
                     COLOSSUS_SLAM,

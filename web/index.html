@@ -339,9 +339,36 @@
         }
       });
 
+      // Browsers let sound begin only with a touch or a key, and some forget it when the page comes back: every
+      // gesture wakes what sleeps. A hidden page is silent.
+      const desks = [];
+      for (const name of ["AudioContext", "webkitAudioContext"]) {
+        const Context = window[name];
+        if (!Context) continue;
+        window[name] = class extends Context {
+          constructor(...options) {
+            super(...options);
+            desks.push(this);
+          }
+        };
+      }
+      const wakeSound = () => {
+        for (const desk of desks) {
+          if (desk.state !== "running" && desk.state !== "closed") desk.resume().catch(() => {});
+        }
+      };
+      for (const gesture of ["pointerup", "touchend", "keydown"]) {
+        window.addEventListener(gesture, wakeSound, { capture: true, passive: true });
+      }
+
       if (consumeCacheResume()) start.click();
 
       document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          wakeSound();
+        } else {
+          for (const desk of desks) desk.suspend().catch(() => {});
+        }
         if (
           document.visibilityState === "visible" &&
           (!wakeLock || wakeLock.released)

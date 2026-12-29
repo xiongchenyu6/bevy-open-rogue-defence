@@ -2,6 +2,7 @@
 //! and a great one for each ultimate.
 use super::super::{
     HeroKind,
+    audio::Cue,
     bonds::DamageElement,
     fx::{DUST, Film, Fx, Mote, Shape, hot},
     hero::colour,
@@ -48,8 +49,12 @@ pub(super) fn sign(fx: &mut Fx, kind: HeroKind, at: Vec3) {
             // at the foot of the wall, where it can be seen
             let door = Vec3::new(ground.x + 1.2, 0.0, ground.z);
             fx.mend(door, 1.3, 9);
+            fx.sound(Cue::Heal, door);
         }
-        _ => fx.mend(ground, 0.9, 6),
+        _ => {
+            fx.mend(ground, 0.9, 6);
+            fx.sound(Cue::Heal, ground);
+        }
     }
 }
 
@@ -172,6 +177,9 @@ fn cast(fx: &mut Fx, kind: HeroKind, from: Vec3, to: Vec3) {
 pub(super) fn pulse(fx: &mut Fx, kind: HeroKind, from: Vec3, at: Vec3, radius: f32) {
     let (from, at) = (from.with_y(0.0), at.with_y(0.0));
     let tone = colour(kind);
+    if let Some(cue) = Cue::pulse(kind) {
+        fx.sound(cue, at);
+    }
     match kind {
         HeroKind::StormSavant => {
             let high = at + Vec3::new(fx.between(-1.0, 1.0), 8.5, 0.0);

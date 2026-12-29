@@ -266,7 +266,6 @@ impl Plugin for CombatPlugin {
                     assault::fly,
                     auto_attack,
                     ranged_release::release_pending,
-                    super::audio::play_melee_swings,
                     basic_attacks::resolve_swings,
                     move_projectiles,
                     projectile_hits,
@@ -1444,7 +1443,6 @@ fn auto_attack(
             };
             if weapon.melee() {
                 commands.spawn(PendingSwing {
-                    whoosh_consumed: false,
                     hero: hero_entity,
                     target: target_entity,
                     kind: vitals.kind,

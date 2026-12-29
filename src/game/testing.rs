@@ -15,6 +15,11 @@ use std::time::{Duration, Instant};
 
 /// Everything is loaded and the first commanders offer themselves. A step is a sixtieth of a second.
 pub fn whole_game(window: Vec2) -> App {
+    whole_game_with(window, |_| ())
+}
+
+/// The same, with something more in it from the beginning.
+pub fn whole_game_with(window: Vec2, more: impl FnOnce(&mut App)) -> App {
     let size = window.as_uvec2();
     let mut app = App::new();
     app.add_plugins(
@@ -53,8 +58,6 @@ pub fn whole_game(window: Vec2) -> App {
     .register_asset_loader(bevy::image::ImageLoader::new(
         bevy::image::CompressedImageFormats::NONE,
     ))
-    .init_asset::<bevy::audio::AudioSource>()
-    .init_asset_loader::<bevy::audio::AudioLoader>()
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1.0 / 60.0,
     )))
@@ -68,6 +71,7 @@ pub fn whole_game(window: Vec2) -> App {
     app.world_mut()
         .resource_mut::<super::OnboardingState>()
         .known = u8::MAX;
+    more(&mut app);
     app.finish();
     app.cleanup();
     let start = Instant::now();

@@ -12,7 +12,9 @@ EXCLUDED = {'sw.js', 'asset-manifest.json', 'build.json', 'release-index.json', 
 # The gates in the order of the campaign: each has a battlefield of its own (`src/game/campaign.rs`).
 GATES = ('dawn_pass', 'tidal_causeway', 'ember_foundry', 'frozen_bridge', 'green_cloister', 'rift_citadel')
 # What the page and the menus read before an expedition begins (`menu_asset` in `src/game/demand_assets.rs`).
-MENU = ('assets/fonts/', 'assets/ui/kit.webp', 'assets/ui/tiles.mips.webp', 'assets/ui/places/', 'assets/data/')
+MENU = ('assets/fonts/', 'assets/ui/kit.webp', 'assets/ui/tiles.mips.webp', 'assets/ui/places/', 'assets/data/',
+        'assets/audio/pages/', 'assets/audio/music/menu_1.ogg', 'assets/audio/music/menu_2.ogg',
+        'assets/audio/music/menu_3.ogg')
 
 
 def resource_group(path: str):
@@ -21,7 +23,7 @@ def resource_group(path: str):
     if not path.startswith('assets/') or path.startswith(MENU):
         return 'core'
     for number, gate in enumerate(GATES, 1):
-        if path.startswith(f'assets/places/{gate}/'):
+        if path.startswith((f'assets/places/{gate}/', f'assets/audio/places/{gate}.')):
             return f'gate-{number}'
     return 'combat'
 

@@ -137,7 +137,6 @@ fn failed(server: &AssetServer, id: UntypedAssetId) -> bool {
 fn inspect(
     server: Res<AssetServer>,
     needed: Res<Needed>,
-    audio: Option<Res<super::audio::GameAudio>>,
     font: Option<Res<UiFont>>,
     mut gate: ResMut<AssetReadiness>,
 ) {
@@ -150,9 +149,6 @@ fn inspect(
     };
     // Anybody may appear during the expedition, so everybody has to be there.
     let mut ids: HashSet<_> = needed.0.values().flatten().map(|file| file.id()).collect();
-    if let Some(audio) = audio {
-        ids.extend(audio.required_ids());
-    }
     ids.extend([&font.text, &font.title].map(|face| face.id().untyped()));
     gate.required = ids.into_iter().collect();
     gate.total = gate.required.len();

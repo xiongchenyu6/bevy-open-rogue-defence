@@ -112,7 +112,7 @@
 
 桌面、Web和移动端需要分别验收，存在构建入口或布局分支不等于已经满足各平台交付要求。
 
-规则入口：[设置与导航](settings-navigation.md)、[手柄输入](controller-input.md)、[远征加载](expedition-loading.md)、[音频恢复](audio-device-recovery.md)、[桌面发行](desktop-release.md)。
+规则入口：[设置与导航](settings-navigation.md)、[手柄输入](controller-input.md)、[远征加载](expedition-loading.md)、[声音](audio.md)、[桌面发行](desktop-release.md)。
 
 ## 当前验收边界
 

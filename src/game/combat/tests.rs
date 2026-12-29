@@ -769,10 +769,6 @@ fn melee_basics_require_weapon_reach_and_count_one_swing() {
     );
 }
 
-mod melee_audio_tests {
-    include!("melee_audio_tests.rs");
-}
-
 #[test]
 fn weapon_contact_uses_shared_damage_resolution_and_cannot_hit_behind() {
     let mut app = projectile_test_app();
@@ -795,7 +791,6 @@ fn weapon_contact_uses_shared_damage_resolution_and_cannot_hit_behind() {
     app.world_mut().entity_mut(primary).insert(EnemyArmor(20.0));
     app.world_mut().entity_mut(nearby).insert(EnemyArmor(20.0));
     app.world_mut().spawn(PendingSwing {
-        whoosh_consumed: false,
         hero,
         target: primary,
         kind: HeroKind::StoneWarden,
@@ -843,7 +838,6 @@ fn melee_target_can_leave_reach_during_windup() {
         .spawn((test_enemy(100.0), Transform::from_xyz(1.0, 0.0, 0.0)))
         .id();
     app.world_mut().spawn(PendingSwing {
-        whoosh_consumed: false,
         hero,
         target,
         kind: HeroKind::IronBerserker,
@@ -955,7 +949,6 @@ fn absorbed_melee_strikes_at_ranged_target_without_counting_another_basic_attack
             origin: Vec3::new(4.4, 0.0, 0.0),
         },
         PendingSwing {
-            whoosh_consumed: false,
             hero,
             target,
             kind: HeroKind::StoneWarden,

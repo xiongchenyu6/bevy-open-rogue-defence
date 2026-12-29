@@ -52,7 +52,7 @@ impl Plugin for HitFeedbackPlugin {
                     .chain()
                     .in_set(HitFeedbackSet),
             )
-            .add_systems(Last, clear_frame_events);
+            .add_systems(Last, clear_frame_events.after(super::audio::Listen));
     }
 }
 
