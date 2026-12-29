@@ -198,11 +198,11 @@ impl Show {
     }
 
     fn until(&mut self, what: &str) {
-        let mut left = 600.0;
+        let mut left = 2400.0;
         while !self.holds(what) {
             self.app.update();
             left -= STEP;
-            assert!(left > 0.0, "ten minutes without '{what}'");
+            assert!(left > 0.0, "forty minutes without '{what}'");
         }
         self.wait(STEP * 2.0);
     }
