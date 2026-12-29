@@ -263,6 +263,7 @@ fn run_boss_mechanics(
             &BossEnemy,
             &mut Enemy,
             &mut Transform,
+            Option<&super::combat::EnemyBreachDamage>,
             Option<&super::encounter_bosses::CampCombatant>,
         ),
         With<BossEnemy>,
@@ -279,7 +280,7 @@ fn run_boss_mechanics(
     let delta = time.delta_secs();
 
     for (entity, state) in &mut runtime.states {
-        let Ok((boss, mut enemy, mut transform, camp)) = bosses.get_mut(*entity) else {
+        let Ok((boss, mut enemy, mut transform, breach, camp)) = bosses.get_mut(*entity) else {
             continue;
         };
         let hero_position = hero_position.filter(|position| {
@@ -392,6 +393,8 @@ fn run_boss_mechanics(
             core_position,
             variant,
         );
+        // what makes it strike harder makes it break more of the wall as well
+        let breach = breach.map_or(0.0, |breach| breach.0) * enemy.damage / state.base_damage;
         dangers::spawn_dangers(
             &mut commands,
             *entity,
@@ -402,7 +405,7 @@ fn run_boss_mechanics(
             &session,
             variant,
             state.enraged,
-            enemy.damage,
+            (enemy.damage, breach),
             profile.warning_secs,
         );
         state.pending = Some(PendingAbility {
@@ -476,7 +479,7 @@ fn resolve_ability(
                 (state.entity, to),
                 boss_summon_count(index, state.enraged, state.summon_count),
                 3,
-                session.elapsed,
+                session.wave,
             ) {
                 return false;
             }
@@ -522,7 +525,7 @@ fn resolve_ability(
                 (state.entity, transform.translation),
                 boss_summon_count(index, state.enraged, state.summon_count),
                 1,
-                session.elapsed,
+                session.wave,
             ) {
                 return false;
             }
@@ -597,17 +600,17 @@ fn spawn_pressure_wave(
     owner_origin: (Entity, Vec3),
     count: usize,
     scene_index: usize,
-    elapsed: f32,
+    wave: u32,
 ) -> bool {
     if count == 0 {
         return true;
     }
     let (owner, origin) = owner_origin;
-    let growth = 1.0 + elapsed / 600.0;
-    let hp = 115.0 * growth.powf(1.12);
     let scene_index = scene_index.min(3);
     let kind = if scene_index == 1 { 1 } else { 0 };
-    let look = cast::look(ENEMIES[scene_index].look);
+    let soldier = &ENEMIES[scene_index];
+    let hp = soldier.hp * super::waves::wave(wave).health;
+    let look = cast::look(soldier.look);
     let bodies: Vec<_> = (0..count)
         .map(|unit| {
             let centered = unit as f32 - (count as f32 - 1.0) * 0.5;
@@ -645,7 +648,7 @@ fn spawn_pressure_wave(
                 hp,
                 max_hp: hp,
                 speed: 2.05 + count as f32 * 0.08,
-                damage: 10.0 + elapsed / 180.0,
+                damage: soldier.damage,
                 xp: 0,
                 wood: 0,
                 gold: 0,
@@ -712,7 +715,7 @@ pub(crate) fn test_release_fatal_circle(world: &mut World, boss: Entity, hero: V
                 &session,
                 0,
                 false,
-                100_000.,
+                (100_000., 0.),
                 0.,
             );
         })
@@ -892,7 +895,7 @@ mod tests {
                     (Entity::PLACEHOLDER, Vec3::ZERO),
                     5,
                     1,
-                    1_500.0,
+                    25,
                 )
             })
             .unwrap();
@@ -1126,7 +1129,7 @@ mod tests {
                 &session,
                 0,
                 false,
-                10.,
+                (10., 10.),
                 0.9,
             );
         }

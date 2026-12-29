@@ -201,7 +201,7 @@ class BuildWrapperTests(unittest.TestCase):
         repo = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / 'project'
-            for directory in ['scripts', 'tools', 'src', 'web', 'assets/fonts', 'assets/data', 'THIRD_PARTY_NOTICES', 'fakebin']:
+            for directory in ['scripts', 'tools', 'src', 'web', 'assets/fonts', 'assets/data', 'fakebin']:
                 (root / directory).mkdir(parents=True, exist_ok=True)
             for name in ['scripts/build-wasm.sh', 'tools/web_engine_inputs.py', 'tools/reuse_web_engine.py', 'tools/generate_web_manifest.py']:
                 shutil.copyfile(repo / name, root / name)

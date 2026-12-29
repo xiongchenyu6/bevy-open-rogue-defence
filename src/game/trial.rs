@@ -66,9 +66,6 @@ pub(crate) const TOWER_DURATION: f32 = 25.0;
 pub(crate) const GOLD_DURATION: f32 = 20.0;
 pub(crate) const TOWER_COOLDOWN: f32 = 8.0;
 pub(crate) const GOLD_COOLDOWN: f32 = 60.0;
-const COMMAND_ATTACK_MULTIPLIER: f32 = 1.05;
-const COMMAND_HEALTH_MULTIPLIER: f32 = 1.06;
-const COMMAND_XP_BONUS: f32 = 0.10;
 
 #[allow(clippy::too_many_arguments)]
 fn challenge_input(
@@ -355,17 +352,17 @@ pub(crate) fn complete_tower_challenge(
     state.growth_ranks[growth.index()] = state.growth_ranks[growth.index()].saturating_add(1);
     state.last_growth = Some(growth);
     match growth {
-        CommandGrowth::Attack => build.attack_damage *= COMMAND_ATTACK_MULTIPLIER,
+        CommandGrowth::Attack => build.attack_damage *= 1.0 + growth.share(),
         CommandGrowth::Vitality => {
             let previous = vitals.max_health;
-            vitals.command_health_multiplier *= COMMAND_HEALTH_MULTIPLIER;
-            vitals.max_health *= COMMAND_HEALTH_MULTIPLIER;
+            vitals.command_health_multiplier *= 1.0 + growth.share();
+            vitals.max_health *= 1.0 + growth.share();
             if vitals.alive {
                 vitals.health =
                     (vitals.health + vitals.max_health - previous).min(vitals.max_health);
             }
         }
-        CommandGrowth::Insight => session.xp_multiplier += COMMAND_XP_BONUS,
+        CommandGrowth::Insight => session.xp_multiplier += growth.share(),
     }
     state.level = level;
     state.active = false;
@@ -584,7 +581,11 @@ mod tests {
 
         let scaled = app.world().get::<Enemy>(regular).unwrap();
         assert_eq!(scaled.max_hp, 100.0 * catalog.chapter(5).health_scale);
-        assert_eq!(scaled.damage, 10.0 * catalog.chapter(5).damage_scale);
+        let might = super::super::waves::wave(app.world().resource::<GameSession>().wave).might;
+        assert_eq!(
+            scaled.damage,
+            10.0 * might * catalog.chapter(5).damage_scale
+        );
         let challengers: Vec<_> = app
             .world_mut()
             .query::<(&Enemy, &TrialEnemy)>()
@@ -599,7 +600,7 @@ mod tests {
             };
             assert_eq!(
                 (hp, max_hp, damage),
-                (expected_hp, expected_hp, expected_damage)
+                (expected_hp, expected_hp, expected_damage * might)
             );
         }
     }

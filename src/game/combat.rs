@@ -17,9 +17,7 @@ use super::missiles;
 use super::roster::{Field, Rank};
 use super::skills::SkillRuntime;
 use super::trial::{complete_gold_target, complete_tower_challenge};
-use super::waves::{
-    WAVES, WaveDef, choose_archetype, rush_champion, rush_warning, scheduled_spawn_count,
-};
+use super::waves::{WaveDef, choose_archetype, rush_champion, rush_warning, scheduled_spawn_count};
 mod assault;
 pub(crate) use assault::{Assault, ENTRANCE, HostileShot};
 mod enemy_pressure;
@@ -421,15 +419,6 @@ fn clear_finished_field(
     }
 }
 
-fn pressure_wave(
-    mut wave: WaveDef,
-    number: u32,
-    settings: Option<&EnemyPressureSettings>,
-) -> WaveDef {
-    wave.hp_multiplier *= settings.map_or(1.0, |settings| settings.at_wave(number).health);
-    wave
-}
-
 fn spawn_wave(
     mut commands: Commands,
     time: Res<Time>,
@@ -440,7 +429,6 @@ fn spawn_wave(
     mut rng: ResMut<RunRng>,
     mut encounters: ResMut<EncounterState>,
     mut field: Field,
-    pressure: Option<Res<EnemyPressureSettings>>,
     living_enemies: Query<
         (),
         (
@@ -473,8 +461,7 @@ fn spawn_wave(
     let occupied = living_enemies.iter().count().max(field.roster.horde());
 
     let delta = time.delta_secs();
-    let wave_index = session.wave.saturating_sub(1).min(24) as usize;
-    let wave = pressure_wave(WAVES[wave_index], session.wave, pressure.as_deref());
+    let wave = *super::waves::wave(session.wave);
     let minute =
         super::campaign::timeline_seconds(session.elapsed, session.duration).rem_euclid(60.0);
     if let Some(raid) = raid.as_deref_mut() {
@@ -486,11 +473,7 @@ fn spawn_wave(
     }
     if wave_runtime.wave != session.wave {
         if wave_runtime.wave > 0 {
-            let previous = pressure_wave(
-                WAVES[wave_runtime.wave.saturating_sub(1).min(24) as usize],
-                wave_runtime.wave,
-                pressure.as_deref(),
-            );
+            let previous = *super::waves::wave(wave_runtime.wave);
             while wave_runtime.spawned < previous.count {
                 let mut budget = next_spawn_budget(
                     previous,
@@ -509,11 +492,7 @@ fn spawn_wave(
                 wave_runtime.spawned += 1;
             }
             for skipped_wave in wave_runtime.wave + 1..session.wave {
-                let skipped = pressure_wave(
-                    WAVES[skipped_wave.saturating_sub(1).min(24) as usize],
-                    skipped_wave,
-                    pressure.as_deref(),
-                );
+                let skipped = *super::waves::wave(skipped_wave);
                 for spawned in 0..skipped.count {
                     let mut budget = next_spawn_budget(
                         skipped,
@@ -698,9 +677,8 @@ fn spawn_budget_totals(budgets: &[SpawnBudget]) -> SpawnBudgetTotals {
             };
             let elite_damage = if budget.elite { 1.8 } else { 1.0 };
             let elite_reward = if budget.elite { 8 } else { 1 };
-            total.hp += def.hp * budget.wave.hp_multiplier * elite_health * hunted_health;
-            total.breach_damage +=
-                def.breach_damage as f32 * budget.wave.damage_multiplier * elite_damage;
+            total.hp += def.hp * budget.wave.health * elite_health * hunted_health;
+            total.breach_damage += def.breach_damage * elite_damage;
             total.xp = total
                 .xp
                 .saturating_add(u32::from(def.xp).saturating_mul(elite_reward));
@@ -768,9 +746,7 @@ fn spawn_enemy_group(
                 } else {
                     representative.speed_jitter
                 },
-            damage: def.damage
-                * representative.wave.damage_multiplier
-                * if elite { 1.8 } else { 1.0 },
+            damage: def.damage * if elite { 1.8 } else { 1.0 },
             xp: totals.xp,
             wood: totals.wood,
             gold: totals.gold,
@@ -837,6 +813,12 @@ fn spawn_boss(commands: &mut Commands, field: &mut Field, index: usize) -> Optio
         EnemyBreachDamage(boss.damage_per_second),
     ));
     Some(entity)
+}
+
+/// The life that a blow gives back. However hard it is, it is never more than 0.4 % of the full
+/// life: whoever stands in the middle of a crowd must not become immortal by hitting all of it.
+fn leech(damage: f32, share: f32, max_health: f32) -> f32 {
+    (damage * share).min(max_health * 0.004)
 }
 
 /// Boss lunges and teleports cannot tunnel through a standing road barrier.
@@ -2179,10 +2161,9 @@ fn projectile_hits(
                             speed_effect,
                         );
                     }
-                    vitals.heal(
-                        resolution.hp_damage
-                            * (market_effects.life_leech() + bond_runtime.life_leech()),
-                    );
+                    let share = market_effects.life_leech() + bond_runtime.life_leech();
+                    let back = leech(resolution.hp_damage, share, vitals.max_health);
+                    vitals.heal(back);
                 }
                 if profile.class == DamageClass::Attack
                     && !profile.market_proc

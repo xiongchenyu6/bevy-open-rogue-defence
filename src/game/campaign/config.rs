@@ -38,6 +38,13 @@ impl ChapterCatalog {
         }
         Ok(catalog)
     }
+    /// The same road with foes of another strength, for the simulator to try out.
+    pub fn strengthen(&mut self, health: f32, damage: f32) {
+        for chapter in &mut self.chapters {
+            chapter.health_scale *= health;
+            chapter.damage_scale *= damage;
+        }
+    }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn read_native() -> io::Result<Self> {
         Self::parse(&std::fs::read("assets/data/campaign.json")?)
@@ -276,7 +283,8 @@ mod tests {
             600.
         );
         app.insert_resource(catalog)
-            .insert_resource(CampaignRun::default());
+            .insert_resource(CampaignRun::default())
+            .init_resource::<crate::game::GameSession>();
         let enemy = app
             .world_mut()
             .spawn(Enemy {
@@ -294,7 +302,11 @@ mod tests {
         let scaling = app.world_mut().register_system(super::super::scale_enemies);
         app.world_mut().run_system(scaling).unwrap();
         let result = app.world().get::<Enemy>(enemy).unwrap();
-        assert_eq!((result.max_hp, result.damage, result.gold), (250., 30., 40));
+        let might = crate::game::waves::wave(1).might;
+        assert_eq!(
+            (result.max_hp, result.damage, result.gold),
+            (250., 30. * might, 40)
+        );
         std::fs::remove_dir_all(folder).unwrap();
     }
     #[test]

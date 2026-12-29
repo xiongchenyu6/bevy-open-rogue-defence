@@ -5,7 +5,7 @@ use bevy::prelude::*;
 
 use super::super::content::{BOSSES, ENEMIES};
 use super::super::roster::Field;
-use super::super::waves::WAVES;
+use super::super::waves;
 use super::super::{GameSession, SpawnDirector};
 use super::{ARRIVALS, EliteAffixKind, SpawnBudget, spawn_boss, spawn_enemy};
 
@@ -42,7 +42,7 @@ pub(crate) fn spawn_debug_request(
             elite_affix,
         } => {
             let archetype = archetype % DEBUG_ENEMY_COUNT;
-            let wave = WAVES[wave_number.saturating_sub(1).min(24) as usize];
+            let wave = *waves::wave(wave_number);
             let affix = elite_affix.map(elite_affix_from_index);
             spawn_enemy(
                 commands,

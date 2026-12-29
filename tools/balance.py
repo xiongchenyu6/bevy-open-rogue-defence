@@ -42,6 +42,7 @@ def run(options):
     earned = numbers(options.shards) if options.shards else EARNED
     battles = [
         [hero, str(chapter), str(seed), f"shards={earned[chapter % len(earned)]}"]
+        + [f"{what}={value}" for what, value in (("health", options.health), ("damage", options.damage)) if value]
         + (["idle"] if options.idle else [])
         + (["coarse"] if options.coarse else [])
         for seed in numbers(options.seeds)
@@ -116,6 +117,12 @@ def show(options):
             f"  {middle(run['step_ms'] for run in here):9.2f}"
         )
 
+    print("\nseconds a lord lives", *(f"{5 * (n + 1):>5} min" for n in range(5)))
+    for c in chapters:
+        fell = [run["lords_fell"] for run in runs if run["chapter"] == c]
+        lived = [middle(times[n] - 300 * (n + 1) for times in fell if len(times) > n) for n in range(5)]
+        print(f"gate {c + 1:15}", *(f"{seconds:9.0f}" for seconds in lived))
+
     print("\nmiddle values at minute", *(f"{m:>6}" for m in range(3, 26, 3)))
     for c in chapters:
         curves = [run["curve"] for run in runs if run["chapter"] == c]
@@ -152,6 +159,8 @@ def main():
     one.add_argument("--chapters", default="0-5")
     one.add_argument("--seeds", default="1-3")
     one.add_argument("--shards", help="spent on training, one number or one for every chapter")
+    one.add_argument("--health", help="times the health of all foes, to try it out")
+    one.add_argument("--damage", help="times their damage")
     one.add_argument("--idle", action="store_true")
     one.add_argument("--coarse", action="store_true", help="thirty steps a second")
     one.add_argument("-j", "--jobs", type=int, default=10)

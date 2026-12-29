@@ -85,7 +85,7 @@ class RetentionTests(unittest.TestCase):
             template.write_text(TOKEN)
             files = {'index.html': 'core', 'assets/data/campaign.json': 'core',
                      'assets/ui/kit.webp': 'core', 'assets/figures/stone_warden.fig': 'combat',
-                     'assets/audio/shot.wav': 'combat', 'THIRD_PARTY_NOTICES/license.txt': 'optional'}
+                     'assets/audio/shot.wav': 'combat', 'assets/fonts/OFL.txt': 'optional'}
             for path in files:
                 target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)

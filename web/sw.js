@@ -8,7 +8,6 @@ const CLIENTS = PREFIX + '-clients';
 const key = (type, id) => new URL('__pwa/' + type + '/' + encodeURIComponent(id), SCOPE).href;
 const blobKey = file => key('sha256', file.sha256);
 const groupOf = file => file.group || (
-  file.path.startsWith('THIRD_PARTY_NOTICES/') ? 'optional' :
   !file.path.startsWith('assets/') || /^assets\/(fonts\/|ui\/(kit|tiles|places)|data\/)/.test(file.path) ? 'core' : 'combat');
 const allGroups = manifest => [...new Set(manifest.files.map(groupOf))];
 const selected = (manifest, encoding, groups) => manifest.files.filter(f =>

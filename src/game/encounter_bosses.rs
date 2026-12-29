@@ -14,10 +14,11 @@ use super::{
 use bevy::prelude::*;
 
 pub const ADVENTURE_OFFER_TIMES: [f32; 3] = [180.0, 480.0, 780.0];
-/// The lairs on the far side of the road, a little higher than it.
+/// The lairs on the far side of the road, a little higher than it. The middle one is a pool: whoever
+/// lives there stands in the water.
 pub const ADVENTURE_SITES: [Vec3; 3] = [
     Vec3::new(2.2, LAIR_HEIGHT, -8.9),
-    Vec3::new(7.3, LAIR_HEIGHT, -8.9),
+    Vec3::new(7.3, LAIR_HEIGHT - 0.32, -8.9),
     Vec3::new(12.4, LAIR_HEIGHT, -8.9),
 ];
 /// Where a leader comes down when it leaps over the parapet.
@@ -72,7 +73,7 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
         name_en: "Embermaw Alpha",
         name_zh: "炎牙兽王",
         move_speed: 0.9,
-        hp: 5000.0,
+        hp: 30_000.0,
         damage: 18.0,
         reward_xp: 400,
         reward_gold: 600,
@@ -99,7 +100,7 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
         name_en: "Tidehorn Matriarch",
         name_zh: "潮角巨兽",
         move_speed: 0.75,
-        hp: 18000.0,
+        hp: 200_000.0,
         damage: 30.0,
         reward_xp: 700,
         reward_gold: 1200,
@@ -126,7 +127,7 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
         name_en: "Plaguejaw Elder",
         name_zh: "疫颚长老",
         move_speed: 0.8,
-        hp: 45000.0,
+        hp: 650_000.0,
         damage: 45.0,
         reward_xp: 1000,
         reward_gold: 2000,
@@ -213,7 +214,9 @@ pub struct AdventureDanger {
     pub warning_secs: f32,
     pub active: bool,
     pub shape: AdventureDangerShape,
+    /// Against the commander, and against the wall.
     damage: f32,
+    breach: f32,
     physical: bool,
     freeze_secs: f32,
     active_secs: f32,
@@ -235,6 +238,7 @@ fn tick_adventure_skills(
         Entity,
         &EncounterBoss,
         &Enemy,
+        &EnemyBreachDamage,
         &Transform,
         &mut AdventureSkillClock,
     )>,
@@ -247,7 +251,7 @@ fn tick_adventure_skills(
     let Some(hero) = hero.iter().next() else {
         return;
     };
-    for (owner, boss, enemy, transform, mut clock) in &mut leaders {
+    for (owner, boss, enemy, breach, transform, mut clock) in &mut leaders {
         if enemy.hp <= 0.0 {
             continue;
         }
@@ -305,7 +309,7 @@ fn tick_adventure_skills(
             kind as u8,
             transform.translation,
             target,
-            enemy.damage,
+            (enemy.damage, breach.0),
             clock.enraged,
         );
         cues.write(EnemyAttackCue {
@@ -328,7 +332,7 @@ fn spawn_adventure_dangers(
     kind: u8,
     origin: Vec3,
     target: Vec3,
-    attack: f32,
+    (attack, breach): (f32, f32),
     enraged: bool,
 ) -> f32 {
     let size = if enraged { 1.2 } else { 1.0 };
@@ -426,6 +430,7 @@ fn spawn_adventure_dangers(
                 active: false,
                 shape,
                 damage: attack * ratio * power,
+                breach: breach * ratio * power,
                 physical,
                 freeze_secs: freeze,
                 active_secs: active,
@@ -568,7 +573,7 @@ fn tick_adventure_dangers(
                 if direction.x.abs() > 0.001 && distance >= 0.0 {
                     let point = danger.origin + direction * distance;
                     if point.z.abs() <= PARAPET && adventure_contains(&danger, point) {
-                        session.core_hp = (session.core_hp - danger.damage).max(0.0);
+                        session.core_hp = (session.core_hp - danger.breach).max(0.0);
                         danger.hit_gate = true;
                     }
                 }
@@ -588,7 +593,7 @@ fn tick_adventure_dangers(
                     let point =
                         Vec3::new(gate.translation.x, 0.0, center.z.clamp(-PARAPET, PARAPET));
                     if adventure_contains(&danger, point) {
-                        session.core_hp = (session.core_hp - danger.damage).max(0.0);
+                        session.core_hp = (session.core_hp - danger.breach).max(0.0);
                         if danger.active_secs < 0.5 {
                             danger.hit_gate = true;
                         }
@@ -1000,7 +1005,8 @@ fn show_adventure_dangers(
         match danger.shape {
             AdventureDangerShape::Wave { half_width, .. } => {
                 let front = danger.wave_origin + along * danger.distance;
-                fx.surge(front, along, half_width, colour, time.elapsed_secs(), dt);
+                fx.surge(front, along, half_width, colour, time.elapsed_secs());
+                fx.foam(front, along, half_width, colour, dt);
             }
             AdventureDangerShape::Circle { radius } if danger.active_secs > 0.5 => {
                 let left = (danger.remaining_secs / 0.4).min(1.0);
@@ -1394,6 +1400,7 @@ mod tests {
                 .spawn((
                     EncounterBoss { index },
                     skill_test_enemy(49.0),
+                    EnemyBreachDamage(20.0),
                     Transform::default(),
                     AdventureSkillClock::default(),
                 ))
@@ -1482,7 +1489,7 @@ mod tests {
                     0,
                     Vec3::ZERO,
                     Vec3::NEG_X * 12.0,
-                    20.0,
+                    (20.0, 20.0),
                     false,
                 );
             })
@@ -1538,7 +1545,7 @@ mod tests {
                     0,
                     Vec3::ZERO,
                     Vec3::NEG_X * 2.0,
-                    20.0,
+                    (20.0, 20.0),
                     false,
                 )
             })
@@ -1568,7 +1575,7 @@ mod tests {
                     0,
                     Vec3::ZERO,
                     Vec3::NEG_X * 2.0,
-                    20.0,
+                    (20.0, 20.0),
                     false,
                 )
             })

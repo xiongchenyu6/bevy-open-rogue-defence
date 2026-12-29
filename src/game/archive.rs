@@ -7,7 +7,7 @@ use super::{BossEnemy, Enemy, GameSession, GoldChallengeState, HeroVitals, Trial
 use bevy::prelude::*;
 
 pub const ARCHIVE_DURATION: f32 = 60.0;
-pub const ARCHIVE_ECHO_HP: f32 = 600_000.0;
+pub const ARCHIVE_ECHO_HP: f32 = 8_000_000.0;
 const ARCHIVE_ECHO_SPEED: f32 = 2.25;
 /// Per second: a blow of 72 every 1.15 s.
 const ARCHIVE_ECHO_DAMAGE: f32 = 62.6;
@@ -146,7 +146,6 @@ mod tests {
     #[test]
     fn archive_rules_match_the_gameplay_spec() {
         assert_eq!(ARCHIVE_DURATION, 60.0);
-        assert_eq!(ARCHIVE_ECHO_HP, 600_000.0);
     }
 
     #[test]

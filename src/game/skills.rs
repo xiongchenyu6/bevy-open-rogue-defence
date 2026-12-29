@@ -2382,11 +2382,14 @@ fn cast_rare_skills(
                 max_distance: (build.attack_range + 2.0).clamp(7.0, 16.0) * rank_size(wheel_rank),
                 traveled: 0.0,
                 returning: false,
-                damage: blood_wheel_damage(build),
+                damage: scaled_skill_damage(23, wheel_rank, build, vitals, runtime),
                 burn_cap: 3,
                 outbound_hits: HashSet::new(),
                 return_hits: HashSet::new(),
-                outbound_profile: DamageProfile::new(DamageElement::Physical, DamageClass::Attack),
+                outbound_profile: DamageProfile {
+                    element: DamageElement::Physical,
+                    ..DamageProfile::for_skill(23)
+                },
                 return_profile: DamageProfile::for_skill(23).with_burn(),
             },
         ));
@@ -2828,10 +2831,6 @@ pub(crate) fn ember_rebirth_health(max_health: f32) -> f32 {
     max_health * (0.35 * skill_utility_multiplier(25)).min(0.9)
 }
 
-pub(crate) fn blood_wheel_damage(build: &PlayerBuild) -> f32 {
-    build.attack_damage * 0.9 * skill_utility_multiplier(23)
-}
-
 pub(crate) fn skill_preview_damage(
     index: usize,
     rank: u8,
@@ -2841,7 +2840,6 @@ pub(crate) fn skill_preview_damage(
 ) -> Option<f32> {
     match index {
         7 => Some(build.attack_damage * 0.6),
-        23 => Some(blood_wheel_damage(build)),
         18 => Some(infection::damage_per_tick(rank, vitals.attack_damage())),
         20 | 21 | 28 | 29 => None,
         _ => Some(scaled_skill_damage(index, rank, build, vitals, runtime)),

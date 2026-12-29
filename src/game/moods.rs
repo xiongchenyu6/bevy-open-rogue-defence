@@ -77,7 +77,10 @@ impl Plight {
     }
 }
 
-/// The line of colour around somebody who is not one of many, and how much of it.
+/// The ink around everybody of the horde has blood in it.
+const HOSTILE: Vec4 = Vec4::new(0.34, 0.03, 0.015, 0.55);
+
+/// The line of colour around a foe, and how much of it.
 fn rank(
     affix: Option<&EliteAffix>,
     elite: bool,
@@ -98,7 +101,7 @@ fn rank(
         return VIOLET.extend(0.8);
     }
     let Some(affix) = affix else {
-        return if elite { GOLD.extend(0.6) } else { Vec4::ZERO };
+        return if elite { GOLD.extend(0.6) } else { HOSTILE };
     };
     match affix.kind() {
         EliteAffixKind::Frenzy => Vec3::new(1.0, 0.10, 0.10).extend(0.75),
@@ -346,6 +349,6 @@ mod tests {
                 assert!(a.truncate().distance(b.truncate()) > 0.15, "{a} and {b}");
             }
         }
-        assert_eq!(rank(None, false, false, None, false, 0.5), Vec4::ZERO);
+        assert_eq!(rank(None, false, false, None, false, 0.5), HOSTILE);
     }
 }

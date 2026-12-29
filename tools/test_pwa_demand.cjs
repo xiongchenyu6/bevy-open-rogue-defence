@@ -40,13 +40,13 @@ async function main() {
     const directory = path.join(temporary, revision);
     await fs.mkdir(path.join(directory, 'assets/models'), {recursive: true});
     await fs.mkdir(path.join(directory, 'assets/data'), {recursive: true});
-    await fs.mkdir(path.join(directory, 'THIRD_PARTY_NOTICES'), {recursive: true});
+    await fs.mkdir(path.join(directory, 'assets/fonts'), {recursive: true});
     const shell = revision === 'v1' ? 'v1' : 'v2';
     await fs.writeFile(path.join(directory, 'index.html'), `<!doctype html><html><head><link rel="icon" href="data:,"></head><body><h1>${shell}</h1><p>On-demand update integration fixture</p></body></html>`);
     await fs.writeFile(path.join(directory, 'assets/models/enemy.glb'), revision === 'v1' ? 'enemy-v1' : revision === 'v4' ? 'enemy-v4' : 'enemy-v2');
     await fs.writeFile(path.join(directory, 'assets/models/shared.glb'), 'shared-model');
     await fs.writeFile(path.join(directory, 'assets/data/campaign.json'), JSON.stringify({damage: revision === 'v1' || revision === 'v2' ? 1 : 2}));
-    await fs.writeFile(path.join(directory, 'THIRD_PARTY_NOTICES/license.txt'), 'optional-license-' + revision);
+    await fs.writeFile(path.join(directory, 'assets/fonts/OFL.txt'), 'optional-license-' + revision);
     const engine = Buffer.from('same-engine-for-data-only-update');
     await fs.writeFile(path.join(directory, 'rogue_commander_bg.wasm'), engine);
     await fs.writeFile(path.join(directory, 'rogue_commander_bg.wasm.gz'), gzipSync(engine));
@@ -89,7 +89,7 @@ async function main() {
     context = await launch(); let page = await context.newPage(); observe(page);
     await page.goto(base); await install(page); requests.length = 0;
     assert.equal((await rpc(page, 'controller', 'PREPARE', {groups: ['core']})).type, 'DONE');
-    assert.equal(requests.filter(r => r.path.startsWith('assets/models/') || r.path.startsWith('THIRD_PARTY_NOTICES/')).length, 0);
+    assert.equal(requests.filter(r => r.path.startsWith('assets/models/') || r.path === 'assets/fonts/OFL.txt').length, 0);
     assert.equal(requests.filter(r => r.path === 'rogue_commander_bg.wasm.gz').length, 1);
     assert.equal(requests.filter(r => r.path === 'rogue_commander_bg.wasm').length, 0);
     assert.deepEqual((await rpc(page, 'controller', 'STATUS')).installedGroups, ['core']);
@@ -99,7 +99,7 @@ async function main() {
     current = 'v2'; await candidate(page); requests.length = 0;
     await accept(page);
     assert.equal(await page.locator('h1').textContent(), 'v2');
-    assert.equal(requests.filter(r => r.path.startsWith('assets/') || r.path.includes('.wasm') || r.path.startsWith('THIRD_PARTY_NOTICES/')).length, 0);
+    assert.equal(requests.filter(r => r.path.startsWith('assets/') || r.path.includes('.wasm') || r.path === 'assets/fonts/OFL.txt').length, 0);
     save('core-only-upgrade'); pass('updating a core-only installation does not acquire changed combat or optional packs');
 
     assert.equal(await read(oldTab, 'assets/models/enemy.glb'), 'enemy-v1');
@@ -120,7 +120,7 @@ async function main() {
     assert.equal((await rpc(page, 'controller', 'CANCEL')).type, 'DONE');
     assert.equal((await canceledPreparation).type, 'ERROR');
     assert.equal((await queuedPreparation).type, 'ERROR');
-    assert.equal(requests.filter(r => r.path.startsWith('THIRD_PARTY_NOTICES/')).length, 0);
+    assert.equal(requests.filter(r => r.path === 'assets/fonts/OFL.txt').length, 0);
     await queuedTab.close();
     pass('canceling a queued download in another tab never starts its optional transfer');
     assert.deepEqual((await rpc(page, 'controller', 'STATUS')).installedGroups, ['core']);
@@ -157,12 +157,12 @@ async function main() {
     save('installed-pack-retry');
 
     assert.equal((await rpc(page, 'controller', 'PREPARE', {target: 'current', groups: ['all']})).type, 'DONE');
-    assert.equal(requests.filter(r => r.path === 'THIRD_PARTY_NOTICES/license.txt').length, 1);
+    assert.equal(requests.filter(r => r.path === 'assets/fonts/OFL.txt').length, 1);
     save('full-offline-opt-in');
     await context.close(); context = await launch(); await context.setOffline(true);
     page = await context.newPage(); observe(page); await page.goto(base);
     assert.equal(await read(page, 'assets/models/enemy.glb'), 'enemy-v4');
-    assert.equal(await read(page, 'THIRD_PARTY_NOTICES/license.txt'), 'optional-license-v4');
+    assert.equal(await read(page, 'assets/fonts/OFL.txt'), 'optional-license-v4');
     pass('explicit full offline download survives complete browser process restart with networking disabled');
 
     assert.equal((await rpc(page, 'controller', 'PIN_GROUPS', {groups: ['combat']})).type, 'DONE');

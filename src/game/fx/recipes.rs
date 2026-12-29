@@ -548,15 +548,7 @@ impl Fx {
     }
 
     /// The front of a wave that rolls along: a row of crests, foam behind it.
-    pub fn surge(
-        &mut self,
-        front: Vec3,
-        along: Vec3,
-        half_width: f32,
-        colour: Vec3,
-        clock: f32,
-        dt: f32,
-    ) {
+    pub fn surge(&mut self, front: Vec3, along: Vec3, half_width: f32, colour: Vec3, clock: f32) {
         let front = front.with_y(0.0);
         let across = Vec3::Y.cross(along).normalize_or(Vec3::Z);
         let crests = (half_width * 2.0 / 0.62).ceil().max(2.0) as usize;
@@ -573,9 +565,15 @@ impl Fx {
             crest.change = Vec4::ZERO;
             self.show(crest);
         }
+    }
+
+    /// What a wave of water throws up.
+    pub fn foam(&mut self, front: Vec3, along: Vec3, half_width: f32, colour: Vec3, dt: f32) {
         if self.unit() < dt * 30.0 {
+            let across = Vec3::Y.cross(along).normalize_or(Vec3::Z);
             let aside = across * half_width * self.between(-0.9, 0.9);
             let foam = colour.lerp(Vec3::ONE, 0.45);
+            let front = front.with_y(0.0);
             self.smoke(front + aside - along * 0.7, 0.75, 1, foam, 0.55);
             self.sparks(front + aside + Vec3::Y * 0.7, along + Vec3::Y, foam, 2, 0.6);
         }

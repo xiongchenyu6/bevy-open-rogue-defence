@@ -228,7 +228,8 @@ pub struct EnemyDef {
     pub gold_bounty: u16,
     pub kill_credit: u16,
     pub xp: u16,
-    pub breach_damage: u16,
+    /// A second, against the wall. Its strength does not grow, but the crowd before it does.
+    pub breach_damage: f32,
     pub behavior: EnemyBehavior,
 }
 
@@ -264,7 +265,7 @@ pub struct BossDef {
     /// Base health; `modifiers.max_hp_multiplier` applies on top when the boss registers.
     pub hp: f32,
     pub speed: f32,
-    /// Contact damage per second against both the hero and the gate.
+    /// Of its blows against the wall; against the commander times the might of the minute.
     pub damage_per_second: f32,
     pub modifiers: BossModifiers,
 }
@@ -814,9 +815,9 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         cooldown_secs: 2.0,
         max_rank: 5,
         power: ScaledValue {
-            base: 35.0,
+            base: 60.0,
             attack_ratio: 0.0,
-            spell_ratio: 0.35,
+            spell_ratio: 0.8,
             summon_ratio: 0.0,
         },
     },
@@ -870,7 +871,7 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         max_rank: 5,
         power: ScaledValue {
             base: 0.0,
-            attack_ratio: 0.9,
+            attack_ratio: 1.4,
             spell_ratio: 0.0,
             summon_ratio: 0.0,
         },
@@ -964,9 +965,9 @@ pub const SKILLS: [SkillDef; super::SkillId::COUNT] = [
         cooldown_secs: 7.0,
         max_rank: 5,
         power: ScaledValue {
-            base: 16.0,
+            base: 24.0,
             attack_ratio: 0.0,
-            spell_ratio: 0.18,
+            spell_ratio: 0.26,
             summon_ratio: 0.0,
         },
     },
@@ -1001,7 +1002,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 2,
         kill_credit: 1,
         xp: 4,
-        breach_damage: 8,
+        breach_damage: 3.0,
         behavior: EnemyBehavior::MarchToGate,
     },
     EnemyDef {
@@ -1017,7 +1018,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 1,
         kill_credit: 1,
         xp: 2,
-        breach_damage: 4,
+        breach_damage: 1.5,
         behavior: EnemyBehavior::Swarm,
     },
     EnemyDef {
@@ -1033,7 +1034,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 4,
         kill_credit: 1,
         xp: 7,
-        breach_damage: 14,
+        breach_damage: 5.5,
         behavior: EnemyBehavior::FrontalGuard,
     },
     EnemyDef {
@@ -1049,7 +1050,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 3,
         kill_credit: 1,
         xp: 5,
-        breach_damage: 9,
+        breach_damage: 3.5,
         behavior: EnemyBehavior::HuntHero,
     },
     EnemyDef {
@@ -1065,7 +1066,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 3,
         kill_credit: 1,
         xp: 4,
-        breach_damage: 20,
+        breach_damage: 8.0,
         behavior: EnemyBehavior::RushGate,
     },
     EnemyDef {
@@ -1081,7 +1082,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 4,
         kill_credit: 1,
         xp: 7,
-        breach_damage: 10,
+        breach_damage: 4.0,
         behavior: EnemyBehavior::HasteAura,
     },
     EnemyDef {
@@ -1097,7 +1098,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 9,
         kill_credit: 5,
         xp: 14,
-        breach_damage: 24,
+        breach_damage: 9.5,
         behavior: EnemyBehavior::Unstoppable,
     },
     EnemyDef {
@@ -1113,7 +1114,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 4,
         kill_credit: 1,
         xp: 7,
-        breach_damage: 12,
+        breach_damage: 5.0,
         behavior: EnemyBehavior::BurrowAmbush,
     },
     EnemyDef {
@@ -1129,7 +1130,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 5,
         kill_credit: 1,
         xp: 8,
-        breach_damage: 10,
+        breach_damage: 4.0,
         behavior: EnemyBehavior::HealAura,
     },
     EnemyDef {
@@ -1145,7 +1146,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 4,
         kill_credit: 1,
         xp: 7,
-        breach_damage: 12,
+        breach_damage: 5.0,
         behavior: EnemyBehavior::SplitOnDeath,
     },
     EnemyDef {
@@ -1161,7 +1162,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 6,
         kill_credit: 1,
         xp: 9,
-        breach_damage: 14,
+        breach_damage: 5.5,
         behavior: EnemyBehavior::SilenceAura,
     },
     EnemyDef {
@@ -1177,7 +1178,7 @@ pub const ENEMIES: [EnemyDef; 12] = [
         gold_bounty: 8,
         kill_credit: 5,
         xp: 12,
-        breach_damage: 28,
+        breach_damage: 11.0,
         behavior: EnemyBehavior::SiegeGate,
     },
 ];
@@ -1188,7 +1189,7 @@ pub const BOSSES: [BossDef; 5] = [
         name: "炽烬巨像",
         name_en: "Cinder Colossus",
         spawn_seconds: 300.0,
-        hp: 8_000.0,
+        hp: 150_000.0,
         speed: 0.85,
         damage_per_second: 14.0,
         modifiers: BossModifiers {
@@ -1202,7 +1203,7 @@ pub const BOSSES: [BossDef; 5] = [
         name: "深渊潮兽",
         name_en: "Abyssal Leviathan",
         spawn_seconds: 600.0,
-        hp: 28_000.0,
+        hp: 240_000.0,
         speed: 0.62,
         damage_per_second: 20.0,
         modifiers: BossModifiers {
@@ -1216,7 +1217,7 @@ pub const BOSSES: [BossDef; 5] = [
         name: "恐幕行者",
         name_en: "Dread Veil",
         spawn_seconds: 900.0,
-        hp: 70_000.0,
+        hp: 1_100_000.0,
         speed: 0.92,
         damage_per_second: 28.0,
         modifiers: BossModifiers {
@@ -1230,7 +1231,7 @@ pub const BOSSES: [BossDef; 5] = [
         name: "日冕术王",
         name_en: "Sun Crown Magus",
         spawn_seconds: 1_200.0,
-        hp: 160_000.0,
+        hp: 2_400_000.0,
         speed: 1.18,
         damage_per_second: 38.0,
         modifiers: BossModifiers {
@@ -1244,7 +1245,7 @@ pub const BOSSES: [BossDef; 5] = [
         name: "翠绿摄政",
         name_en: "The Green Regent",
         spawn_seconds: 1_500.0,
-        hp: 420_000.0,
+        hp: 6_500_000.0,
         speed: 0.78,
         damage_per_second: 55.0,
         modifiers: BossModifiers::NEUTRAL,

@@ -1,8 +1,9 @@
 //! Plays one whole expedition without drawing it: the game itself, sixty steps a second, with the
 //! pilot at the keys. Tells how it went in one line of JSON; `tools/balance.py` runs many of them.
 //!
-//! balance_sim HERO CHAPTER SEED [shards=N] [idle] [coarse]
+//! balance_sim HERO CHAPTER SEED [shards=N] [health=X] [damage=X] [idle] [coarse]
 //!
+//! `health` and `damage` multiply those of all foes, to try out other numbers without a new build.
 //! `coarse` takes thirty steps a second: half the time for a first look.
 //! `shards` are spent on training before the battle, always on the cheapest lesson. With `idle`
 //! nobody moves, learns or buys: the commander is sent out and stays where he stands.
@@ -16,9 +17,9 @@ use bevy::{
     winit::WinitPlugin,
 };
 use rogue_commander::game::{
-    BondId, CampaignMenu, CampaignProgress, CampaignReward, CaptureTarget, DamageLedger,
-    GamePlugin, GameSession, HeroFusion, HeroKind, HeroVitals, Needed, PlayerBuild, Roster,
-    RunRequest, RunRng, RunSeed,
+    BondId, CampaignMenu, CampaignProgress, CampaignReward, CaptureTarget, ChapterCatalog,
+    DamageLedger, GamePlugin, GameSession, HeroFusion, HeroKind, HeroVitals, Needed, PlayerBuild,
+    Roster, RunRequest, RunRng, RunSeed,
     content::{HEROES, SKILLS},
     equipment, lead_with,
     pilot::{self, Pilot},
@@ -32,7 +33,7 @@ const MOST_MINUTES: f64 = 60.0;
 fn main() {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let [hero, chapter, seed, rest @ ..] = &words[..] else {
-        panic!("balance_sim HERO CHAPTER SEED [shards=N] [idle] [coarse]");
+        panic!("balance_sim HERO CHAPTER SEED [shards=N] [health=X] [damage=X] [idle] [coarse]");
     };
     let kind = HeroKind::ALL[HEROES
         .iter()
@@ -47,10 +48,13 @@ fn main() {
     } else {
         1.0 / 60.0
     };
-    let shards: u32 = rest
-        .iter()
-        .find_map(|word| word.strip_prefix("shards="))
-        .map_or(0, |count| count.parse().expect("shards"));
+    let number = |name: &str, usual: f32| {
+        rest.iter()
+            .find_map(|word| word.strip_prefix(name)?.strip_prefix('='))
+            .map_or(usual, |value| value.parse().expect("a number"))
+    };
+    let shards = number("shards", 0.0) as u32;
+    let (health, damage) = (number("health", 1.0), number("damage", 1.0));
 
     let mut app = stage(seed, !idle, step);
     let upgrades = {
@@ -59,6 +63,9 @@ fn main() {
         train(&mut progress, shards);
         progress.upgrades
     };
+    app.world_mut()
+        .resource_mut::<ChapterCatalog>()
+        .strengthen(health, damage);
     app.world_mut().resource_mut::<CampaignMenu>().0 = false;
     app.world_mut().resource_mut::<RunRequest>().0 = Some(chapter);
     for _ in 0..3 {
@@ -81,7 +88,7 @@ fn main() {
     let mut told = watch.tell(app.world());
     let run = json!({
         "hero": hero, "chapter": chapter, "seed": seed, "idle": idle,
-        "shards": shards, "training": upgrades,
+        "shards": shards, "training": upgrades, "health": health, "damage_of_foes": damage,
         "minutes": f64::from(steps) * step / 60.0,
         "step_ms": took * 1000.0 / f64::from(steps.max(1)),
     });
@@ -154,7 +161,9 @@ fn stage(seed: u64, plays: bool, step: f64) -> App {
         let world = app.world();
         let files = world.resource::<AssetServer>();
         let figures = &world.resource::<Needed>().0["figures"];
-        if (figures.iter()).all(|file| files.is_loaded_with_dependencies(file.id())) {
+        if world.contains_resource::<ChapterCatalog>()
+            && (figures.iter()).all(|file| files.is_loaded_with_dependencies(file.id()))
+        {
             break;
         }
         assert!(started.elapsed().as_secs() < 90, "the figures do not load");
@@ -184,6 +193,7 @@ fn train(progress: &mut CampaignProgress, shards: u32) {
 struct Watch {
     gate_falls: Vec<f32>,
     deaths: Vec<f32>,
+    lords_fell: Vec<f32>,
     gate_down: bool,
     minute: Minute,
     minutes: Vec<Value>,
@@ -227,6 +237,9 @@ impl Watch {
         self.gate_down = gate <= 0.0;
         while self.deaths.len() < vitals.deaths as usize {
             self.deaths.push(session.elapsed);
+        }
+        while self.lords_fell.len() < session.bosses_defeated as usize {
+            self.lords_fell.push(session.elapsed);
         }
         let minute = &mut self.minute;
         minute.gate = minute.gate.min(gate);
@@ -299,7 +312,7 @@ impl Watch {
             "seconds": session.elapsed.round(),
             "level": session.level,
             "kills": session.total_kills,
-            "bosses": session.bosses_defeated,
+            "lords_fell": rounded(&self.lords_fell),
             "deaths": rounded(&self.deaths),
             "gate_falls": rounded(&self.gate_falls),
             "reward": reward.last.as_ref().map(|gain| gain.reward),

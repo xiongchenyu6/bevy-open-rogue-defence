@@ -219,7 +219,7 @@ mod tests {
             "fonts/text.ttf",
             "ui/kit.webp",
             "ui/tiles.mips.webp",
-            "ui/places/dawn_pass.webp",
+            "ui/places/dawn_pass.mips.webp",
             "data/campaign.json",
         ] {
             assert!(menu_asset(std::path::Path::new(path)));

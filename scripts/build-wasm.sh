@@ -62,7 +62,6 @@ fi
 
 cp -R web/. dist/
 cp -R assets dist/assets
-cp -R THIRD_PARTY_NOTICES dist/THIRD_PARTY_NOTICES
 
 # A deployment receipt lets release verification distinguish the new build from
 # a cached successful page. It is intentionally separate from the player UI.

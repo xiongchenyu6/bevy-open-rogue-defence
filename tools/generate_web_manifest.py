@@ -16,7 +16,7 @@ MENU = ('assets/fonts/', 'assets/ui/kit.webp', 'assets/ui/tiles.mips.webp', 'ass
 
 
 def resource_group(path: str):
-    if path.startswith('THIRD_PARTY_NOTICES/') or (path.startswith('assets/') and path.endswith(('.txt', '.md', '.json')) and not path.startswith('assets/data/')):
+    if path.startswith('assets/') and path.endswith(('.txt', '.md', '.json')) and not path.startswith('assets/data/'):
         return 'optional'
     if not path.startswith('assets/') or path.startswith(MENU):
         return 'core'

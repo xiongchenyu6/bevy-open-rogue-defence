@@ -1,6 +1,6 @@
 use bevy::ecs::system::RunSystemOnce;
 
-use super::super::roster::Roster;
+use super::super::{roster::Roster, waves::WAVES};
 use super::*;
 
 include!("collision_order_tests.rs");
@@ -46,76 +46,6 @@ fn wave_test_app(elapsed: f32, wave: u32) -> App {
             ..default()
         });
     app
-}
-
-#[test]
-fn pressure_scales_actual_wave_spawns_once_but_not_campaign_bosses() {
-    let mut baseline = wave_test_app(544.0, 10);
-    let mut tuned = wave_test_app(544.0, 10);
-    tuned.init_resource::<EnemyPressureSettings>();
-    baseline
-        .world_mut()
-        .insert_resource(RunRng::from_seed(1234));
-    tuned.world_mut().insert_resource(RunRng::from_seed(1234));
-    baseline.world_mut().run_system_once(spawn_wave).unwrap();
-    tuned.world_mut().run_system_once(spawn_wave).unwrap();
-    let collect = |app: &mut App| {
-        let mut entries = app
-            .world_mut()
-            .query::<(Option<&Name>, &Transform, &Enemy, Option<&BossEnemy>)>()
-            .iter(app.world())
-            .map(|(name, transform, enemy, boss)| {
-                // Entity reservation numbers belong to each world. Pair the
-                // same seeded spawn by its actual identity and position.
-                (
-                    (
-                        name.map_or("boss", Name::as_str).to_owned(),
-                        transform.translation.x.to_bits(),
-                        transform.translation.z.to_bits(),
-                        boss.map(|boss| boss.index),
-                    ),
-                    enemy.hp,
-                    enemy.damage,
-                )
-            })
-            .collect::<Vec<_>>();
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-        entries
-    };
-    let before = collect(&mut tuned);
-    let original = collect(&mut baseline);
-    assert_eq!(before.len(), original.len());
-    assert!(before.iter().any(|entry| entry.0.3.is_some()));
-    assert!(before.iter().any(|entry| entry.0.3.is_none()));
-    for (actual, old) in before.iter().zip(&original) {
-        assert_eq!(actual.0, old.0, "paired worlds must match seeded spawns");
-        let multiplier = if actual.0.3.is_some() { 1.0 } else { 1.84 };
-        assert!(
-            (actual.1 - old.1 * multiplier).abs() < 0.01,
-            "actual={actual:?}, baseline={old:?}; ordinary HP must scale once, bosses remain unchanged"
-        );
-        assert_eq!(actual.2, old.2);
-    }
-    tuned.world_mut().run_system_once(spawn_wave).unwrap();
-    let after = collect(&mut tuned);
-    assert_eq!(
-        after, before,
-        "existing HP must not multiply on subsequent frames"
-    );
-    for number in [4, 9, 25] {
-        let old = WAVES[number - 1];
-        let scaled = pressure_wave(old, number as u32, Some(&EnemyPressureSettings::default()));
-        assert_eq!(scaled.count, old.count);
-        assert_eq!(scaled.damage_multiplier, old.damage_multiplier);
-        assert!(
-            (scaled.hp_multiplier / old.hp_multiplier
-                - EnemyPressureSettings::default()
-                    .at_wave(number as u32)
-                    .health)
-                .abs()
-                < 0.001
-        );
-    }
 }
 
 #[test]
@@ -1444,7 +1374,8 @@ fn forged_bloodreaver_really_increases_armor_damage_and_inherited_lifesteal() {
         &mut effects,
         &mut vitals
     ));
-    vitals.health = vitals.max_health - 100.0;
+    vitals.max_health = 8_000.0;
+    vitals.health = 5_000.0;
     let before = vitals.health;
     app.insert_resource(build)
         .insert_resource(vitals)
@@ -1501,7 +1432,8 @@ fn purchased_penetration_and_leech_change_real_armored_and_resistant_target_heal
         let mut app = projectile_test_app();
         let (build, mut vitals, effects) =
             super::super::market::purchased_attribute_equipment_for_test();
-        vitals.health = vitals.max_health - 100.0;
+        vitals.max_health = 8_000.0;
+        vitals.health = 5_000.0;
         let health_before = vitals.health;
         app.insert_resource(build)
             .insert_resource(vitals)
@@ -1592,7 +1524,10 @@ fn expanded_bond_damage_distance_and_lifesteal_reach_actual_hp() {
             .owned_bond_cards[card.index()] = true;
     }
     app.update();
-    app.world_mut().resource_mut::<HeroVitals>().health = 100.;
+    {
+        let mut vitals = app.world_mut().resource_mut::<HeroVitals>();
+        (vitals.health, vitals.max_health) = (100., 1e6);
+    }
     app.world_mut()
         .spawn((Hero, Transform::from_xyz(-12., 0., 0.)));
     let enemy = app
@@ -1961,20 +1896,14 @@ fn debug_dispatch_spawns_every_runtime_enemy_affix_and_boss_component_set() {
         world.query::<(&BossEnemy, &Enemy, &EnemyArmor, &EnemyBreachDamage, &Figure)>();
     let bosses: Vec<_> = boss_query.iter(world).collect();
     assert_eq!(bosses.len(), DEBUG_BOSS_COUNT);
-    let expected = [
-        (8_000.0, 0.85, 14.0),
-        (28_000.0, 0.62, 20.0),
-        (70_000.0, 0.92, 28.0),
-        (160_000.0, 1.18, 38.0),
-        (420_000.0, 0.78, 55.0),
-    ];
-    for (index, (hp, speed, damage)) in expected.into_iter().enumerate() {
+    for (index, lord) in BOSSES.iter().enumerate() {
         assert!(bosses.iter().any(|(boss, enemy, armor, breach, _)| {
             usize::from(boss.index) == index
                 && enemy.elite
-                && (enemy.hp, enemy.max_hp, enemy.speed, enemy.damage) == (hp, hp, speed, damage)
+                && (enemy.hp, enemy.max_hp, enemy.speed) == (lord.hp, lord.hp, lord.speed)
+                && enemy.damage == lord.damage_per_second
                 && armor.0 == 0.0
-                && breach.0 == damage
+                && breach.0 == lord.damage_per_second
         }));
     }
 }
@@ -2094,6 +2023,12 @@ fn command_insight_multiplier_is_consumed_by_enemy_xp_rewards() {
 }
 
 #[test]
+fn a_blow_gives_back_a_share_of_its_damage_but_never_much_at_once() {
+    assert_eq!(leech(100.0, 0.05, 10_000.0), 5.0);
+    assert_eq!(leech(100_000.0, 0.05, 10_000.0), 40.0);
+}
+
+#[test]
 fn backlog_wait_and_next_slot_boundaries_are_exact() {
     assert!(!backlog_merge_ready(7.999));
     assert!(backlog_merge_ready(8.0));
@@ -2121,9 +2056,8 @@ fn merged_spawn_preserves_total_health_breach_and_rewards() {
     let total = spawn_budget_totals(&budgets);
     let first = ENEMIES[0];
     let second = ENEMIES[1];
-    let expected_hp = first.hp * WAVES[0].hp_multiplier + second.hp * WAVES[0].hp_multiplier * 6.0;
-    let expected_breach = first.breach_damage as f32 * WAVES[0].damage_multiplier
-        + second.breach_damage as f32 * WAVES[0].damage_multiplier * 1.8;
+    let expected_hp = (first.hp + second.hp * 6.0) * WAVES[0].health;
+    let expected_breach = first.breach_damage + second.breach_damage * 1.8;
     assert!((total.hp - expected_hp).abs() < 0.001);
     assert!((total.breach_damage - expected_breach).abs() < 0.001);
     assert_eq!(total.xp, u32::from(first.xp) + u32::from(second.xp) * 8);

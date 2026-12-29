@@ -510,12 +510,26 @@ impl CommandGrowth {
         }
     }
 
-    /// What a won floor of the tower gives.
-    pub(crate) fn words(self, language: super::GameLanguage) -> &'static str {
+    /// What a won floor of the tower adds: a share of the attack or the life, or to the experience.
+    pub(crate) const fn share(self) -> f32 {
         match self {
-            Self::Attack => language.pick("+8% attack", "攻击 +8%"),
-            Self::Vitality => language.pick("+10% life", "生命 +10%"),
-            Self::Insight => language.pick("+10% experience", "经验 +10%"),
+            Self::Attack => 0.05,
+            Self::Vitality => 0.06,
+            Self::Insight => 0.10,
+        }
+    }
+
+    pub(crate) fn words(self, language: super::GameLanguage) -> String {
+        let what = match self {
+            Self::Attack => language.pick("attack", "攻击"),
+            Self::Vitality => language.pick("life", "生命"),
+            Self::Insight => language.pick("experience", "经验"),
+        };
+        let share = self.share() * 100.0;
+        if language.is_chinese() {
+            format!("{what} +{share:.0}%")
+        } else {
+            format!("+{share:.0}% {what}")
         }
     }
 }

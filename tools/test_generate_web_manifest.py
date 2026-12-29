@@ -43,7 +43,7 @@ class ManifestTests(unittest.TestCase):
             self.assertNotEqual(changed['revision'], metadata_only['revision'])
 
     def test_menu_shared_pack_and_every_gate_are_groups_of_their_own(self):
-        for path in ('index.html', 'assets/fonts/text.ttf', 'assets/ui/kit.webp', 'assets/ui/places/dawn_pass.webp', 'assets/data/campaign.json'):
+        for path in ('index.html', 'assets/fonts/text.ttf', 'assets/ui/kit.webp', 'assets/ui/places/dawn_pass.mips.webp', 'assets/data/campaign.json'):
             self.assertEqual(resource_group(path), 'core', path)
         for path in ('assets/figures/stone_warden.fig', 'assets/ui/portraits/stone_warden.webp', 'assets/audio/shot.wav', 'assets/shaders/plate.wgsl'):
             self.assertEqual(resource_group(path), 'combat', path)

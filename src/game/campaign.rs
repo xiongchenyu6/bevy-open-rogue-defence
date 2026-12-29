@@ -18,7 +18,7 @@ pub(crate) const PLACES: [&str; CHAPTER_COUNT] = [
 
 /// The painting of a gate that menus show.
 pub(crate) fn still(stage: usize) -> String {
-    format!("ui/places/{}.webp", PLACES[stage])
+    format!("ui/places/{}.mips.webp", PLACES[stage])
 }
 
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
@@ -50,22 +50,31 @@ impl Plugin for CampaignPlugin {
             );
     }
 }
-/// Chapter difficulty rewards more gold, not faster in-run stat growth.
-/// Tower and gold challenge enemies keep their fixed tables in every chapter:
-/// they are the DPS exam. Waves, bosses and the archive imprint scale.
+/// Everybody who comes strikes as hard as the minute asks. The gate on the road adds its own share,
+/// and more gold; only the challengers of the trials, who are an exam, have the same life everywhere.
 pub(super) fn scale_enemies(
     run: Res<CampaignRun>,
+    session: Res<GameSession>,
     catalog: Option<Res<ChapterCatalog>>,
     mut enemies: Query<
-        (&mut Enemy, Option<&mut super::combat::EnemyBreachDamage>),
-        (Added<Enemy>, Without<TrialEnemy>),
+        (
+            &mut Enemy,
+            Option<&mut super::combat::EnemyBreachDamage>,
+            Has<TrialEnemy>,
+        ),
+        Added<Enemy>,
     >,
 ) {
     let Some(catalog) = catalog else {
         return;
     };
     let difficulty = catalog.chapter(run.stage);
-    for (mut enemy, breach) in &mut enemies {
+    let might = super::waves::wave(session.wave).might;
+    for (mut enemy, breach, challenger) in &mut enemies {
+        enemy.damage *= might;
+        if challenger {
+            continue;
+        }
         if let Some(mut breach) = breach {
             breach.0 *= difficulty.damage_scale;
         }
@@ -120,10 +129,16 @@ mod tests {
     #[test]
     fn chapter_scaling_changes_real_enemy_health_damage_breach_and_rewards_once() {
         let mut app = App::new();
-        app.insert_resource(ChapterCatalog::read_native().unwrap());
+        let catalog = ChapterCatalog::read_native().unwrap();
+        let rules = catalog.chapter(2);
+        app.insert_resource(catalog);
         app.insert_resource(CampaignRun {
             stage: 2,
             run_id: 0,
+        })
+        .insert_resource(GameSession {
+            wave: 9,
+            ..default()
         });
         let entity = app
             .world_mut()
@@ -145,18 +160,22 @@ mod tests {
         let system = app.world_mut().register_system(scale_enemies);
         app.world_mut().run_system(system).unwrap();
         let enemy = app.world().get::<Enemy>(entity).unwrap();
-        assert!((enemy.hp - 302.0).abs() < 0.01);
-        assert_eq!(enemy.damage, 15.0);
+        assert_eq!(enemy.hp, 100.0 * rules.health_scale);
+        let might = super::super::waves::wave(9).might;
+        assert_eq!(enemy.damage, 10.0 * might * rules.damage_scale);
         assert_eq!(enemy.xp, 10);
-        assert_eq!(enemy.gold, 14);
+        assert_eq!(enemy.gold, (10.0 * rules.gold_scale).round() as u32);
         assert_eq!(
             app.world()
                 .get::<super::super::combat::EnemyBreachDamage>(entity)
                 .unwrap()
                 .0,
-            15.0
+            10.0 * rules.damage_scale
         );
         app.world_mut().run_system(system).unwrap();
-        assert!((app.world().get::<Enemy>(entity).unwrap().hp - 302.0).abs() < 0.01);
+        assert_eq!(
+            app.world().get::<Enemy>(entity).unwrap().hp,
+            100.0 * rules.health_scale
+        );
     }
 }

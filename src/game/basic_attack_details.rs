@@ -17,7 +17,7 @@ pub(crate) fn weapon_name(language: GameLanguage, kind: HeroKind) -> &'static st
         HeroKind::RiftDancer => ("Rift daggers", "裂隙双刃"),
         HeroKind::GroveArtificer => ("Mechanical crossbow", "机巧弩"),
         HeroKind::SolarVanguard => ("Solar sword", "日耀剑"),
-        HeroKind::VoidReaper => ("Void axe", "虚空斧"),
+        HeroKind::VoidReaper => ("Void scythe", "虚空镰"),
     };
     language.pick(english, chinese)
 }

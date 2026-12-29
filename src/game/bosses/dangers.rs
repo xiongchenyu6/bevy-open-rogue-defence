@@ -28,7 +28,9 @@ pub struct BossTelegraph {
     pub enraged: bool,
     pub shape: BossDangerShape,
     pub active: bool,
+    /// Against the commander, and against the wall.
     damage: f32,
+    breach: f32,
     active_secs: f32,
     tick_remaining: f32,
     /// The moment it broke loose has been shown.
@@ -53,7 +55,7 @@ pub(super) fn spawn_dangers(
     session: &GameSession,
     variant: u8,
     enraged: bool,
-    damage: f32,
+    (damage, breach): (f32, f32),
     warning: f32,
 ) {
     let mut target = hero.unwrap_or(origin - Vec3::X * 6.0);
@@ -110,6 +112,7 @@ pub(super) fn spawn_dangers(
     } else {
         1
     };
+    let power = if enraged { 1.6 } else { 1.2 };
     for mark in 0..count {
         let offset = (mark as f32 - (count - 1) as f32 * 0.5) * 2.4;
         let center = center + Vec3::Z * offset;
@@ -127,7 +130,8 @@ pub(super) fn spawn_dangers(
                 enraged,
                 shape,
                 active: false,
-                damage: damage * if enraged { 1.6 } else { 1.2 },
+                damage: damage * power,
+                breach: breach * power,
                 active_secs,
                 tick_remaining: 0.0,
                 shown: false,
@@ -220,7 +224,7 @@ pub(super) fn tick_dangers(
                 && gate_alive
                 && contains(&danger, gate_collision_point(&danger, gate))
             {
-                session.core_hp = (session.core_hp - danger.damage).max(0.0);
+                session.core_hp = (session.core_hp - danger.breach).max(0.0);
             }
             if let Ok(hero) = hero.single()
                 && contains(&danger, hero.translation)
@@ -353,6 +357,7 @@ mod tests {
             shape,
             active: false,
             damage: 100.0,
+            breach: 100.0,
             active_secs: 0.1,
             tick_remaining: 0.0,
             shown: false,

@@ -579,9 +579,9 @@ fn waves_roll(mut painter: Painter, waves: Query<&TidalWave>) {
     let colour = Vec3::new(0.16, 0.62, 0.72);
     for wave in &waves {
         let front = wave.origin + wave.direction * wave.travelled;
-        painter
-            .fx
-            .surge(front, wave.direction, wave.half_width, colour, clock, dt);
+        let (along, half) = (wave.direction, wave.half_width);
+        painter.fx.surge(front, along, half, colour, clock);
+        painter.fx.foam(front, along, half, colour, dt);
     }
 }
 

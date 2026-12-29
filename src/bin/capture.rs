@@ -14,9 +14,9 @@ use bevy::{
 };
 use rogue_commander::game::{
     AssetReadiness, AssetReadinessPlugin, BattleCamera, BondId, CampaignMenu, CampaignProgress,
-    CaptureTarget, Enemy, GameLanguage, GamePlugin, GameSession, Hero, HeroKind, HeroVitals,
-    OnboardingPlugin, OnboardingState, PlayerBuild, RunRequest, RunRng, RunSeed, SkillId,
-    SpawnDirector,
+    CaptureTarget, ControlScheme, Enemy, GameLanguage, GamePlugin, GameSession, Hero, HeroKind,
+    HeroVitals, OnboardingPlugin, OnboardingState, PlayerBuild, RunRequest, RunRng, RunSeed,
+    SkillId, SpawnDirector,
     content::HEROES,
     fx::Fx,
     lead_with, parse_run_seed,
@@ -587,6 +587,11 @@ fn main() {
         .insert_resource(RunSeed(seed))
         .insert_resource(RunRng::from_seed(seed))
         .init_resource::<Pointer>()
+        .insert_resource(if touch {
+            ControlScheme::Touch
+        } else {
+            ControlScheme::Keyboard
+        })
         .add_plugins(offscreen::plugins(Some(size)))
         .add_plugins((GamePlugin, AssetReadinessPlugin, OnboardingPlugin))
         .add_systems(

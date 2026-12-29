@@ -1,7 +1,10 @@
 //! Lays screens out for real, with the real fonts and in windows of every shape, and looks whether
 //! everything on them can be read and reached.
 use super::*;
-use crate::game::{GameLanguage, localization::LocalizationPlugin};
+use crate::game::{
+    GameLanguage,
+    localization::{LocalizationPlugin, UiFont},
+};
 use bevy::{
     camera::{ComputedCameraValues, RenderTargetInfo, visibility::VisibilityPlugin},
     image::{ImagePlugin, TextureAtlasPlugin},
@@ -79,7 +82,9 @@ pub fn app(window: Vec2, language: GameLanguage) -> App {
 /// Runs until the fonts are there and everything has arrived in its place.
 pub fn settle(app: &mut App) {
     let start = Instant::now();
-    while app.world().resource::<Assets<Font>>().len() < 2 {
+    let faces = app.world().resource::<UiFont>().clone();
+    let there = |app: &App, face| app.world().resource::<Assets<Font>>().contains(face);
+    while !there(app, &faces.text) || !there(app, &faces.title) {
         app.update();
         assert!(start.elapsed().as_secs() < 90, "the fonts do not load");
         std::thread::sleep(Duration::from_millis(2));

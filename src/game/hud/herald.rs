@@ -307,7 +307,8 @@ fn trials(
         };
         let growth = tower
             .last_growth
-            .map_or("", |growth| growth.words(*language));
+            .map(|growth| growth.words(*language))
+            .unwrap_or_default();
         herald.say(title, growth, kit::GREEN);
     } else if was[0].1 && !now[0].1 && now[0].0 == was[0].0 {
         herald.say(

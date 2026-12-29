@@ -22,7 +22,7 @@ async function main() {
     await fs.cp(path.join(ROOT, 'web'), directory, {recursive: true});
     await fs.mkdir(path.join(directory, 'assets/fonts'), {recursive: true});
     await fs.mkdir(path.join(directory, 'assets/ui/places'), {recursive: true});
-    for (const file of ['assets/fonts/text.ttf', 'assets/fonts/title.ttf', 'assets/ui/places/dawn_pass.webp']) await fs.copyFile(path.join(ROOT, file), path.join(directory, file));
+    for (const file of ['assets/fonts/text.ttf', 'assets/fonts/title.ttf', 'assets/ui/places/dawn_pass.mips.webp']) await fs.copyFile(path.join(ROOT, file), path.join(directory, file));
     await fs.writeFile(path.join(directory, 'changed.txt'), revision);
     await fs.mkdir(path.join(directory, 'assets/models'), {recursive: true});
     await fs.writeFile(path.join(directory, 'assets/models/test.glb'), 'shared-combat-fixture');
@@ -30,8 +30,7 @@ async function main() {
       await fs.mkdir(path.join(directory, 'assets/places', gate), {recursive: true});
       await fs.writeFile(path.join(directory, 'assets/places', gate, 'plate.webp'), gate);
     }
-    await fs.mkdir(path.join(directory, 'THIRD_PARTY_NOTICES'), {recursive: true});
-    await fs.writeFile(path.join(directory, 'THIRD_PARTY_NOTICES/test.txt'), 'optional-notice');
+    await fs.writeFile(path.join(directory, 'assets/fonts/OFL.txt'), 'optional-notice');
     await fs.writeFile(path.join(directory, 'rogue_commander.js'), `export default async function init(options) { if (!options?.module_or_path) throw Error('Missing prepared WASM'); window.fixtureEngineVersion = '${revision}'; }`);
     const wasm = Buffer.from([0,97,115,109,1,0,0,0]);
     await fs.writeFile(path.join(directory, 'rogue_commander_bg.wasm'), wasm);
@@ -193,7 +192,7 @@ async function main() {
     await page.waitForFunction(() => !document.querySelector('#downloads-confirm').disabled);
     await page.locator('#downloads-confirm').click();
     await page.waitForFunction(() => document.querySelector('#downloads-confirm').hidden);
-    assert.equal(requests.filter(r => r.path === 'THIRD_PARTY_NOTICES/test.txt').length, 1);
+    assert.equal(requests.filter(r => r.path === 'assets/fonts/OFL.txt').length, 1);
     await page.screenshot({path: path.join(OUTPUT, 'offline-manager-mobile.png')});
     await page.locator('#downloads-remove').click();
     await page.locator('#downloads-summary').filter({hasText: 'Resources in an open expedition cannot be removed'}).waitFor();

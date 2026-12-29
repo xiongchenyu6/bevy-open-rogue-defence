@@ -93,11 +93,11 @@ fn boss_table_keeps_the_five_minute_schedule_and_combat_numbers() {
     assert_eq!(
         rows,
         [
-            ("Cinder Colossus", 300.0, 8_000.0, 0.85, 14.0),
-            ("Abyssal Leviathan", 600.0, 28_000.0, 0.62, 20.0),
-            ("Dread Veil", 900.0, 70_000.0, 0.92, 28.0),
-            ("Sun Crown Magus", 1_200.0, 160_000.0, 1.18, 38.0),
-            ("The Green Regent", 1_500.0, 420_000.0, 0.78, 55.0),
+            ("Cinder Colossus", 300.0, 150_000.0, 0.85, 14.0),
+            ("Abyssal Leviathan", 600.0, 240_000.0, 0.62, 20.0),
+            ("Dread Veil", 900.0, 1_100_000.0, 0.92, 28.0),
+            ("Sun Crown Magus", 1_200.0, 2_400_000.0, 1.18, 38.0),
+            ("The Green Regent", 1_500.0, 6_500_000.0, 0.78, 55.0),
         ]
     );
 }

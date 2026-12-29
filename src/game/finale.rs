@@ -125,7 +125,15 @@ fn show(
         return;
     }
     let at = Vec3::X * front;
-    field.fx.surge(at, Vec3::X, HALF_WIDTH, DAWN, age, dt);
+    field.fx.surge(at, Vec3::X, HALF_WIDTH, DAWN, age);
+    if field.fx.unit() < dt * 40.0 {
+        let aside = Vec3::Z * HALF_WIDTH * field.fx.between(-0.95, 0.95);
+        let bright = DAWN.lerp(Vec3::ONE, 0.3);
+        let from = at + aside + Vec3::Y * 0.3;
+        field
+            .fx
+            .sparks(from, Vec3::new(0.3, 1.0, 0.0), bright, 3, 0.7);
+    }
     if let Some(stage) = stage.as_deref_mut() {
         for z in [-2.4, 2.4] {
             stage.lamp(at + Vec3::new(-0.6, 1.4, z), 6.5, DAWN * 2.6);

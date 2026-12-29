@@ -20,7 +20,7 @@ progress::-moz-progress-bar { background: var(--gold); }
 
 #loading { position: fixed; inset: 0; z-index: 10; overflow: hidden; transition: opacity .5s ease, visibility 0s .5s; }
 #loading.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
-.painting { position: absolute; inset: -2%; background: url("./assets/ui/places/dawn_pass.webp") 28% 30% / cover no-repeat; animation: drift 46s ease-in-out infinite alternate; }
+.painting { position: absolute; inset: -2%; background: url("./assets/ui/places/dawn_pass.mips.webp") 28% 30% / cover no-repeat; animation: drift 46s ease-in-out infinite alternate; }
 #loading.hidden .painting { animation: none; }
 @keyframes drift { from { transform: scale(1.02); } to { transform: scale(1.1) translate(-1.6%, -1.2%); } }
 @media (prefers-reduced-motion: reduce) { .painting { animation: none; } }
