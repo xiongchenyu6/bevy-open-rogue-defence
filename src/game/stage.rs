@@ -120,10 +120,20 @@ struct GateCorner {
     slots: Vec<[f32; 2]>,
 }
 
-const PLACES: [(&str, &str); 1] = [(
-    "dawn_pass",
-    include_str!("../../assets/places/dawn_pass/place.json"),
-)];
+const PLACES: [(&str, &str); 3] = [
+    (
+        "dawn_pass",
+        include_str!("../../assets/places/dawn_pass/place.json"),
+    ),
+    (
+        "tidal_causeway",
+        include_str!("../../assets/places/tidal_causeway/place.json"),
+    ),
+    (
+        "ember_foundry",
+        include_str!("../../assets/places/ember_foundry/place.json"),
+    ),
+];
 
 impl Place {
     pub fn of_chapter(chapter: usize) -> (&'static str, Self) {
