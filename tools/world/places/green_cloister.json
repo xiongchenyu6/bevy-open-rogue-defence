@@ -1,0 +1,52 @@
+{
+ "seed": 2,
+ "look": "A late spring morning in an overgrown marble cloister. Warm clear sunlight through young leaves on a pale marble road, soft green shadows, pink blossom trees, a dark green lily pond beside the road.",
+ "materials": "old ivory marble blocks with moss, large pale marble paving stones with quiet shallow joints and a little moss, oak doors with bronze bands and a golden crest, green and gold banners, weathered green copper roofs, ivy, pink blossom trees, fresh grass, still green water with lily pads",
+ "detail": "worn bevelled edges on every stone block, fine marble veins, moss in the joints, small ivy leaves, carved flutes on the columns, wood grain, woven cloth, scattered pink petals",
+ "light": {
+  "key": [
+   1.0,
+   0.93,
+   0.74,
+   1.12
+  ],
+  "sky": [
+   0.54,
+   0.7,
+   0.7
+  ],
+  "ground": [
+   0.3,
+   0.36,
+   0.2
+  ],
+  "rim": [
+   1.0,
+   0.95,
+   0.74,
+   0.8
+  ],
+  "shade": [
+   0.5,
+   0.62,
+   0.62
+  ],
+  "mist": [
+   0.74,
+   0.88,
+   0.76,
+   0.6
+  ],
+  "clouds": 0.6,
+  "wind": 1.0,
+  "air": {
+   "drift": "leaves",
+   "colour": [
+    0.95,
+    0.52,
+    0.64
+   ],
+   "rate": 3
+  }
+ }
+}

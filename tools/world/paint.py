@@ -123,7 +123,8 @@ class Painter:
             rows.append(row.transpose(1, 0, 2))
         out = rows[0]
         for r in range(1, ny): out = join(out, rows[r], ys[r - 1] + ph - ys[r])
-        return out.transpose(1, 0, 2)
+        # the broad and the fine part of a join can add up to more than white
+        return np.clip(out.transpose(1, 0, 2), 0, 255)
 
 
 def changed(raw, state):

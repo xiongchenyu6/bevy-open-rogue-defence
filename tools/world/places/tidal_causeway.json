@@ -1,0 +1,52 @@
+{
+ "seed": 2,
+ "look": "Bright late morning at a tropical coast. Clear white sunlight on a pale coral-stone causeway through turquoise shallows, foam curling along the rocks, soft blue shadows, deep teal open water, swaying palms.",
+ "materials": "pale shell limestone blocks with sea-worn edges, large sun-bleached paving slabs with quiet shallow joints and a little sand, weathered grey driftwood doors with green copper bands, blue and white banners, teal glazed roof tiles, wet dark rocks with seaweed, turquoise water, a wrecked wooden ship",
+ "detail": "worn bevelled edges on every stone block, tiny shells and barnacles, damp stains, sand in the joints, driftwood grain and verdigris, woven cloth, thin foam lines on the water",
+ "light": {
+  "key": [
+   1.0,
+   0.94,
+   0.8,
+   1.12
+  ],
+  "sky": [
+   0.52,
+   0.72,
+   0.88
+  ],
+  "ground": [
+   0.34,
+   0.33,
+   0.27
+  ],
+  "rim": [
+   1.0,
+   0.95,
+   0.8,
+   0.8
+  ],
+  "shade": [
+   0.5,
+   0.62,
+   0.76
+  ],
+  "mist": [
+   0.66,
+   0.84,
+   0.9,
+   0.6
+  ],
+  "clouds": 0.45,
+  "wind": 1.3,
+  "air": {
+   "drift": "dust",
+   "colour": [
+    0.8,
+    0.92,
+    1.0
+   ],
+   "rate": 6
+  }
+ }
+}
