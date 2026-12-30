@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 TOKEN = '/* BUILD_MANIFEST */ null'
-EXCLUDED = {'sw.js', 'asset-manifest.json', 'build.json', 'release-index.json', '.nojekyll'}
+EXCLUDED = {'sw.js', 'asset-manifest.json', 'build.json', 'release-index.json', 'share.jpg', '.nojekyll'}
 
 
 # The gates in the order of the campaign: each has a battlefield of its own (`src/game/campaign.rs`).

@@ -67,8 +67,8 @@ dialog p { margin: 10px 0; }
 #downloads-update button { margin: 8px 8px 0 0; }
 #downloads-version { display: block; }
 .downloads-actions, .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
-#downloads-confirm, #downloads-update-apply, #install-close { border-color: #ffe9b8; background: linear-gradient(#ffdf9a, #d99b3d); color: #2a1c08; }
-#downloads-confirm:hover:not(:disabled), #downloads-update-apply:hover:not(:disabled), #install-close:hover { color: #2a1c08; filter: brightness(1.08); }
+#downloads-confirm, #downloads-update-apply, #install-close, #lost-again { border-color: #ffe9b8; background: linear-gradient(#ffdf9a, #d99b3d); color: #2a1c08; }
+#downloads-confirm:hover:not(:disabled), #downloads-update-apply:hover:not(:disabled), #install-close:hover, #lost-again:hover { color: #2a1c08; filter: brightness(1.08); }
 #install-steps { padding-left: 22px; }
 #install-steps li { padding: 5px 0; }
 #update-notice { position: fixed; z-index: 100; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: min(520px, calc(100vw - 32px)); margin: 0; padding: 12px 18px; border: 1px solid var(--bronze); border-radius: 8px; background: #0d1119ee; pointer-events: none; }

@@ -39,7 +39,8 @@ inherits = "release"
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
-strip = "debuginfo"
+# Half of the file would be the names of functions.
+strip = true
 
 # Parley 0.9 lacks the later complex-scripts feature; enable CJK dictionary segmentation.
 [patch.crates-io]

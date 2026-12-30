@@ -9,9 +9,18 @@
     <meta name="theme-color" content="#0d1119" />
     <meta
       name="description"
-      content="Rogue Commander — an original mobile-first survival defense game built with Bevy."
+      content="Rogue Commander: hold six gates on a long road. Move, dodge, and choose who fights beside you."
     />
     <title>Rogue Commander</title>
+    <!-- What a chat shows for the address. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Rogue Commander" />
+    <meta property="og:description" content="Hold six gates on a long road. Move, dodge, and choose who fights beside you." />
+    <meta property="og:url" content="https://xiongchenyu6.github.io/bevy-open-rogue-defence/" />
+    <meta property="og:image" content="https://xiongchenyu6.github.io/bevy-open-rogue-defence/share.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./icons/icon-192.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icons/icon-180.png" />
@@ -50,6 +59,10 @@
       <h2 id="install-title"></h2><ol id="install-steps"></ol><p id="install-note"></p>
       <div class="actions"><button id="install-close" type="button"></button></div>
     </dialog>
+    <dialog id="lost" aria-labelledby="lost-title">
+      <h2 id="lost-title"></h2><p id="lost-copy"></p>
+      <div class="actions"><button id="lost-again" type="button"></button></div>
+    </dialog>
     <script type="module">
       import { setInstallLanguage } from "./pwa.js";
       import { setCacheLanguage, prepareGameCache, markGameStarted, consumeCacheResume } from "./game-cache.js";
@@ -77,6 +90,9 @@
           ready: "The gate is open",
           loadError: "The game could not be loaded. Check the connection or update the browser, then try again.",
           retry: "Try again",
+          lost: "The picture is gone",
+          lostCopy: "The browser has taken it away, as it does with pages that wait in the background. Open the game again: the gates you have won are kept, this battle starts over.",
+          lostAgain: "Open again",
         },
         "zh-CN": {
           description: "Rogue Commander：漫长大道上的六座城关。移动、闪避，选择与你并肩作战的人。",
@@ -91,6 +107,9 @@
           ready: "城门已开",
           loadError: "游戏加载失败。请检查网络或更新浏览器后重试。",
           retry: "重试",
+          lost: "画面中断了",
+          lostCopy: "浏览器收回了画面，页面在后台放久了就会这样。重新打开就能接着玩：守住的城关都记着，这一战要重新打。",
+          lostAgain: "重新打开",
         },
       };
       let currentLanguage = "en";
@@ -159,6 +178,9 @@
         subtitle.textContent = copy("subtitle");
         setStatus(statusKey, ...statusArgs);
         setStartLabel(startKey);
+        document.querySelector("#lost-title").textContent = copy("lost");
+        document.querySelector("#lost-copy").textContent = copy("lostCopy");
+        document.querySelector("#lost-again").textContent = copy("lostAgain");
         for (const button of languageButtons) {
           button.setAttribute(
             "aria-pressed",
@@ -353,6 +375,16 @@
           }
         }
       });
+
+      // Now and then a browser takes the graphics away from a page, above all from one that waited in the background of
+      // a phone. The game cannot draw after that.
+      const lost = document.querySelector("#lost");
+      document.querySelector("#bevy-canvas").addEventListener("webglcontextlost", (event) => {
+        event.target.style.visibility = "hidden";
+        lost.showModal();
+      });
+      lost.addEventListener("cancel", (event) => event.preventDefault());
+      document.querySelector("#lost-again").addEventListener("click", () => location.reload());
 
       // Browsers let sound begin only with a touch or a key, and some forget it when the page comes back: every
       // gesture wakes what sleeps. A hidden page is silent.
