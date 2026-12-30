@@ -3,7 +3,7 @@
  "heroes": {
   "storm_savant": {"sheet": 2, "seed": 35, "subject": "a storm mage, proud and focused, small yellow sparks around the collar", "ground": "dark violet", "take": 2, "bust": [0.5, 0, 1], "face": [0.535, 0.25, 0.5]},
   "ember_ranger": {"sheet": 1, "seed": 35, "subject": "a hooded archer, calm and alert, a few glowing embers in the air", "ground": "dark ember red", "take": 2, "bust": [0.5, 0, 1], "face": [0.5, 0.31, 0.56]},
-  "stone_warden": {"sheet": 0, "seed": 35, "subject": "a broad old stone guardian, stern and kind", "ground": "dark moss green", "take": 1, "bust": [0.5, 0.02, 0.76], "face": [0.49, 0.165, 0.32]},
+  "stone_warden": {"sheet": 9, "seed": 35, "subject": "a broad old guardian of the mountain gate with a bronze circlet around his bald head and a huge braided snow-white beard, stern and kind", "ground": "dark moss green", "take": 4, "bust": [0.5, 0, 1], "face": [0.525, 0.235, 0.52]},
   "spirit_keeper": {"sheet": 0, "seed": 35, "subject": "a druid with an antler crown, serene, tiny glowing green spirits", "ground": "dark jade green", "take": 2, "bust": [0.5, 0, 1], "face": [0.51, 0.29, 0.56]},
   "tide_walker": {"sheet": 0, "seed": 35, "subject": "a sea warrior, confident half smile, droplets of water in the air", "ground": "dark deep teal", "take": 2, "bust": [0.49, 0.0, 0.6], "face": [0.485, 0.125, 0.27]},
   "star_wagerer": {"sheet": 0, "seed": 35, "subject": "a gambler in a wide hat, sly smile, one eyebrow raised, a gold coin glinting", "ground": "dark midnight blue", "take": 2, "bust": [0.5, 0, 1], "face": [0.48, 0.27, 0.56]},
