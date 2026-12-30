@@ -345,8 +345,8 @@ enum Lie {
 }
 
 /// How large an upright card is, and how far apart the parts of it lie.
-const CARD: Vec2 = Vec2::new(252.0, 396.0);
-const GAP: f32 = 8.0;
+const CARD: Vec2 = Vec2::new(252.0, 384.0);
+const GAP: f32 = 6.5;
 /// And a small one on a monitor, where four lie side by side.
 const SMALL: Vec2 = Vec2::new(150.0, 176.0);
 
@@ -385,11 +385,12 @@ pub(super) fn deal(
         Shape::Wide => Lie::Upright,
         Shape::Low | Shape::Tall => Lie::Across,
     };
-    // on a monitor the cards lie between the march and the deck: what he has helps to choose
+    // on a monitor the cards lie between the march and the deck, which is highest when it shows
+    // three rows of skills: what he has helps to choose
     let room = shape.pick(
         UiRect::vertical(px(0))
-            .with_top(px(64))
-            .with_bottom(px(106)),
+            .with_top(px(52))
+            .with_bottom(px(146)),
         UiRect::ZERO,
         UiRect::ZERO,
     );
@@ -433,7 +434,7 @@ pub(super) fn deal(
                 });
             table
                 .spawn(Node {
-                    margin: UiRect::vertical(px(shape.pick(18.0, 8.0, 7.0))),
+                    margin: UiRect::vertical(px(shape.pick(12.0, 8.0, 7.0))),
                     // the cards of a phone are parts of this width
                     width: shape.pick(auto(), percent(98), percent(98)),
                     ..kit::row(24.0)

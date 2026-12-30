@@ -74,6 +74,7 @@ impl Plugin for HeroPlugin {
                     handle_hero_choice,
                     synchronize_hero_growth,
                     trigger_recruitment,
+                    leave_the_gate_empty,
                 )
                     .chain()
                     .before(super::progression::ProgressionSet)
@@ -155,6 +156,21 @@ fn open_hero_selector(
     session.paused = true;
     let offers = roll_hero_offers(run_seed.0, state.offer_generation);
     state.open(&mut commands, offers);
+}
+
+/// Nobody stands behind the cards from which the first commander is chosen.
+fn leave_the_gate_empty(
+    state: Res<HeroState>,
+    selected: Res<SelectedHero>,
+    mut heroes: Query<&mut Visibility, With<Hero>>,
+) {
+    for mut visibility in &mut heroes {
+        visibility.set_if_neq(if state.root.is_some() && !selected.locked {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
 }
 
 #[derive(SystemParam)]

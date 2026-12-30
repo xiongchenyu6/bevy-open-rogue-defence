@@ -303,6 +303,13 @@ pub struct Scroll {
     speed: f32,
 }
 
+/// A shade over the edge of a scrolled page, while something lies beyond it.
+#[derive(Component)]
+enum Beyond {
+    Above,
+    Below,
+}
+
 /// A number that swells for a moment whenever it changes.
 #[derive(Component, Default)]
 pub struct Beat(f32);
@@ -884,7 +891,7 @@ pub fn plugin(app: &mut App) {
                     turn.after(stand),
                     (arrive, beat),
                     raise,
-                    scroll,
+                    (scroll, edges).chain(),
                     (hang, cover),
                     (explain, hand, dusk),
                 )
@@ -1323,6 +1330,56 @@ fn scroll(
             // at the end
             scroll.speed = 0.0;
         }
+    }
+}
+
+/// A page that goes on beyond its edge fades out there.
+fn edges(
+    mut commands: Commands,
+    new: Query<Entity, Added<Scroll>>,
+    pages: Query<(&ComputedNode, &ScrollPosition)>,
+    mut edges: Query<(&Beyond, &ChildOf, &mut Visibility)>,
+) {
+    /// of the plates such pages lie on
+    const GROUND: Color = Color::srgb(0.095, 0.112, 0.15);
+    let clear = GROUND.with_alpha(0.0);
+    for page in &new {
+        commands.entity(page).with_children(|page| {
+            for (edge, top, bottom, shades) in [
+                (Beyond::Above, px(0), auto(), [GROUND, clear]),
+                (Beyond::Below, auto(), px(0), [clear, GROUND]),
+            ] {
+                page.spawn((
+                    edge,
+                    Node {
+                        height: px(34),
+                        ..at(px(0), px(0), top, bottom)
+                    },
+                    BackgroundGradient::from(LinearGradient::to_bottom(
+                        shades.map(ColorStop::auto).to_vec(),
+                    )),
+                    IgnoreScroll(BVec2::TRUE),
+                    ZIndex(1),
+                    Visibility::Hidden,
+                    Pickable::IGNORE,
+                ));
+            }
+        });
+    }
+    for (edge, page, mut visibility) in &mut edges {
+        let Ok((node, position)) = pages.get(page.parent()) else {
+            continue;
+        };
+        let most = (node.content_size.y - node.size.y) * node.inverse_scale_factor;
+        let more = match edge {
+            Beyond::Above => position.y,
+            Beyond::Below => most - position.y,
+        };
+        visibility.set_if_neq(if more > 2.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 

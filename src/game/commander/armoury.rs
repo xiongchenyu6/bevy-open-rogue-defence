@@ -104,7 +104,8 @@ fn recipe(list: &mut ChildSpawnerCommands, sources: &Sources, shape: Shape, piec
             width: if shape == Shape::Tall {
                 percent(100)
             } else {
-                percent(49)
+                // two and their gap are a little less than the whole: rounded up they would not fit
+                percent(48.8)
             },
             flex_shrink: 0.0,
             padding: Frame::Plain.room(6.0, 5.0),

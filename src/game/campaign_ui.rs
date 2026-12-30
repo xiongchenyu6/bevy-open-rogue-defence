@@ -84,7 +84,10 @@ pub(super) fn plugin(app: &mut App) {
                 Pickable::IGNORE,
             ));
         })
-        .add_systems(PostUpdate, (lay, unveil).chain().before(kit::Look))
+        .add_systems(
+            PostUpdate,
+            (lay, step_aside, unveil).chain().before(kit::Look),
+        )
         .add_systems(PostUpdate, part.before(bevy::ui::UiSystems::Layout));
 }
 
@@ -391,6 +394,24 @@ fn lay(
     });
 }
 
+/// A page over this one has the painting for itself.
+fn step_aside(
+    screens: Query<&GlobalZIndex, With<Screen>>,
+    pages: Query<&GlobalZIndex, (With<kit::Veil>, Without<Screen>)>,
+    mut contents: Query<&mut Visibility, With<Content>>,
+) {
+    let covered = screens
+        .iter()
+        .any(|screen| pages.iter().any(|page| page.0 > screen.0));
+    for mut visibility in &mut contents {
+        visibility.set_if_neq(if covered {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+}
+
 /// A new painting comes up slowly, and what lies under it goes.
 fn unveil(
     mut commands: Commands,
@@ -487,8 +508,8 @@ fn worry(page: &mut ChildSpawnerCommands, face: &Face, progress: &CampaignProgre
         )
     } else if face.unreachable {
         language.pick(
-            "The chapter could not be fetched. Load the page again.",
-            "无法下载章节，请重新载入页面。",
+            "This gate could not be downloaded. Load the page again.",
+            "这座城关下载失败，请重新载入页面。",
         )
     } else {
         return;

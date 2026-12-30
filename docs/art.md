@@ -42,6 +42,7 @@ python tools/world/paint.py <关门> <raw> <work> --out <out>         # 在渲�
 ## 界面
 
 - `assets/ui/kit.webp` + `kit.json`：底板、按钮、条和卡框，由 `tools/ui/kit.py` 画出。
+- 每种框的边有多厚、角切去多少，也写在 `kit.json` 里；框里的留白一律用 `Frame::room`。测试台 `src/game/kit/bench.rs` 在七种窗口、两种语言里量每一页的字离画出来的边有多远，并把鼠标放到每个图标上，看说明有没有盖住别的选择。
 - `assets/ui/tiles.mips.webp` + `tiles.json`：卡牌和按钮上的每幅图，一格一幅。内容写在 `tools/ui/tiles.json`；`tools/ui/tiles.py list` 写出提示词，`pack` 把图放进图集。
 - `assets/ui/portraits/<指挥官>.webp`：指挥官。
 - `assets/ui/places/<关门>.mips.webp`：每道关门前，一位指挥官迎战来犯者；由 `tools/world/stills.sh` 用 `viewer` 拍下。

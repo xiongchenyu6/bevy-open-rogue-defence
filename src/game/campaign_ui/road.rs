@@ -94,8 +94,8 @@ pub(super) fn lay(
                 LinearGradient::to_right(vec![
                     ColorStop::percent(dark(0.92), 0.0),
                     ColorStop::percent(dark(0.8), 32.0),
-                    ColorStop::percent(dark(0.42), 44.0),
-                    ColorStop::percent(dark(0.0), 54.0),
+                    ColorStop::percent(dark(0.56), 43.0),
+                    ColorStop::percent(dark(0.0), 55.0),
                 ])
                 .into(),
                 LinearGradient::to_bottom(vec![
@@ -138,7 +138,7 @@ pub(super) fn lay(
             words(
                 gate_number(language, stage),
                 shape.pick(20.0, 15.0, 17.0),
-                kit::SOFT,
+                kit::PAPER,
             ),
             kit::lifted(),
         ));
@@ -346,7 +346,11 @@ fn strip(
             if stage == face.stage {
                 card.insert(Lit);
             }
-            let inner = |edge: f32| kit::at(px(edge), px(edge), px(edge), px(edge));
+            // rounded, or it looks out behind the cut corners of its frame
+            let inner = || Node {
+                border_radius: BorderRadius::all(px(9)),
+                ..kit::at(px(4), px(4), px(4), px(4))
+            };
             card.with_children(|card| {
                 card.spawn((
                     Cover {
@@ -358,7 +362,7 @@ fn strip(
                     } else {
                         Color::srgb(0.34, 0.38, 0.46)
                     }),
-                    inner(4.0),
+                    inner(),
                     Pickable::IGNORE,
                 ));
                 card.spawn((
@@ -369,7 +373,7 @@ fn strip(
                         ])
                         .into(),
                     ]),
-                    inner(4.0),
+                    inner(),
                     Pickable::IGNORE,
                 ));
                 card.spawn((Rim::default(), Frame::Slot, kit::filled(), Pickable::IGNORE));

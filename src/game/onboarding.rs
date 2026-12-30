@@ -550,7 +550,7 @@ pub(super) fn rules(language: GameLanguage) -> [(&'static str, &'static str); 7]
             "shard",
             language.pick(
                 "Every expedition brings shards. They pay for training that stays.",
-                "每次远征都会带回碎片，用来换取永久训练。",
+                "每次远征都会带回碎片，用来换取永久强化。",
             ),
         ),
     ]
