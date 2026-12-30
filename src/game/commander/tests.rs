@@ -1,5 +1,7 @@
 use super::*;
-use crate::game::HeroKind;
+use crate::game::{
+    EncounterState, HeroKind, SkillId, bonds::BondRuntime, kit::bench, skills::SkillRuntime,
+};
 
 fn app() -> App {
     let mut app = App::new();
@@ -21,6 +23,9 @@ fn with_everything(mut app: App) -> App {
         .init_resource::<BasicRelics>()
         .init_resource::<MarketEffects>()
         .init_resource::<CraftingState>()
+        .init_resource::<SkillRuntime>()
+        .init_resource::<BondRuntime>()
+        .init_resource::<EncounterState>()
         .insert_resource(SelectedHero {
             kind: HeroKind::StoneWarden,
             locked: true,
@@ -121,12 +126,35 @@ fn the_bonds_open_at_the_family_he_is_working_on() {
 }
 
 #[test]
+fn every_skill_he_has_is_on_the_page() {
+    let mut app = app();
+    let known: Vec<_> = (0..SkillId::COUNT as u8).step_by(3).map(SkillId).collect();
+    for skill in &known {
+        app.world_mut().resource_mut::<PlayerBuild>().skills[usize::from(skill.0)] = 2;
+    }
+    press(&mut app, KeyCode::KeyC);
+    let world = app.world_mut();
+    let told: Vec<_> = world.query::<&Hint>().iter(world).collect();
+    for skill in known {
+        let name = skill_name(GameLanguage::default(), skill);
+        assert!(told.iter().any(|hint| hint.title == name), "{name}");
+    }
+}
+
+#[test]
 fn every_page_fits_into_every_window_in_both_languages() {
-    for window in crate::game::kit::bench::WINDOWS {
+    let mut faults = Vec::new();
+    for window in bench::WINDOWS {
         for language in GameLanguage::ALL {
-            let mut app = with_everything(crate::game::kit::bench::app(window, language));
+            let mut app = with_everything(bench::app(window, language));
             let (build, vitals, effects) =
                 crate::game::market::purchased_attribute_equipment_for_test();
+            let mut build = build;
+            build
+                .skills
+                .iter_mut()
+                .step_by(2)
+                .for_each(|rank| *rank = 5);
             app.insert_resource(build)
                 .insert_resource(vitals)
                 .insert_resource(effects);
@@ -137,12 +165,18 @@ fn every_page_fits_into_every_window_in_both_languages() {
             for key in [KeyCode::KeyC, KeyCode::KeyH, KeyCode::KeyI] {
                 press(&mut app, key);
                 assert_eq!(screens(&mut app), 1);
-                crate::game::kit::bench::check(&mut app, "Commander close");
+                faults.extend(bench::check(&mut app, "Commander close"));
                 for text in texts(&mut app) {
                     let chinese = text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
                     assert!(language.is_chinese() || !chinese, "{window}: {text}");
                 }
             }
+            press(&mut app, KeyCode::KeyH);
+            for family in BondId::ALL {
+                app.world_mut().resource_mut::<Commander>().family = Some(family);
+                faults.extend(bench::check(&mut app, "Bond family name"));
+            }
         }
     }
+    bench::none(faults);
 }

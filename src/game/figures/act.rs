@@ -6,6 +6,7 @@ use super::{
     file::{Clip, FigureModel, Moves},
     pose::{Binding, MAX_BONES, Pose, world},
 };
+use crate::game::stage::LOOK;
 use bevy::{
     math::{Affine3A, Vec3Swizzles},
     prelude::*,
@@ -23,6 +24,30 @@ const DISSOLVE: f32 = 0.7;
 /// How much of a body lights up when it is hit, and how long it is spared after that: under a rain
 /// of blows it would be a white shape without a face.
 const DAZZLE: (f32, f32) = (0.45, 0.35);
+/// The picture is taken from high above, where a head that looks at its foe shows only its skull.
+/// So heads turn towards the viewer: this share of the way, and at most so far, in radians.
+const FACE: (f32, f32) = (0.55, 0.80);
+/// Marks on a body come and go within this many seconds.
+const MARKING: f32 = 0.18;
+
+/// What the rules did to a body, as it shows on the skin: 0 nothing of it, 1 all of it.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Marks {
+    /// Rime; it climbs from the feet, and at 1 it has reached the crown.
+    pub frost: f32,
+    /// Embers that eat upwards.
+    pub heat: f32,
+    /// Poison that glows in the veins.
+    pub blight: f32,
+    /// Water that runs down.
+    pub wet: f32,
+}
+
+impl Marks {
+    fn vector(self) -> Vec4 {
+        Vec4::new(self.frost, self.heat, self.blight, self.wet)
+    }
+}
 
 #[derive(Component, Clone)]
 #[require(Transform, Visibility)]
@@ -32,8 +57,9 @@ pub struct Figure {
     pub tall: f32,
     /// How fast its own time runs: 0 frozen, 1 normal.
     pub tempo: f32,
-    /// Colour laid over the skin and how much of it.
-    pub tint: Vec4,
+    pub marks: Marks,
+    /// How much of the marks is to be seen by now.
+    pub(super) marked: Vec4,
     /// Strength of its glowing parts.
     pub glow: f32,
     /// Colour of the line around it; w is how much of it replaces the ink.
@@ -107,7 +133,8 @@ impl Figure {
             look,
             tall: look.tall,
             tempo: 1.0,
-            tint: Vec4::ZERO,
+            marks: Marks::default(),
+            marked: Vec4::ZERO,
             glow: 1.0,
             edge: Vec4::ZERO,
             ghost: 0.0,
@@ -256,6 +283,8 @@ impl Figure {
         }
         self.aim = None;
         self.tempo = 1.0;
+        // what held it lets go: a dead body has its own colours
+        self.marks = Marks::default();
         self.fallen = Some(0.0);
         self.wish = Some(Wish {
             clip: falls[which],
@@ -306,6 +335,8 @@ impl Figure {
     pub fn step(&mut self, here: Vec3, dt: f32, moves: &Moves) {
         self.flash.w = (self.flash.w - dt * 6.5).max(0.0);
         self.dazzled -= dt;
+        let marking = (dt / MARKING).min(1.0);
+        self.marked = self.marked.lerp(self.marks.vector(), marking);
         self.reel(dt);
         let moved = (here - self.last.unwrap_or(here)).xz() / dt.max(1e-4);
         self.last = Some(here);
@@ -563,10 +594,31 @@ impl Figure {
         }) {
             (self.grip, self.tip) = (grip, tip);
         }
+        let neck = binding
+            .head
+            .map_or(Vec3A::ZERO, |head| skin[head].translation);
         for (matrix, bone) in skin.iter_mut().zip(&model.bones) {
             *matrix *= bone.inverse;
         }
+        if let (Some(head), Some(&chest)) = (binding.head, binding.back.last()) {
+            let upright = (skin[chest].matrix3 * Vec3A::Y).normalize_or_zero().y;
+            let down = self.fallen.map_or(0.0, |time| time * 4.0);
+            let much = smooth((upright + 0.1) / 0.45) - down;
+            let ahead = (skin[head].matrix3 * Vec3A::Z).normalize_or(Vec3A::Z);
+            skin[head] = Affine3A::from_translation(neck.into())
+                * Affine3A::from_scale(Vec3::splat(self.look.head))
+                * Affine3A::from_quat(to_viewer(ahead.into(), much.max(0.0)))
+                * Affine3A::from_translation((-neck).into())
+                * skin[head];
+        }
     }
+}
+
+/// Turns a head that looks `ahead` towards the viewer, `much` of what is allowed.
+fn to_viewer(ahead: Vec3, much: f32) -> Quat {
+    let axis = ahead.cross(-LOOK).normalize_or(Vec3::Y);
+    let away = ahead.angle_between(-LOOK);
+    Quat::from_axis_angle(axis, (away * FACE.0).min(FACE.1) * much)
 }
 
 /// The library's clips were recorded on a body of this height.
@@ -676,9 +728,13 @@ mod tests {
         let moves = moves(look);
         let mut figure = Figure::new(look);
         let mut at = Vec3::ZERO;
+        figure.marks.frost = 1.0;
+        run(&mut figure, &moves, 1.0, Vec3::ZERO, &mut at);
+        assert!(figure.marked.x > 0.9);
         figure.fall(Vec2::X);
         run(&mut figure, &moves, 1.2, Vec3::ZERO, &mut at);
         assert!(!figure.gone() && figure.dissolve == 0.0);
+        assert!(figure.marked.x < 0.05, "ice on a dead body");
         run(&mut figure, &moves, 2.0, Vec3::ZERO, &mut at);
         assert!(figure.gone());
     }

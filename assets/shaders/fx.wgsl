@@ -13,13 +13,12 @@ const TAU: f32 = 6.2831853;
 // Half the width of the road (HALF_WIDTH in src/game/road_collision.rs): what is drawn on it ends where nobody can stand.
 const ROAD: f32 = 4.9;
 // The films of tools/fx/books.py: where on the sheet, frames, pixels.
-const FILMS = array<vec4<f32>, 6>(
+const FILMS = array<vec4<f32>, 5>(
     vec4(0.0, 0.0, 32.0, 256.0),
-    vec4(0.0, 1024.0, 32.0, 256.0),
-    vec4(0.0, 2048.0, 16.0, 256.0),
-    vec4(0.0, 2560.0, 32.0, 128.0),
-    vec4(1024.0, 2560.0, 32.0, 128.0),
-    vec4(0.0, 3072.0, 32.0, 128.0),
+    vec4(0.0, 1024.0, 16.0, 256.0),
+    vec4(0.0, 1536.0, 32.0, 128.0),
+    vec4(1024.0, 1536.0, 32.0, 128.0),
+    vec4(0.0, 2048.0, 32.0, 128.0),
 );
 
 struct Out {
@@ -76,6 +75,32 @@ fn burning(heat: f32, colour: vec3<f32>) -> vec4<f32> {
     return vec4(rgb * a, a);
 }
 
+// Fire is dark where it ends, clear in its body and pale in its heart, and it hides what is behind it.
+fn flames(heat: f32, colour: vec3<f32>) -> vec4<f32> {
+    let most = max(colour.r, max(colour.g, colour.b));
+    let hue = colour / max(most, 0.001);
+    var rgb = mix(hue * hue * 0.42, lighter(hue, 0.50), smoothstep(0.06, 0.26, heat));
+    rgb = mix(rgb, lighter(hue, 0.35) * 1.10, smoothstep(0.30, 0.50, heat));
+    rgb = mix(rgb, lighter(hue, 0.20) * 1.25, smoothstep(0.58, 0.86, heat));
+    let a = smoothstep(0.03, 0.16, heat);
+    return vec4(rgb * most * a, a);
+}
+
+// A lighter tone that stays clear: red goes over orange to yellow, not to pink.
+fn lighter(hue: vec3<f32>, share: f32) -> vec3<f32> {
+    let pale = pow(hue, vec3(share));
+    return max(pale - (1.0 - pale) * (1.0 - pale) * 1.6, vec3(0.0));
+}
+
+// Water in the light of the place: deep, clear, light, and foam.
+fn wet(px: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
+    let light = px.r * 0.55 + px.g * 0.5;
+    var paint = mix(colour * vec3(0.24, 0.36, 0.50), colour, smoothstep(0.18, 0.46, light));
+    paint = mix(paint, mix(colour, vec3(1.0), 0.45), smoothstep(0.55, 0.85, light));
+    paint = mix(paint, vec3(0.80, 0.90, 0.95) * (0.55 + 0.45 * light), smoothstep(0.35, 0.75, px.b));
+    return paint * (stage(1).rgb * stage(0).w * 0.55 + stage(2).rgb);
+}
+
 fn picture(p: vec2<f32>, film: vec4<f32>, frame: f32) -> vec4<f32> {
     let i = clamp(frame, 0.0, film.z - 1.0);
     let cell = vec2(i - 8.0 * floor(i / 8.0), floor(i / 8.0));
@@ -88,18 +113,20 @@ fn picture(p: vec2<f32>, film: vec4<f32>, frame: f32) -> vec4<f32> {
 fn book(p: vec2<f32>, which: i32, t: f32, colour: vec3<f32>, cover: f32) -> vec4<f32> {
     var films = FILMS;
     let film = films[which];
-    let looped = which == 4;
+    let looped = which == 3;
     let at = select(clamp(t, 0.0, 1.0) * (film.z - 1.0), fract(t) * film.z, looped);
     let next = select(floor(at) + 1.0, (floor(at) + 1.0) % film.z, looped);
     let px = mix(picture(p, film, floor(at)), picture(p, film, next), fract(at));
-    if (which >= 4) {
-        let fire = burning(px.b, colour);
-        return vec4(fire.rgb, px.a * smoothstep(0.0, 0.2, px.b) * cover);
+    if (which == 1) { return vec4(wet(px.rgb / max(px.a, 0.001), colour) * px.a, px.a * cover); }
+    if (which == 3) { return flames(px.b, colour); }
+    if (which > 3) {
+        let light = burning(px.b, colour);
+        return vec4(light.rgb, px.a * smoothstep(0.0, 0.2, px.b) * cover);
     }
     let light = stage(1).rgb * stage(0).w * px.r + stage(2).rgb * px.g;
     let skin = select(colour, colour * 0.10 + 0.09, which == 0);
-    let fire = burning(px.b, colour);
-    return vec4(light * skin * (1.0 - fire.a) + fire.rgb * 1.2, px.a * cover);
+    let fire = flames(px.b, colour);
+    return vec4(light * skin * (1.0 - fire.a) + fire.rgb * (0.70 + 0.55 * px.g), px.a * cover);
 }
 
 fn ring(p: vec2<f32>, how: vec4<f32>) -> f32 {
@@ -131,6 +158,22 @@ fn cut(p: vec2<f32>, how: vec4<f32>, age: f32) -> f32 {
     let hair = grain(vec2(along * 0.7 + how.y, v * 0.40 + how.y)).g;
     let body = smoothstep(0.0, 0.85, v) * smoothstep(1.0, 0.92, v);
     return body * (0.30 + 0.70 * fresh) * smoothstep(age * 1.1 - 0.45, age * 1.1 + 0.05, hair + v * 0.3);
+}
+
+// Broken ground: how far the next crack is, and a number of the plate between the cracks.
+fn plates(p: vec2<f32>) -> vec2<f32> {
+    let i = floor(p);
+    var near = vec2(9.0);
+    var own = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let cell = i + vec2(f32(x), f32(y));
+            let dice = fract(sin(vec2(dot(cell, vec2(127.1, 311.7)), dot(cell, vec2(269.5, 183.3)))) * 43758.5453);
+            let far = distance(cell + dice * 0.9, p);
+            if (far < near.x) { near = vec2(far, near.x); own = dice.x; } else { near.y = min(near.y, far); }
+        }
+    }
+    return vec2(near.y - near.x, own);
 }
 
 // distance to a star or polygon with n corners
@@ -182,8 +225,8 @@ fn warning(inside: f32, rim: f32, seam: f32, filled: f32, edge: f32, flash: f32,
 
 /// One figure of a number, with a dark outline.
 fn digit(p: vec2<f32>, which: f32, colour: vec3<f32>) -> vec4<f32> {
-    let cell = vec2(1024.0 + round(which) * 64.0, 3072.0);
-    let uv = (cell + clamp(vec2(p.x, -p.y) * 32.0 + 32.0, vec2(0.5), vec2(63.5))) / vec2(2048.0, 3584.0);
+    let cell = vec2(1024.0 + round(which) * 64.0, 2048.0);
+    let uv = (cell + clamp(vec2(p.x, -p.y) * 32.0 + 32.0, vec2(0.5), vec2(63.5))) / vec2(2048.0, 2560.0);
     let s = textureSampleLevel(books, books_sampler, uv, 0.0);
     let ink = vec3(0.030, 0.018, 0.034);
     let face = colour * mix(0.82, 1.12, p.y * 0.5 + 0.5);
@@ -197,7 +240,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     let r = length(p);
     let t = globals.time;
     var out = vec4(0.0);
-    if (in.lies > 0.5 && abs(in.world.z) > ROAD && ((in.shape >= 7 && in.shape <= 10) || in.shape == 2)) { discard; }
+    if (in.lies > 0.5 && abs(in.world.z) > ROAD && ((in.shape >= 7 && in.shape <= 10) || in.shape == 2 || in.shape >= 19)) { discard; }
     switch (in.shape) {
         case 0: {
             let ball = pow(max(1.0 - r, 0.0), mix(2.6, 0.7, how.x));
@@ -209,7 +252,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             out = burning(max(1.0 - abs(p.y) / max(width, 0.001), 0.0) * (0.35 + 0.65 * x), in.colour.rgb);
         }
         case 2: { out = burning(ring(p, how) * 0.62, in.colour.rgb); }
-        case 19: { out = burning(cut(p, how, in.age) * 0.85, in.colour.rgb); }
+        case 18: { out = burning(cut(p, how, in.age) * 0.85, in.colour.rgb); }
         case 3: {
             let a = in.colour.a * mix(0.16, 1.0, room(in.world, normalize(view.world_from_view[2].xyz)));
             out = book(p, i32(how.y + 0.5), how.x, in.colour.rgb, in.cover);
@@ -301,21 +344,6 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
         }
         case 14: { out = digit(p, how.x, in.colour.rgb); }
         case 16: {
-            // a wall of water with a torn crest: how.x 0 its front, 1 its back; how.y the clock
-            let far = p.x * in.size.x;
-            let up = p.y * 0.5 + 0.5;
-            let swell = noise(vec2(far * 0.55 + how.z, how.y * 1.7)) * 0.6 + noise(vec2(far * 1.7 - how.y * 1.1, how.y * 2.6 + how.z)) * 0.4;
-            let crest = mix(0.62 + 0.38 * swell, 1.0, how.x);
-            let ends = smoothstep(1.0, 0.86, abs(p.x));
-            let streak = grain(vec2(far * 0.16 + how.z, up * 0.35 - how.y * 0.55)).g;
-            let deep = in.colour.rgb * in.colour.rgb * 0.30;
-            var water = mix(deep, in.colour.rgb, smoothstep(0.1, 0.95, up / crest + (streak - 0.5) * 0.5));
-            let lace = smoothstep(0.52, 0.70, grain(vec2(far * 0.30 - how.y * 0.2, up * 0.8 + how.y * 0.35)).g + smoothstep(0.55, 1.0, up / crest) * 0.45 - 0.20);
-            water = mix(water, stage(1).rgb * 0.45 + stage(2).rgb * 0.55 + 0.08, lace);
-            let a = smoothstep(crest, crest - 0.10, up + (streak - 0.5) * 0.10) * ends * mix(0.94, smoothstep(0.0, 0.7, up) * 0.85, how.x);
-            out = vec4(water * a, a);
-        }
-        case 17: {
             // a small shield over somebody's head; how.x its sign, see `Crest` in src/game/fx/mod.rs
             let q = abs(p);
             let edge = q.x * 0.72 + q.y * 0.72;
@@ -332,7 +360,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let ink = vec3(0.020, 0.010, 0.016);
             out = vec4(mix(ink, mix(in.colour.rgb, ink, mark), face) * body, body);
         }
-        case 18: {
+        case 17: {
             // what somebody has left: how.x now, how.y a moment ago
             let x = p.x * 0.5 + 0.5;
             let deep = min((1.0 - abs(p.x)) * in.size.x, (1.0 - abs(p.y)) * in.size.y);
@@ -340,17 +368,79 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let full = select(select(vec3(0.075, 0.045, 0.055), vec3(1.0, 0.82, 0.62), x < how.y), in.colour.rgb * (0.86 + 0.28 * step(0.0, p.y)), x < how.x);
             out = vec4(mix(ink, full, step(0.028, deep)), 1.0);
         }
+        case 19: {
+            // plates of ice with white cracks, and rime along the rim
+            let at = in.world.xz;
+            let ice = plates(at * 1.15);
+            let rag = noise(at * 2.6) * 0.6 + noise(at * 7.0) * 0.4;
+            let inside = how.x - r + (rag - 0.5) * 0.36;
+            let rime = 1.0 - smoothstep(0.02, 0.26, inside);
+            let crack = 1.0 - smoothstep(0.015, 0.06, ice.x);
+            let tone = smoothstep(0.25, 0.85, ice.y * 0.6 + rag * 0.5);
+            let white = clamp(rime * (0.45 + rag * 0.7) + crack * 0.8 + smoothstep(0.70, 0.80, rag) * 0.5, 0.0, 1.0);
+            let paint = mix(mix(in.colour.rgb * vec3(0.16, 0.26, 0.42), in.colour.rgb * 0.8, tone), vec3(0.80, 0.90, 0.98), white);
+            let a = smoothstep(0.0, 0.05, inside) * mix(0.60, 0.94, white);
+            out = vec4(paint * (stage(1).rgb * stage(0).w * 0.45 + stage(2).rgb * 0.9) * a, a);
+        }
+        case 20: {
+            // soot, and light in the cracks for as long as the ground is hot
+            let at = in.world.xz;
+            let rag = noise(at * 2.2) * 0.6 + noise(at * 6.0) * 0.4;
+            let inside = 1.0 - r + (rag - 0.5) * 0.7;
+            let a = smoothstep(0.0, 0.45, inside) * 0.80;
+            let heat = clamp(how.x * 1.3 - rag * 0.5, 0.0, 1.0);
+            let broken = plates(at * 1.5 + noise(at * 3.0) * 0.5);
+            let vein = (1.0 - smoothstep(0.01, 0.04 + 0.10 * broken.y * rag, broken.x)) * smoothstep(0.15, 0.6, inside) * heat;
+            let ember = flames(vein, in.colour.rgb);
+            out = vec4(mix(vec3(0.020, 0.013, 0.010) * a, ember.rgb, ember.a), max(a, ember.a * 0.9));
+        }
+        case 21: {
+            // slow eddies of green within a dark rim, and bubbles that swell and burst
+            let at = in.world.xz;
+            let rag = noise(at * 1.9) * 0.65 + noise(at * 5.5) * 0.35;
+            let inside = 1.0 - r + (rag - 0.5) * 0.45;
+            let eddy = vec2(noise(at * 1.9 + vec2(t * 0.35, 0.0)), noise(at * 2.1 - vec2(0.0, t * 0.30)));
+            let flow = noise(at * 1.4 + eddy * 2.2);
+            var paint = mix(in.colour.rgb * 0.10, in.colour.rgb * 0.42, smoothstep(0.28, 0.50, flow));
+            paint = mix(paint, in.colour.rgb * 0.85 + 0.03, smoothstep(0.58, 0.70, flow));
+            paint = mix(in.colour.rgb * 0.05, paint, smoothstep(0.04, 0.20, inside));
+            let cell = floor(at * 2.3);
+            let dice = fract(sin(vec2(dot(cell, vec2(127.1, 311.7)), dot(cell, vec2(269.5, 183.3)))) * 43758.5453);
+            let young = fract(t * (0.45 + 0.4 * dice.y) + dice.x);
+            let to = (fract(at * 2.3) - 0.35 - dice * 0.3) / (0.06 + 0.24 * young);
+            let ball = step(length(to), 1.0) * step(0.16, inside) * step(young, 0.92);
+            let shine = smoothstep(0.62, 0.30, length(to - vec2(0.30, 0.30)));
+            paint = mix(paint, mix(in.colour.rgb * (0.30 + 0.45 * length(to)), vec3(0.80, 1.0, 0.70), shine), ball);
+            let a = smoothstep(0.0, 0.06, inside) * 0.92;
+            out = vec4(paint * (stage(1).rgb * stage(0).w * 0.45 + stage(2).rgb * 0.7 + 0.25) * a, a);
+        }
+        case 22: {
+            // arms of light that wind into a black middle, and its burning rim
+            let turn = atan2(p.y, p.x) / TAU;
+            let deep = max(r, 0.02);
+            let wound = turn + t * 1.3 + log(deep) * 0.42;
+            let arms = 0.5 + 0.5 * cos(wound * TAU * 3.0);
+            let hair = noise(vec2(cos(wound * TAU), sin(wound * TAU)) * 3.2 + deep * 1.5) * 0.65 + noise(vec2(cos(wound * TAU), sin(wound * TAU)) * 9.0 - deep * 4.0) * 0.35;
+            let outer = smoothstep(1.0, 0.55, r);
+            let black = 1.0 - smoothstep(how.x * 0.92, how.x * 1.05, r);
+            let rim = exp(-pow((r - how.x * 1.10) / 0.045, 2.0));
+            let heat = outer * smoothstep(0.38, 0.95, arms * 0.55 + hair * 0.65) * mix(1.0, 0.45, r) + rim * (0.65 + 0.35 * hair);
+            let light = burning(clamp(heat, 0.0, 1.0) * (1.0 - black), in.colour.rgb);
+            let shade = max(black, outer * 0.72);
+            out = vec4(mix(vec3(0.010, 0.0, 0.020) * shade, light.rgb, light.a), max(shade, light.a));
+        }
         default: {
             let a = pow(max(1.0 - r, 0.0), 0.8);
             out = vec4(in.colour.rgb * a, a);
         }
     }
     var a = in.colour.a;
-    // our own signs on the road are a thin cool light: red ground must be the first thing seen
+    // our own signs on the road are a thin light, and what is red in them turns to gold: red ground must be the first thing seen
     if (in.lies > 0.5 && (in.shape == 2 || in.shape == 10)) {
         let grey = dot(out.rgb, vec3(0.30, 0.59, 0.11));
-        out = vec4(mix(out.rgb, vec3(0.80, 0.95, 1.10) * grey, 0.45), out.a);
-        a *= 0.38;
+        let red = clamp((out.r - max(out.g, out.b) * 0.75) / max(out.r, 0.001), 0.0, 1.0);
+        out = vec4(mix(out.rgb, vec3(1.35, 0.98, 0.52) * grey, red), out.a);
+        a *= 0.42;
     }
     if (out.a * a < 0.004) { discard; }
     // the brighter the ground, the more light has to be laid on like paint, or it is lost in white

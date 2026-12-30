@@ -36,7 +36,16 @@ fn process_request(world: &mut World) {
     if !world.resource::<CampaignProgress>().can_play(stage) {
         return;
     }
+    let waiting = run_record::take(world, stage);
     reset_run(world, stage);
+    match waiting {
+        Some(battle) => {
+            battle.restore(world);
+            // it stands still until he says that he is there
+            world.resource_mut::<hud::PauseWish>().0 = true;
+        }
+        None => run_record::forget(world),
+    }
 }
 pub fn reset_run(world: &mut World, stage: usize) {
     if stage >= campaign::CHAPTER_COUNT || !world.resource::<CampaignProgress>().can_play(stage) {

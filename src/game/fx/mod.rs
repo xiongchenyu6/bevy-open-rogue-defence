@@ -7,7 +7,8 @@ mod numbers;
 mod recipes;
 
 pub use chips::{Chip, Solid};
-pub use recipes::{DUST, Pool, colour_of, hot};
+pub use numbers::Struck;
+pub use recipes::{DUST, ICE, Pool, colour_of, hot};
 
 use super::{
     asset_readiness::Needed,
@@ -62,18 +63,24 @@ pub enum Shape {
     Leaf,
     /// flash of a hit; number of needles, seed, how hollow it is, how much longer they are to its right
     Burst,
-    /// figure of a number; which
+    /// figure of a number; its place in the row on the sheet
     Digit,
     /// soft shadow
     Shade,
-    /// wall of water; 0 its front and 1 its back, clock, seed
-    Wave,
     /// little shield over a head; its [`Crest`]
     Crest,
     /// how much life is left; now, a moment ago
     Bar,
     /// cut that runs along an arc; inner radius, seed, where it begins and how far it goes, in turns
     Cut,
+    /// ice on the ground; how much of the circle it covers
+    Frozen,
+    /// burnt ground; how hot it still is
+    Burnt,
+    /// thick poison that bubbles
+    Slime,
+    /// darkness that draws light in, in turning arms; how wide its black middle is
+    Maw,
 }
 
 /// The signs on [`Shape::Crest`], in the order of the shader.
@@ -98,8 +105,6 @@ pub enum Crest {
 pub enum Film {
     /// ball of fire that turns to soot
     Burst,
-    /// ring of dust that runs over the ground
-    Slam,
     /// crown of water
     Splash,
     /// little cloud
@@ -115,17 +120,16 @@ impl Film {
     const fn size(self) -> (f32, f32) {
         match self {
             Self::Burst => (3.0, 0.75),
-            Self::Slam => (5.0, 0.25),
-            Self::Splash => (2.6, 0.55),
+            Self::Splash => (2.6, 0.62),
             Self::Puff => (1.7, 0.40),
-            Self::Fire => (1.2, 0.50),
+            Self::Fire => (1.6, 0.62),
             Self::Wisp => (1.8, 0.80),
         }
     }
 }
 
 /// Seconds of one round of [`Film::Fire`].
-const FIRE_ROUND: f32 = 1.35;
+pub const FIRE_ROUND: f32 = 1.35;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Mote {
@@ -425,6 +429,8 @@ pub struct Fx {
     chips: Vec<Chip>,
     brief_chips: Vec<Chip>,
     tolls: Vec<numbers::Toll>,
+    /// The heaviest number of the last moments.
+    heaviest: f32,
     flares: Vec<Flare>,
     /// Where great fires broke out just now, and how long ago.
     fires: Vec<(Vec3, f32)>,
@@ -525,6 +531,7 @@ impl Fx {
         self.chips.clear();
         self.brief_chips.clear();
         self.tolls.clear();
+        self.heaviest = 0.0;
     }
 
     /// 0..1. Its own dice: how sparks fly must never change how a run goes.
@@ -740,8 +747,8 @@ fn build(
     ));
 }
 
-/// Moves everything on and writes it down for the shaders: first what lies on the ground, then
-/// what covers, from the back to the front, then pure light, and over all of it what warns.
+/// Moves everything on and writes it down for the shaders: first the ground itself, then what lies
+/// on it, then what covers, from the back to the front, then pure light, and over all of it what warns.
 fn fly(
     time: Res<Time>,
     session: Option<Res<GameSession>>,
@@ -749,6 +756,7 @@ fn fly(
     mut sheet: ResMut<FxSheet>,
     mut stage: Option<ResMut<Stage>>,
     quads: Option<Res<Quads>>,
+    window: Option<Res<super::kit::Shape>>,
     mut layers: Query<&mut Mesh3d, With<MoteLayer>>,
     mut order: Local<Vec<(u8, f32, u32)>>,
 ) {
@@ -757,7 +765,9 @@ fn fly(
     } else {
         time.delta_secs()
     };
-    fx.call_tolls(dt);
+    // a phone shows as many metres on fewer inches
+    let scale = window.map_or(1.0, |shape| shape.pick(1.0, 1.35, 1.6));
+    fx.call_tolls(dt, scale);
     fx.fires.retain_mut(|(_, age)| {
         *age += dt;
         *age < 0.5
@@ -788,14 +798,12 @@ fn fly(
     });
     order.clear();
     order.extend(motes.iter().chain(brief.iter()).enumerate().map(|(i, m)| {
-        let layer = if matches!(m.shape, Shape::Danger | Shape::Strip | Shape::Cone) {
-            3
-        } else if m.flat {
-            0
-        } else if m.cover > 0.0 {
-            1
-        } else {
-            2
+        let layer = match m.shape {
+            Shape::Danger | Shape::Strip | Shape::Cone => 4,
+            Shape::Frozen | Shape::Burnt | Shape::Slime | Shape::Maw if m.flat => 0,
+            _ if m.flat => 1,
+            _ if m.cover > 0.0 => 2,
+            _ => 3,
         };
         (layer, m.at.dot(LOOK), i as u32)
     }));

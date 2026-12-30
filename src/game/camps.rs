@@ -505,9 +505,9 @@ fn lay(
                     Node {
                         width: percent(100),
                         max_height: percent(100),
-                        padding: UiRect::axes(
-                            px(face.shape.pick(26, 18, 18)),
-                            px(face.shape.pick(22, 12, 18)),
+                        padding: Frame::Panel.room(
+                            face.shape.pick(15.0, 7.0, 7.0),
+                            face.shape.pick(11.0, 4.0, 7.0),
                         ),
                         ..if face.shape == Shape::Low {
                             Node {
@@ -629,7 +629,7 @@ fn about(plate: &mut ChildSpawnerCommands, face: &Face, outlook: Outlook) {
             Fact {
                 name: pick("Life", "生命"),
                 now: None,
-                then: format!("{:.0}{lasts}", outlook.life),
+                then: format!("{}{lasts}", kit::whole(outlook.life)),
             },
             Fact {
                 name: pick("A blow", "单次攻击"),
@@ -776,9 +776,9 @@ fn terms(plate: &mut ChildSpawnerCommands, face: &Face, lives: u32) {
             way(
                 Press::Plain,
                 if language.is_chinese() {
-                    format!("收下 {gold} 金币与 {wood} 木材，互不侵犯")
+                    format!("和解，得 {gold} 金币与 {wood} 木材")
                 } else {
-                    format!("Take {gold} gold and {wood} wood, leave it in peace")
+                    format!("Peace for {gold} gold, {wood} wood")
                 },
                 Some(Hint::new(
                     pick("Peace", "和解"),
@@ -896,6 +896,7 @@ mod tests {
 
     #[test]
     fn every_offer_fits_into_every_window() {
+        let mut faults = Vec::new();
         for window in kit::bench::WINDOWS {
             for language in GameLanguage::ALL {
                 let mut app = kit::bench::app(window, language);
@@ -917,12 +918,13 @@ mod tests {
                     .add_systems(PostUpdate, lay.before(kit::Look));
                 for index in 0..3 {
                     app.world_mut().resource_mut::<AdventureBossState>().pending = Some(index);
-                    kit::bench::check(&mut app, "Lair offer");
+                    faults.extend(kit::bench::check(&mut app, "Lair offer"));
                     if Shape::of(window) == Shape::Wide {
-                        kit::bench::point_at_everything(&mut app, "Lair offer");
+                        faults.extend(kit::bench::point_at_everything(&mut app, "Lair offer"));
                     }
                 }
             }
         }
+        kit::bench::none(faults);
     }
 }

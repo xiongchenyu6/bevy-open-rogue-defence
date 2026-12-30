@@ -58,14 +58,14 @@ pub(super) fn lay(
         Node {
             width: shape.pick(px(930), percent(97), percent(95)),
             max_height: percent(98),
-            padding: UiRect::all(px(shape.pick(30, 14, 18))),
+            padding: Frame::Panel.room(shape.pick(19.0, 5.0, 7.0), shape.pick(19.0, 4.0, 7.0)),
             flex_direction: if tall {
                 FlexDirection::Column
             } else {
                 FlexDirection::Row
             },
             column_gap: px(shape.pick(32, 18, 0)),
-            row_gap: px(12),
+            row_gap: px(8),
             ..default()
         },
     ))
@@ -87,16 +87,17 @@ pub(super) fn lay(
                 let size = shape.pick(
                     Vec2::new(260.0, 336.0),
                     Vec2::new(170.0, 214.0),
-                    Vec2::new(104.0, 128.0),
+                    Vec2::new(102.0, 124.0),
                 );
+                let frame = Frame::card(hero.rarity);
                 who.spawn((
-                    Frame::card(hero.rarity),
+                    frame,
                     Node {
-                        padding: UiRect::all(px(6)),
+                        padding: frame.room(4.0, 4.0),
                         ..default()
                     },
                 ))
-                .with_child(portrait(&sources.assets, hero.id, size - 12.0));
+                .with_child(portrait(&sources.assets, hero.id, size - 32.0));
                 who.spawn(Node {
                     align_items: if tall {
                         AlignItems::Start
@@ -139,7 +140,7 @@ pub(super) fn lay(
             .spawn(Node {
                 flex_grow: 1.0,
                 flex_basis: if tall { auto() } else { px(0) },
-                ..kit::column(shape.pick(12.0, 6.0, 11.0))
+                ..kit::column(shape.pick(12.0, 6.0, 8.0))
             })
             .with_children(|side| {
                 outcome(side, face, sources, session);
@@ -227,7 +228,6 @@ fn deeds(side: &mut ChildSpawnerCommands, face: &Face, session: &GameSession) {
     });
 }
 
-/// The skills and the finished bonds he fought with.
 /// Something that fought for the commander.
 struct Hand {
     picture: Cow<'static, str>,
@@ -275,7 +275,55 @@ fn hands(face: &Face, sources: &Sources) -> Vec<Hand> {
     hands
 }
 
+/// What the pictures below it are.
+fn heading(
+    side: &mut ChildSpawnerCommands,
+    face: &Face,
+    english: &'static str,
+    chinese: &'static str,
+) {
+    side.spawn(words(
+        face.language.pick(english, chinese),
+        face.shape.pick(14.5, 12.0, 13.0),
+        kit::SOFT,
+    ));
+}
+
+/// The skills and the finished bonds he fought with.
 fn carried(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources) {
+    let gap = face.shape.pick(5.0, 1.0, 3.0);
+    side.spawn(kit::column(gap)).with_children(|side| {
+        heading(side, face, "Share of all damage dealt", "占全部伤害的比例");
+        blows(side, face, sources);
+    });
+    let whole = |family: &BondId| sources.build.bond_complete(*family);
+    if !BondId::ALL.iter().any(whole) {
+        return;
+    }
+    side.spawn(kit::column(gap)).with_children(|side| {
+        heading(side, face, "Complete bonds", "集齐的羁绊");
+        side.spawn(Node {
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: px(face.shape.pick(8, 5, 6)),
+            row_gap: px(4),
+            ..default()
+        })
+        .with_children(|row| {
+            for family in BondId::ALL.into_iter().filter(whole) {
+                let def = family.definition();
+                let last = def.bonuses.last().expect("a family gives something");
+                let hint = Hint::new(
+                    bond_name(face.language, family),
+                    face.language.pick(last.description_en, last.description),
+                );
+                let size = face.shape.pick(50.0, 34.0, 40.0);
+                kit::medal(row, size, def.id, (hint, Interaction::default()));
+            }
+        });
+    });
+}
+
+fn blows(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources) {
     let (shape, language) = (face.shape, face.language);
     let size = shape.pick(50.0, 34.0, 40.0);
     let whole = sources.ledger.whole().max(1.0);
@@ -316,7 +364,7 @@ fn carried(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources) {
             }
         });
     }
-    side.spawn(row.clone()).with_children(|row| {
+    side.spawn(row).with_children(|row| {
         for hand in rest {
             let part = 100.0 * hand.damage / whole;
             let mut told = match (hand.learned, language.is_chinese()) {
@@ -325,10 +373,11 @@ fn carried(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources) {
                 (None, _) => String::new(),
             };
             if hand.damage > 0.0 {
+                let done = kit::whole(hand.damage);
                 told += &if language.is_chinese() {
-                    format!("造成 {:.0} 伤害，占全部的 {part:.0}%。", hand.damage)
+                    format!("造成 {done} 伤害，占全部的 {part:.0}%。")
                 } else {
-                    format!("Did {:.0} damage, {part:.0}% of all.", hand.damage)
+                    format!("Did {done} damage, {part:.0}% of all.")
                 };
             }
             row.spawn(Node {
@@ -342,11 +391,7 @@ fn carried(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources) {
                     cell.commands()
                         .entity(tile)
                         .insert(Worth(rarity))
-                        .with_child((
-                            kit::title(rank.to_string(), size * 0.34, kit::GOLD),
-                            kit::lifted(),
-                            kit::at(auto(), px(size * 0.13), auto(), px(size * 0.06)),
-                        ));
+                        .with_child(kit::corner_number(rank, size));
                 }
                 cell.spawn(words(
                     if part >= 0.5 {
@@ -358,19 +403,6 @@ fn carried(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources) {
                     kit::SOFT,
                 ));
             });
-        }
-    });
-    side.spawn(row).with_children(|row| {
-        for family in BondId::ALL {
-            if sources.build.bond_complete(family) {
-                let def = family.definition();
-                let last = def.bonuses.last().expect("a family gives something");
-                let hint = Hint::new(
-                    bond_name(language, family),
-                    language.pick(last.description_en, last.description),
-                );
-                kit::medal(row, size, def.id, (hint, Interaction::default()));
-            }
         }
     });
 }
@@ -424,7 +456,7 @@ fn brought(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources) {
                 part(
                     format!(
                         "{} +{}",
-                        language.pick("The imprint was shattered", "击破刻印"),
+                        language.pick("The echo beaten in time", "限时击败裂隙回响"),
                         gain.imprint_bonus
                     ),
                     kit::SOFT,

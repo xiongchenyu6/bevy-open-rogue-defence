@@ -5,7 +5,7 @@ use super::{
     AdventureBossState, CampaignMenu, ControlScheme, DodgeState, GameLanguage, GameSession,
     HeroVitals, MoveIntent, SelectedHero,
     encounters::EncounterState,
-    kit::{self, Arrive, Back, Frame, Press, Shape, Tap, words},
+    kit::{self, Arrive, Back, Frame, Press, Shape, Tap},
     market::{MarketEffects, MarketState},
     progression::{BondEconomy, SkillEconomy, bond_cost, skill_cost},
 };
@@ -127,8 +127,8 @@ impl Lesson {
                     "用 W A S D 或方向键。攻击会自动进行。",
                 ),
                 language.pick(
-                    "Drag a thumb over the left half. Attacks happen by themselves.",
-                    "拇指在左半边拖动。攻击会自动进行。",
+                    "Drag a thumb anywhere on the left half of the screen. Attacks happen by themselves.",
+                    "拇指在屏幕左半边任意位置拖动。攻击会自动进行。",
                 ),
                 language.pick(
                     "The left stick. Attacks happen by themselves.",
@@ -159,16 +159,16 @@ impl Lesson {
             ),
             Self::Bond => way.pick(
                 language.pick(
-                    "Wood draws bonds: press F. Cards of one family strengthen each other.",
-                    "木材用来抽取羁绊：按 F。同一家族的卡片互相增强。",
+                    "Wood draws bonds: press F. Cards of one bond strengthen each other.",
+                    "木材用来抽取羁绊：按 F。同一羁绊的卡牌互相增强。",
                 ),
                 language.pick(
-                    "Wood draws bonds: tap the rings. Cards of one family strengthen each other.",
-                    "木材用来抽取羁绊：点圆环。同一家族的卡片互相增强。",
+                    "Wood draws bonds: tap the rings. Cards of one bond strengthen each other.",
+                    "木材用来抽取羁绊：点圆环。同一羁绊的卡牌互相增强。",
                 ),
                 language.pick(
-                    "Wood draws bonds: B, then the rings. Cards of one family strengthen each other.",
-                    "木材用来抽取羁绊：按 B 选圆环。同一家族的卡片互相增强。",
+                    "Wood draws bonds: B, then the rings. Cards of one bond strengthen each other.",
+                    "木材用来抽取羁绊：按 B 选圆环。同一羁绊的卡牌互相增强。",
                 ),
             ),
             Self::Market => way.pick(
@@ -219,8 +219,6 @@ pub struct OnboardingState {
     now: Option<Now>,
     rest: f32,
     walked: f32,
-    /// whether the battle stood still before the page was opened
-    held: Option<bool>,
 }
 
 impl Default for OnboardingState {
@@ -231,7 +229,6 @@ impl Default for OnboardingState {
             now: None,
             rest: REST,
             walked: 0.0,
-            held: None,
         }
     }
 }
@@ -460,7 +457,8 @@ fn lay(
                 Frame::Tooltip,
                 Node {
                     max_width: shape.pick(px(520), px(400), percent(94)),
-                    padding: UiRect::axes(px(shape.pick(14, 11, 12)), px(shape.pick(11, 8, 10))),
+                    padding: Frame::Tooltip
+                        .room(shape.pick(9.0, 6.0, 7.0), shape.pick(6.0, 4.0, 5.0)),
                     ..kit::row(12.0)
                 },
                 Pickable::IGNORE,
@@ -490,11 +488,12 @@ fn lay(
                             shape.pick(19.0, 15.0, 17.0),
                             if face.followed { kit::GREEN } else { kit::GOLD },
                         ));
-                        text.spawn(words(
+                        kit::prose(
+                            text,
                             lesson.text(language, face.way),
                             shape.pick(15.5, 13.0, 14.5),
                             kit::PAPER,
-                        ));
+                        );
                     });
             });
         });
@@ -514,7 +513,7 @@ pub(super) fn rules(language: GameLanguage) -> [(&'static str, &'static str); 7]
             "gold",
             language.pick(
                 "Gold teaches skills, wood draws bonds, skulls buy equipment.",
-                "金币学习技能，木材抽取羁绊，骷髅换取装备。",
+                "金币学技能，木材抽羁绊，骷髅换装备。",
             ),
         ),
         (
@@ -534,14 +533,14 @@ pub(super) fn rules(language: GameLanguage) -> [(&'static str, &'static str); 7]
         (
             "elite_hunt",
             language.pick(
-                "The leaders in the lairs beyond the wall wake up one by one. Beat one and its relic is yours.",
+                "The leaders beyond the wall wake up one by one. Beat one and its relic is yours.",
                 "墙外巢穴中的首领会逐一醒来。击败它们，夺取遗物。",
             ),
         ),
         (
             "skull",
             language.pick(
-                "5 bosses come up the road. After the last one hold out for 1 more minute.",
+                "5 bosses come. After the last one hold out for 1 more minute.",
                 "共有 5 名首领来袭。击败最后一名后，再坚守 1 分钟。",
             ),
         ),
@@ -549,7 +548,7 @@ pub(super) fn rules(language: GameLanguage) -> [(&'static str, &'static str); 7]
             "shard",
             language.pick(
                 "Every expedition brings shards. They pay for training that stays.",
-                "每次远征都会带回碎片，用来换取永久训练。",
+                "每次远征都带回碎片，用于永久强化。",
             ),
         ),
     ]
@@ -571,7 +570,7 @@ fn controls(language: GameLanguage, way: Way) -> Vec<(&'static str, &'static str
                 "C  H  I",
                 pick("attributes, bonds, equipment", "属性、羁绊、装备"),
             ),
-            ("1 – 7", pick("take a card", "选取卡片")),
+            ("1 – 7", pick("take a card", "选取卡牌")),
             ("T", pick("battle speed", "战斗速度")),
             ("Esc", pick("pause", "暂停")),
         ],
@@ -588,7 +587,7 @@ fn controls(language: GameLanguage, way: Way) -> Vec<(&'static str, &'static str
                 "learn",
                 pick(
                     "Tap a card to pick it up, again to take it.",
-                    "点一下拿起卡片，再点一下选取。",
+                    "点一下拿起卡牌，再点一下选取。",
                 ),
             ),
             (
@@ -601,7 +600,7 @@ fn controls(language: GameLanguage, way: Way) -> Vec<(&'static str, &'static str
             (
                 "insight",
                 pick(
-                    "Hold a finger on anything to read what it is.",
+                    "Long-press any icon to read what it is.",
                     "长按任何图标，查看它的说明。",
                 ),
             ),
@@ -621,24 +620,18 @@ struct Guide;
 
 fn listen(
     mut state: ResMut<OnboardingState>,
-    mut session: ResMut<GameSession>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     buttons: Query<&Tap, With<Guide>>,
 ) {
     if !state.guide {
         return;
     }
-    if state.held.is_none() {
-        state.held = Some(session.paused);
-    }
-    session.paused = true;
     let done = keys.any_just_pressed([KeyCode::Escape, KeyCode::Enter, KeyCode::Space])
         || buttons.iter().any(|tap| tap.0);
     // the page takes every key, so that none of them does something behind it
     keys.clear();
     if done {
         state.guide = false;
-        session.paused = state.held.take().unwrap_or(false);
     }
 }
 
@@ -664,6 +657,8 @@ fn open_guide(
     let rules = rules(language);
     let page = commands
         .spawn((Name::new("Guide"), kit::veil(900)))
+        // other pages may lie under it
+        .insert(BackgroundColor(kit::NIGHT.with_alpha(1.0)))
         .with_children(|page| {
             page.spawn((
                 kit::title(
@@ -675,56 +670,70 @@ fn open_guide(
             ));
             page.spawn((
                 Frame::Panel,
-                kit::Scroll::default(),
                 Node {
                     width: shape.pick(px(980), percent(96), percent(95)),
                     max_height: percent(shape.pick(78, 72, 80)),
                     margin: UiRect::vertical(px(shape.pick(14, 6, 10))),
-                    padding: UiRect::axes(px(shape.pick(34, 20, 18)), px(shape.pick(26, 14, 18))),
-                    column_gap: px(shape.pick(40, 24, 0)),
-                    row_gap: px(16),
-                    flex_direction: if shape == Shape::Tall {
-                        FlexDirection::Column
-                    } else {
-                        FlexDirection::Row
-                    },
-                    overflow: Overflow::scroll_y(),
+                    padding: Frame::Panel
+                        .room(shape.pick(23.0, 9.0, 7.0), shape.pick(15.0, 4.0, 7.0)),
                     ..default()
                 },
             ))
-            .with_children(|panel| {
-                let size = shape.pick(16.5, 13.0, 15.0);
-                let left = shape.pick(px(330), px(270), percent(100));
-                // both columns are equally long where the first one has pictures too
-                let (hands, rest) = rules.split_at(usize::from(way == Way::Fingers));
-                panel
-                    .spawn(Node {
-                        width: left,
-                        flex_shrink: 0.0,
-                        ..kit::column(shape.pick(11.0, 6.0, 9.0))
-                    })
-                    .with_children(|list| {
-                        for (what, does) in controls(language, way) {
-                            if way == Way::Fingers {
-                                rule(list, what, does, size);
+            .with_children(|plate| {
+                plate
+                    .spawn((
+                        kit::Scroll::default(),
+                        Node {
+                            width: percent(100),
+                            column_gap: px(shape.pick(40, 24, 0)),
+                            row_gap: px(16),
+                            flex_direction: if shape == Shape::Tall {
+                                FlexDirection::Column
                             } else {
-                                key(list, what, does, size);
-                            }
-                        }
-                        for (picture, text) in hands {
-                            rule(list, picture, text, size);
-                        }
-                    });
-                panel
-                    .spawn(Node {
-                        flex_basis: if shape == Shape::Tall { auto() } else { px(0) },
-                        flex_grow: 1.0,
-                        ..kit::column(shape.pick(12.0, 7.0, 10.0))
-                    })
-                    .with_children(|list| {
-                        for (picture, text) in rest {
-                            rule(list, picture, text, size);
-                        }
+                                FlexDirection::Row
+                            },
+                            overflow: Overflow::scroll_y(),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|panel| {
+                        let size = shape.pick(16.5, 13.0, 15.0);
+                        let left = shape.pick(px(330), px(270), percent(100));
+                        // both columns are equally long where the first one has pictures too;
+                        // elsewhere the shorter one stretches
+                        let (hands, rest) = rules.split_at(usize::from(way == Way::Fingers));
+                        let justify_content = JustifyContent::SpaceBetween;
+                        panel
+                            .spawn(Node {
+                                width: left,
+                                flex_shrink: 0.0,
+                                justify_content,
+                                ..kit::column(shape.pick(11.0, 6.0, 9.0))
+                            })
+                            .with_children(|list| {
+                                for (what, does) in controls(language, way) {
+                                    if way == Way::Fingers {
+                                        rule(list, what, does, size);
+                                    } else {
+                                        key(list, what, does, size);
+                                    }
+                                }
+                                for (picture, text) in hands {
+                                    rule(list, picture, text, size);
+                                }
+                            });
+                        panel
+                            .spawn(Node {
+                                flex_basis: if shape == Shape::Tall { auto() } else { px(0) },
+                                flex_grow: 1.0,
+                                justify_content,
+                                ..kit::column(shape.pick(12.0, 7.0, 10.0))
+                            })
+                            .with_children(|list| {
+                                for (picture, text) in rest {
+                                    rule(list, picture, text, size);
+                                }
+                            });
                     });
             });
             kit::button(
@@ -771,13 +780,13 @@ fn key(list: &mut ChildSpawnerCommands, name: &str, does: &str, size: f32) {
             Node {
                 min_width: px(size * 5.6),
                 justify_content: JustifyContent::Center,
-                padding: UiRect::axes(px(10), px(3)),
+                padding: Frame::Tooltip.room(6.0, 4.0),
                 ..default()
             },
             Pickable::IGNORE,
         ))
         .with_child(kit::title(name, size, kit::GOLD));
-        line.spawn(words(does, size, kit::PAPER));
+        kit::prose(line, does, size, kit::PAPER);
     });
 }
 
@@ -891,26 +900,22 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_holds_the_battle_takes_the_keys_and_gives_both_back() {
-        for before in [false, true] {
-            let mut app = app();
-            app.world_mut().resource_mut::<GameSession>().paused = before;
-            app.world_mut().resource_mut::<OnboardingState>().guide = true;
-            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.press(KeyCode::KeyG);
-            app.update();
-            assert!(app.world().resource::<GameSession>().paused);
-            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            assert!(!keys.just_pressed(KeyCode::KeyG));
-            keys.press(KeyCode::Escape);
-            app.update();
-            assert_eq!(app.world().resource::<GameSession>().paused, before);
-            assert!(!app.world().resource::<OnboardingState>().guide);
-        }
+    fn the_guide_takes_the_keys_and_gives_them_back() {
+        let mut app = app();
+        app.world_mut().resource_mut::<OnboardingState>().guide = true;
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyG);
+        app.update();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        assert!(!keys.just_pressed(KeyCode::KeyG));
+        keys.press(KeyCode::Escape);
+        app.update();
+        assert!(!app.world().resource::<OnboardingState>().guide);
     }
 
     #[test]
     fn lessons_and_guide_fit_into_every_window() {
+        let mut faults = Vec::new();
         for window in kit::bench::WINDOWS {
             for language in GameLanguage::ALL {
                 let mut app = kit::bench::app(window, language);
@@ -933,14 +938,15 @@ mod tests {
                                 age: 0.0,
                                 followed,
                             });
-                            kit::bench::check(&mut app, "Lesson");
+                            faults.extend(kit::bench::check(&mut app, "Lesson"));
                         }
                     }
                     app.world_mut().resource_mut::<OnboardingState>().guide = true;
-                    kit::bench::check(&mut app, "Guide back");
+                    faults.extend(kit::bench::check(&mut app, "Guide back"));
                     app.world_mut().resource_mut::<OnboardingState>().guide = false;
                 }
             }
         }
+        kit::bench::none(faults);
     }
 }

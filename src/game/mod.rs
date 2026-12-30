@@ -71,6 +71,7 @@ mod progression;
 mod resources;
 mod road_collision;
 mod roster;
+mod run_record;
 mod run_reset;
 mod settings;
 mod sheet;
@@ -78,6 +79,7 @@ mod skill_details;
 pub mod skill_evolution;
 mod skills;
 pub mod stage;
+mod storage;
 pub(crate) mod summon_movement;
 mod trial;
 pub mod ur_evolution;
@@ -112,6 +114,7 @@ pub use hero_fusion::HeroFusion;
 pub use hero_stats::HeroStatsSnapshot;
 pub use localization::{GameLanguage, LocalizationPlugin};
 pub use market::equipment;
+pub use moods::Plight;
 pub use progression::{
     SkillEconomy, available_bond_cards, available_bond_cards_at, bond_cost, skill_cost,
 };
@@ -144,7 +147,7 @@ impl Plugin for GamePlugin {
             .init_resource::<RunRng>()
             .add_plugins(campaign::CampaignPlugin)
             .add_plugins(campaign_progress::CampaignProgressPlugin)
-            .add_plugins(campaign_ui::plugin)
+            .add_plugins((campaign_ui::plugin, run_record::plugin))
             .add_plugins(localization::LocalizationPlugin)
             .add_plugins(settings::plugin)
             .add_plugins(controller_input::ControllerInputPlugin)

@@ -4,14 +4,11 @@ use bevy::{
 };
 
 use super::combat::{CombatSet, SurvivalSet};
+use super::control_scheme::{ControlScheme, update_control_scheme};
 use super::market::MarketEffects;
 use super::{
     DODGE_COOLDOWN_SECONDS, DODGE_DISTANCE, DODGE_INVULNERABILITY, DodgeButton, DodgeState,
     GameSession, Hero, HeroVitals, MoveIntent, PlayerBuild,
-};
-use super::{
-    control_scheme::{ControlScheme, update_control_scheme},
-    kit::Shape,
 };
 
 #[cfg(test)]
@@ -179,14 +176,9 @@ fn clear_transient_input(
 const STICK_REACH: f32 = 46.0;
 const STICK_REST: f32 = 8.0;
 
-/// A thumb that comes down here steers, unless there is a button under it: the lower left of the
-/// picture, on an upright phone the lower left of the deck.
+/// A thumb that comes down here steers, unless there is a button under it.
 pub(super) fn steers(window: Vec2, at: Vec2) -> bool {
-    let (right, top) = match Shape::of(window) {
-        Shape::Wide | Shape::Low => (0.45, 0.36),
-        Shape::Tall => (0.42, 0.74),
-    };
-    at.x < window.x * right && at.y > window.y * top
+    at.x < window.x * 0.5
 }
 
 fn touch_tracking_ended(is_pressed: bool, just_released: bool, just_canceled: bool) -> bool {
@@ -505,15 +497,18 @@ mod tests {
     }
 
     #[test]
-    fn a_thumb_steers_from_the_lower_left_only() {
-        for window in [Vec2::new(667.0, 375.0), Vec2::new(844.0, 390.0)] {
-            assert!(steers(window, Vec2::new(90.0, 300.0)));
-            assert!(!steers(window, Vec2::new(90.0, 60.0)), "the challenges");
-            assert!(!steers(window, window - 40.0), "the dodge");
+    fn a_thumb_steers_from_the_whole_left_half() {
+        for window in [
+            Vec2::new(667.0, 375.0),
+            Vec2::new(844.0, 390.0),
+            Vec2::new(390.0, 844.0),
+        ] {
+            for height in [0.02, 0.3, 0.6, 0.98] {
+                assert!(steers(window, window * Vec2::new(0.02, height)));
+                assert!(steers(window, window * Vec2::new(0.48, height)));
+                assert!(!steers(window, window * Vec2::new(0.52, height)));
+            }
         }
-        let upright = Vec2::new(390.0, 844.0);
-        assert!(steers(upright, Vec2::new(70.0, 760.0)));
-        assert!(!steers(upright, Vec2::new(70.0, 300.0)), "the field");
     }
 
     #[test]

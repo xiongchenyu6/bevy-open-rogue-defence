@@ -78,13 +78,15 @@ struct UltimateSequence {
     pulse_interval: f32,
 }
 
-#[derive(Resource)]
-struct HeroAbilityRuntime {
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct HeroAbilityRuntime {
     observed_kind: Option<HeroKind>,
     inherited: [bool; HeroKind::COUNT],
     inherited_ultimate_remaining: [f32; HeroKind::COUNT],
     ultimate_gap: f32,
     ultimate_cursor: usize,
+    #[serde(skip)]
     sequence: Option<UltimateSequence>,
     storm_spell_signals: u64,
     frost_spell_signals: u64,
@@ -141,7 +143,7 @@ pub(crate) struct AbilityGenerated;
 /// Counts completed basic-attack volleys directly at their source. This is
 /// independent of projectile lifetime, so point-blank hits cannot lose a
 /// passive trigger when the projectile is recycled in the same frame.
-#[derive(Resource, Default, Debug, Clone, Copy)]
+#[derive(Resource, Default, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct BasicAttackCounter(pub(crate) u64);
 
 impl BasicAttackCounter {
@@ -150,7 +152,7 @@ impl BasicAttackCounter {
     }
 }
 
-#[derive(Resource, Debug, Clone, Copy)]
+#[derive(Resource, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct HeroAttackSpeedModifier(pub(crate) f32);
 
 impl Default for HeroAttackSpeedModifier {

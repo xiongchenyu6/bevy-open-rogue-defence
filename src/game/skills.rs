@@ -25,6 +25,7 @@ use super::{
 
 #[path = "skills/evolution_mechanics.rs"]
 mod evolution_mechanics;
+pub(super) use evolution_mechanics::EvolutionClock;
 #[cfg(test)]
 #[path = "skills/glacier_order_test_support.rs"]
 mod glacier_order_test_support;
@@ -109,23 +110,33 @@ impl Plugin for SkillsPlugin {
     }
 }
 
-#[derive(Resource)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct SkillRuntime {
     cooldowns: [f32; SkillId::COUNT],
     cadence: cadence::Cadence,
     evolution_tiers: [u8; SkillId::COUNT],
     attack_count: u64,
+    #[serde(skip)]
     burns: BTreeMap<Entity, BurnState>,
+    #[serde(skip)]
     controls: HashMap<Entity, ControlState>,
+    #[serde(skip)]
     control_blocked_seconds: HashMap<Entity, f32>,
+    #[serde(skip)]
     seals: HashMap<Entity, u8>,
+    #[serde(skip)]
     orbit_hit_cooldowns: HashMap<Entity, f32>,
+    #[serde(skip)]
     wet: HashMap<Entity, f32>,
+    #[serde(skip)]
     tide_repairs: HashMap<Entity, f32>,
     spell_cast_count: u64,
+    #[serde(skip)]
     last_spell: Option<SpellRecord>,
     triune: TriuneState,
     /// Where spells leave the hero.
+    #[serde(skip)]
     hand: Vec3,
     spell_power_multiplier: f32,
     summon_inherit_multiplier: f32,
@@ -528,7 +539,8 @@ struct SpellRecord {
     damage: f32,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct TriuneState {
     rank: u8,
     phase: u8,

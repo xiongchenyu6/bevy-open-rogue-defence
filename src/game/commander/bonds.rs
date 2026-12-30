@@ -186,7 +186,7 @@ fn family(
             Node {
                 align_items: AlignItems::Start,
                 flex_shrink: 0.0,
-                padding: UiRect::axes(px(12), px(8)),
+                padding: Frame::Plain.room(6.0, 4.0),
                 ..kit::row(10.0)
             },
         ))

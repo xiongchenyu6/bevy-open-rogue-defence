@@ -28,6 +28,7 @@ impl Plugin for BossesPlugin {
                 (
                     register_bosses,
                     remove_defeated_bosses,
+                    stand,
                     run_boss_mechanics,
                     sync_action_state,
                     dangers::tick_dangers,
@@ -47,6 +48,44 @@ pub(crate) const COLOURS: [Vec3; 5] = [
     Vec3::new(1.0, 0.72, 0.22),
     Vec3::new(0.46, 0.88, 0.12),
 ];
+
+/// The life of a lord who comes up the road has this many parts, and each but the last holds until its time is over,
+/// however hard he is struck: his blows are seen before he falls, and one has to get out of their way.
+pub(crate) const PARTS: u8 = 4;
+const PART_SECONDS: f32 = 9.0;
+
+/// How long such a lord has stood on the road.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub(crate) struct Stand(f32);
+
+impl Stand {
+    /// The share of his life that nobody can take from him yet.
+    fn floor(self) -> f32 {
+        let over = (self.0 / PART_SECONDS).floor();
+        (1.0 - (over + 1.0) / f32::from(PARTS)).max(0.0)
+    }
+
+    /// How much of a blow gets through.
+    pub(crate) fn lets_through(self, enemy: &Enemy, damage: f32) -> f32 {
+        damage.min((enemy.hp - enemy.max_hp * self.floor()).max(0.0))
+    }
+
+    /// Nothing hurts him until this part is over.
+    pub(crate) fn holds(self, enemy: &Enemy) -> bool {
+        let floor = self.floor();
+        floor > 0.0 && enemy.hp <= enemy.max_hp * (floor + 0.0001)
+    }
+}
+
+/// It goes on while he is frozen or stunned: whoever can hold him is not punished for it.
+fn stand(time: Res<Time>, session: Res<GameSession>, mut lords: Query<&mut Stand>) {
+    if session.still() {
+        return;
+    }
+    for mut lord in &mut lords {
+        lord.0 += time.delta_secs();
+    }
+}
 
 /// The titan covers its leap in this time, at the end of its warning.
 const LEAP_SECONDS: f32 = 0.24;
@@ -745,7 +784,95 @@ pub(crate) fn test_release_fatal_circle(world: &mut World, boss: Entity, hero: V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{archive::ArchiveEcho, fx::Fx, roster::Roster};
+    use crate::game::{
+        HeroKind, HeroVitals, PlayerBuild, RunRequest, SpawnDirector,
+        archive::ArchiveEcho,
+        fx::Fx,
+        lead_with,
+        pilot::{self, Pilot},
+        roster::Roster,
+        testing::whole_game_with,
+    };
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    #[test]
+    fn each_part_of_a_lord_holds_until_its_time_is_over() {
+        let foe = |hp: f32| Enemy {
+            hp,
+            max_hp: 100.0,
+            speed: 1.0,
+            damage: 1.0,
+            xp: 0,
+            wood: 0,
+            gold: 0,
+            kill_credit: 0,
+            elite: true,
+        };
+        for (age, floor) in [
+            (0.0, 75.0),
+            (8.9, 75.0),
+            (9.1, 50.0),
+            (18.1, 25.0),
+            (27.1, 0.0),
+        ] {
+            let stand = Stand(age);
+            assert_eq!(
+                stand.lets_through(&foe(100.0), 1.0e9),
+                100.0 - floor,
+                "{age}"
+            );
+            assert_eq!(stand.lets_through(&foe(100.0), 3.0), 3.0);
+            assert_eq!(stand.holds(&foe(floor)), floor > 0.0);
+            assert!(!stand.holds(&foe(floor + 1.0)));
+        }
+    }
+
+    /// However strong the commander is: every lord is seen for half a minute, and strikes in both his ways.
+    #[test]
+    fn nobody_fells_a_lord_before_he_has_shown_what_he_can_do() {
+        let mut app = whole_game_with(Vec2::new(1280.0, 720.0), |app| {
+            app.insert_resource(Pilot::new(4, true))
+                .add_plugins(pilot::plugin);
+        });
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 30.0,
+        )));
+        app.world_mut().resource_mut::<RunRequest>().0 = Some(0);
+        app.update();
+        lead_with(app.world_mut(), HeroKind::EmberRanger);
+        for (lord, boss) in BOSSES.iter().enumerate() {
+            let world = app.world_mut();
+            world.resource_mut::<GameSession>().elapsed = boss.spawn_seconds - 1.0;
+            for earlier in 0..lord {
+                world.resource_mut::<SpawnDirector>().boss_spawned[earlier] = true;
+            }
+            let (mut came, mut strokes) = (None, 0);
+            for frame in 0.. {
+                assert!(frame < 9_000, "lord {lord} does not fall");
+                let world = app.world_mut();
+                let mut build = world.resource_mut::<PlayerBuild>();
+                // a mighty bow, and nothing that holds anybody
+                build.attack_damage = 1.0e12;
+                build.skills.fill(0);
+                build.owned_bond_cards.fill(false);
+                let mut vitals = world.resource_mut::<HeroVitals>();
+                vitals.health = vitals.max_health;
+                app.update();
+                let session = app.world().resource::<GameSession>();
+                for state in app.world().resource::<BossRuntime>().states.values() {
+                    came.get_or_insert(session.elapsed);
+                    strokes = strokes.max(state.casts_started);
+                }
+                if usize::from(session.bosses_defeated) > lord {
+                    let lived = session.elapsed - came.unwrap();
+                    assert!((26.9..36.0).contains(&lived), "lord {lord} lived {lived} s");
+                    assert!(strokes >= 2, "lord {lord} struck {strokes} times");
+                    break;
+                }
+            }
+        }
+    }
 
     #[test]
     fn frozen_boss_preserves_pending_windup_and_age_until_thaw() {

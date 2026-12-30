@@ -7,7 +7,7 @@ mod file;
 mod pose;
 mod rows;
 
-pub use act::{Figure, yaw_of};
+pub use act::{Figure, Marks, yaw_of};
 pub use rows::Rows;
 
 use super::{asset_readiness::Needed, resources::GameSession, stage::Stage};
@@ -93,6 +93,9 @@ struct VeilMaterial {
         visibility(vertex, fragment)
     )]
     rows: Handle<Image>,
+    #[texture(1)]
+    #[sampler(2)]
+    skin: Handle<Image>,
 }
 
 impl Material for VeilMaterial {
@@ -123,6 +126,7 @@ impl Material for VeilMaterial {
     ) -> Result<(), SpecializedMeshPipelineError> {
         if let Some(depth) = &mut descriptor.depth_stencil {
             depth.depth_compare = Some(CompareFunction::Less);
+            depth.depth_write_enabled = Some(true);
         }
         lay_out(descriptor, layout)
     }
@@ -140,7 +144,10 @@ fn weave(mut commands: Commands, mut veils: ResMut<Assets<VeilMaterial>>, rows: 
         Name::new("Shape of the hero behind walls"),
         Veil,
         Mesh3d::default(),
-        MeshMaterial3d(veils.add(VeilMaterial { rows: rows.image() })),
+        MeshMaterial3d(veils.add(VeilMaterial {
+            rows: rows.image(),
+            skin: Handle::default(),
+        })),
         MeshTag(0),
         Visibility::Hidden,
         NoFrustumCulling,
@@ -150,25 +157,47 @@ fn weave(mut commands: Commands, mut veils: ResMut<Assets<VeilMaterial>>, rows: 
 
 type Wearer = (With<NeverLost>, Without<Veil>);
 
-/// The veil has the body and the row of whoever wears it.
+/// The veil has the body, the skin and the row of whoever wears it.
 fn veil(
-    wearers: Query<(&Figure, &Mesh3d, &MeshTag, &InheritedVisibility), Wearer>,
-    mut veils: Query<(&mut Mesh3d, &mut MeshTag, &mut Visibility), With<Veil>>,
+    wearers: Query<
+        (
+            &Figure,
+            &Mesh3d,
+            &MeshMaterial3d<FigureMaterial>,
+            &MeshTag,
+            &InheritedVisibility,
+        ),
+        Wearer,
+    >,
+    mut veils: Query<
+        (
+            &mut Mesh3d,
+            &MeshMaterial3d<VeilMaterial>,
+            &mut MeshTag,
+            &mut Visibility,
+        ),
+        With<Veil>,
+    >,
+    skins: Res<Assets<FigureMaterial>>,
+    mut cloths: ResMut<Assets<VeilMaterial>>,
 ) {
-    let Ok((mut mesh, mut tag, mut seen)) = veils.single_mut() else {
+    let Ok((mut mesh, cloth, mut tag, mut seen)) = veils.single_mut() else {
         return;
     };
     let wearer = wearers
         .single()
         .ok()
-        .filter(|(figure, _, _, seen)| seen.get() && !figure.fallen());
+        .filter(|(figure, .., seen)| seen.get() && !figure.fallen());
     seen.set_if_neq(match wearer {
         Some(_) => Visibility::Visible,
         None => Visibility::Hidden,
     });
-    if let Some((_, own_mesh, own_tag, _)) = wearer {
-        if mesh.0 != own_mesh.0 {
+    if let Some((_, own_mesh, own_skin, own_tag, _)) = wearer {
+        if mesh.0 != own_mesh.0
+            && let (Some(own), Some(mut cloth)) = (skins.get(own_skin), cloths.get_mut(cloth))
+        {
             mesh.0 = own_mesh.0.clone();
+            cloth.skin = own.skin.clone();
         }
         if tag.0 != own_tag.0 {
             tag.0 = own_tag.0;
@@ -350,7 +379,7 @@ fn animate(
         rows.set_bones(tag.0, &skin[..model.bones.len()]);
         let state = &mut rows.row(tag.0)[..rows::STATE];
         state[0] = figure.flash;
-        state[1] = figure.tint;
+        state[1] = figure.marked;
         state[2] = Vec4::new(figure.dissolve, figure.ghost, figure.glow, figure.seed);
         state[3] = figure.edge;
         state[4] = here.extend(figure.tall);

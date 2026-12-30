@@ -11,22 +11,25 @@ use super::{
     localization::Title,
 };
 use bevy::{
+    ecs::system::SystemParam,
     input::mouse::{MouseScrollUnit, MouseWheel},
     prelude::*,
     ui::{
-        FocusPolicy, OverrideClip, UiGlobalTransform, UiStack, UiSystems, VisualBox,
-        clip_check_recursive,
+        CalculatedClip, FocusPolicy, OverrideClip, UiGlobalTransform, UiStack, UiSystems,
+        VisualBox, clip_check_recursive,
     },
     window::{CursorIcon, PrimaryWindow, SystemCursorIcon},
 };
-use std::{borrow::Cow, collections::HashMap, f32::consts::TAU};
+use std::{borrow::Cow, collections::HashMap, f32::consts::TAU, sync::LazyLock};
 
 pub const PAPER: Color = Color::srgb(0.93, 0.89, 0.80);
 pub const SOFT: Color = Color::srgb(0.69, 0.67, 0.62);
 pub const GOLD: Color = Color::srgb(1.0, 0.84, 0.53);
 pub const RED: Color = Color::srgb(0.98, 0.43, 0.34);
 pub const GREEN: Color = Color::srgb(0.56, 0.86, 0.46);
-const NIGHT: Color = Color::srgba(0.02, 0.03, 0.05, 0.72);
+pub const NIGHT: Color = Color::srgba(0.02, 0.03, 0.05, 0.72);
+/// Behind small words on the battlefield.
+pub const STRIP: Color = Color::srgba(0.03, 0.04, 0.06, 0.92);
 /// Fine lines between the parts of a plate.
 pub const LINE: Color = Color::srgba(0.8, 0.7, 0.5, 0.22);
 
@@ -91,6 +94,8 @@ pub enum Frame {
     RoundReady,
     SlotBack,
     RoundBack,
+    Stick,
+    Knob,
     Bar,
     BarFill,
     Ribbon,
@@ -120,6 +125,8 @@ impl Frame {
             Self::RoundReady => "round_ready",
             Self::SlotBack => "slot_back",
             Self::RoundBack => "round_back",
+            Self::Stick => "stick",
+            Self::Knob => "knob",
             Self::Bar => "bar_frame",
             Self::BarFill => "bar_fill",
             Self::Ribbon => "ribbon",
@@ -139,7 +146,56 @@ impl Frame {
             Rarity::Ur => Self::CardUr,
         }
     }
+
+    const fn is_card(self) -> bool {
+        matches!(
+            self,
+            Self::CardR | Self::CardSr | Self::CardSsr | Self::CardUr
+        )
+    }
+
+    fn piece(self) -> &'static Piece {
+        &PIECES[self.name()]
+    }
+
+    /// The padding of a plate: its painted edge, and so much air between that and what lies on it,
+    /// more where the cut corners need it.
+    pub fn room(self, across: f32, down: f32) -> UiRect {
+        let (edge, corner) = (self.piece().edge * SHEET, self.piece().corner * SHEET);
+        UiRect::axes(px(edge + across), px(edge + down.max(corner - across)))
+    }
 }
+
+/// A piece of the sheet, measured in its pixels.
+#[derive(serde::Deserialize)]
+#[serde(from = "[f32; 7]")]
+struct Piece {
+    rect: Rect,
+    /// keeps its shape however large the node is
+    border: f32,
+    /// how far the painted edge reaches inwards
+    edge: f32,
+    /// how much of each corner inside the edge it cuts off
+    corner: f32,
+}
+
+impl From<[f32; 7]> for Piece {
+    fn from([x, y, wide, high, border, edge, corner]: [f32; 7]) -> Self {
+        Self {
+            rect: Rect::new(x, y, x + wide, y + high),
+            border,
+            edge,
+            corner,
+        }
+    }
+}
+
+static PIECES: LazyLock<HashMap<String, Piece>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../assets/ui/kit.json")).expect("assets/ui/kit.json")
+});
+
+/// The sheet is drawn at twice its size on screen.
+const SHEET: f32 = 0.5;
 
 /// Something to press, and what it looks like. A slot or a ring shows it on its [`Rim`].
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
@@ -260,6 +316,13 @@ pub struct Scroll {
     speed: f32,
 }
 
+/// A shade over the edge of a scrolled page, while something lies beyond it.
+#[derive(Component)]
+enum Beyond {
+    Above,
+    Below,
+}
+
 /// A number that swells for a moment whenever it changes.
 #[derive(Component, Default)]
 pub struct Beat(f32);
@@ -268,6 +331,7 @@ pub struct Beat(f32);
 #[derive(Component)]
 pub struct Gauge {
     pub value: f32,
+    pub colour: Color,
     pale: f32,
 }
 
@@ -355,12 +419,26 @@ pub fn row(gap: f32) -> Node {
     }
 }
 
+/// A whole number. A large one is written in groups of three figures.
+pub fn whole(amount: f32) -> String {
+    let figures = format!("{amount:.0}");
+    let long = figures.len() > 4;
+    let mut written = String::with_capacity(figures.len() + 3);
+    for (i, figure) in figures.chars().enumerate() {
+        if long && i > 0 && (figures.len() - i).is_multiple_of(3) {
+            written.push(',');
+        }
+        written.push(figure);
+    }
+    written
+}
+
 /// Explains something in running words; every number stands out.
 pub fn prose(parent: &mut ChildSpawnerCommands, text: &str, size: f32, colour: Color) -> Entity {
     parent
         .spawn((words("", size, colour), TextLayout::default()))
         .with_children(|line| {
-            for (part, number) in numbers_apart(text) {
+            for (part, number) in numbers_apart(&held(text)) {
                 line.spawn((
                     TextSpan::new(part),
                     TextFont {
@@ -473,19 +551,77 @@ pub fn number_key(card: &mut ChildSpawnerCommands, number: usize) {
     .with_child(title(number.to_string(), 15.0, SOFT));
 }
 
+/// The keys that take the first things of a row.
+pub const NUMBERS: [KeyCode; 9] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+];
+
 /// The place of the number key that went down.
 pub fn number_pressed(keys: &ButtonInput<KeyCode>) -> Option<usize> {
-    [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-    ]
-    .iter()
-    .position(|key| keys.just_pressed(*key))
+    NUMBERS.iter().position(|key| keys.just_pressed(*key))
+}
+
+/// A space at which no line ends. At U+00A0 the engine ends one all the same, where that is the first
+/// sign without room. Our faces draw it like any other space (tools/ui/font.py).
+pub const TIE: char = '\u{202f}';
+
+/// Holds a sentence together where a line would end badly: between a number and a short word that says
+/// what it counts, and before the last short word or the last signs, which would have a line for
+/// themselves. A Chinese line may end anywhere, but not within a name in brackets or a short clause.
+fn held(text: &str) -> String {
+    const JOINER: char = '\u{2060}';
+    /// letters of a short word, with the stop behind it
+    const WORD: usize = 7;
+    /// signs of a Chinese sentence that share its last line
+    const TAIL: usize = 5;
+    /// how wide a short clause is, in signs; every card has room for it
+    const CLAUSE: f32 = 8.0;
+    let chinese = |letter: char| letter > '\u{2e7f}';
+    let width = |letter: &char| if chinese(*letter) { 1.0 } else { 0.5 };
+    let paragraph = |text: &str| {
+        let letters: Vec<char> = text.chars().collect();
+        let last = letters.iter().rposition(|letter| *letter == ' ');
+        let tail = letters.len().saturating_sub(TAIL);
+        let mut whole = Vec::with_capacity(letters.len());
+        for clause in letters.split_inclusive(|letter| "，。；：！？".contains(*letter)) {
+            let short = clause.iter().any(|letter| chinese(*letter))
+                && clause.iter().map(width).sum::<f32>() <= CLAUSE;
+            let mut name = false;
+            for (i, letter) in clause.iter().enumerate() {
+                whole.push(i > 0 && (short || name));
+                name = *letter == '「' || name && *letter != '」';
+            }
+        }
+        let mut held = String::with_capacity(text.len());
+        for (i, &letter) in letters.iter().enumerate() {
+            let before = i.checked_sub(1).map_or(' ', |i| letters[i]);
+            if letter == ' ' {
+                let word = letters[i + 1..]
+                    .iter()
+                    .take_while(|letter| !letter.is_whitespace() && !chinese(**letter));
+                let counted = before.is_ascii_digit() || before == '%';
+                let together = word.count() <= WORD && (counted || last == Some(i));
+                held.push(if whole[i] || together { TIE } else { letter });
+                continue;
+            }
+            let joined = whole[i] || i > tail;
+            if joined && before != ' ' && (chinese(before) || chinese(letter)) {
+                held.push(JOINER);
+            }
+            held.push(letter);
+        }
+        held
+    };
+    let paragraphs: Vec<_> = text.split('\n').map(paragraph).collect();
+    paragraphs.join("\n")
 }
 
 /// Splits a text into numbers with their signs and units, and what stands between them.
@@ -517,6 +653,15 @@ fn numbers_apart(text: &str) -> Vec<(String, bool)> {
     parts
 }
 
+/// A number in the lower right corner of a tile of `size`.
+pub fn corner_number(number: u8, size: f32) -> impl Bundle {
+    (
+        title(number.to_string(), size * 0.34, GOLD),
+        lifted(),
+        at(auto(), px(size * 0.13), auto(), px(size * 0.06)),
+    )
+}
+
 /// A painted picture in a bronze slot of `size`; `extra` says what it is.
 pub fn tile(
     parent: &mut ChildSpawnerCommands,
@@ -544,17 +689,17 @@ fn framed(
     round: bool,
     extra: impl Bundle,
 ) -> Entity {
-    let inset = size * 0.075;
+    // parts of the slot, so that it can be made larger or smaller afterwards
     let picture = || Node {
         position_type: PositionType::Absolute,
-        left: px(inset),
-        top: px(inset),
-        width: px(size - 2.0 * inset),
-        height: px(size - 2.0 * inset),
+        left: percent(7.5),
+        top: percent(7.5),
+        width: percent(85),
+        height: percent(85),
         border_radius: if round {
             BorderRadius::MAX
         } else {
-            BorderRadius::all(px(size * 0.09))
+            BorderRadius::all(percent(10.5))
         },
         ..default()
     };
@@ -599,14 +744,11 @@ pub fn gauge(
     colour: Color,
     extra: impl Bundle,
 ) -> Entity {
-    let fill = |fill: Fill, colour: Color| {
+    let fill = |fill: Fill, color: Color| {
         (
             fill,
             Frame::BarFill,
-            ImageNode {
-                color: colour,
-                ..default()
-            },
+            ImageNode { color, ..default() },
             Node {
                 position_type: PositionType::Absolute,
                 left: px(0),
@@ -621,6 +763,7 @@ pub fn gauge(
             Frame::Bar,
             Gauge {
                 value: 1.0,
+                colour,
                 pale: 1.0,
             },
             Node {
@@ -688,7 +831,12 @@ pub fn button(
             if !label.is_empty() {
                 button.spawn(title(
                     label,
-                    18.0,
+                    // the buttons of a phone on its side are low
+                    if matches!(node.min_height, Val::Px(high) if high < 44.0) {
+                        16.0
+                    } else {
+                        18.0
+                    },
                     if press == Press::Gold {
                         Color::srgb(1.0, 0.96, 0.86)
                     } else {
@@ -721,17 +869,30 @@ pub fn veil(z: i32) -> impl Bundle {
     )
 }
 
+/// On an upright phone the field ends above the place of the controls, which make way for a page: down
+/// there it lies on plain night.
+fn dusk(mut commands: Commands, shape: Res<Shape>, veils: Query<(Entity, Ref<Veil>)>) {
+    for (veil, new) in &veils {
+        if !new.is_added() && !shape.is_changed() {
+            continue;
+        }
+        let mut veil = commands.entity(veil);
+        if *shape == Shape::Tall {
+            veil.insert(BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                ColorStop::percent(NIGHT.with_alpha(0.0), 36.0),
+                ColorStop::percent(NIGHT.with_alpha(1.0), 58.0),
+            ])));
+        } else {
+            veil.remove::<BackgroundGradient>();
+        }
+    }
+}
+
 #[derive(Resource)]
 struct Sheets {
     frames: Handle<Image>,
-    /// x, y, width and height on the sheet, and the width of the border that keeps its shape
-    pieces: HashMap<String, [f32; 5]>,
     tiles: Handle<Image>,
     places: HashMap<String, Rect>,
-}
-
-fn pieces() -> HashMap<String, [f32; 5]> {
-    serde_json::from_str(include_str!("../../assets/ui/kit.json")).expect("assets/ui/kit.json")
 }
 
 /// Where each painted picture lies: in rows of sixteen, as `tools/ui/tiles.py` packs them.
@@ -755,7 +916,6 @@ impl FromWorld for Sheets {
         let assets = world.resource::<AssetServer>();
         let sheets = Self {
             frames: assets.load("ui/kit.webp"),
-            pieces: pieces(),
             tiles: assets.load("ui/tiles.mips.webp"),
             places: places(),
         };
@@ -789,10 +949,10 @@ pub fn plugin(app: &mut App) {
                     Node {
                         position_type: PositionType::Absolute,
                         align_items: AlignItems::FlexStart,
-                        width: px(320),
                         max_width: percent(94),
                         ..default()
                     },
+                    CardRoom,
                     Pickable::IGNORE,
                 ))
                 .with_child((
@@ -800,7 +960,7 @@ pub fn plugin(app: &mut App) {
                     Name::new("Card of words"),
                     Frame::Tooltip,
                     Node {
-                        padding: UiRect::axes(px(16), px(13)),
+                        padding: Frame::Tooltip.room(11.0, 8.0),
                         ..column(5.0)
                     },
                     Visibility::Hidden,
@@ -810,7 +970,12 @@ pub fn plugin(app: &mut App) {
         })
         .add_systems(
             PreUpdate,
-            (fit, fingers, taps)
+            (
+                fit,
+                broaden.run_if(resource_changed::<Shape>),
+                fingers,
+                taps,
+            )
                 .chain()
                 .in_set(Taps)
                 .after(UiSystems::Focus)
@@ -825,9 +990,9 @@ pub fn plugin(app: &mut App) {
                     turn.after(stand),
                     (arrive, beat),
                     raise,
-                    scroll,
+                    (scroll, edges).chain(),
                     (hang, cover),
-                    (explain, hand),
+                    (explain, hand, dusk),
                 )
                     .in_set(Look)
                     .before(UiSystems::Content),
@@ -863,6 +1028,17 @@ fn fit(
         if scale.0 != wanted {
             scale.0 = wanted;
         }
+    }
+}
+
+/// How wide the card of words may be. A phone has little height to spare around a thumb: there the
+/// lines are longer and fewer.
+#[derive(Component)]
+struct CardRoom;
+
+fn broaden(shape: Res<Shape>, mut rooms: Query<&mut Node, With<CardRoom>>) {
+    for mut room in &mut rooms {
+        room.width = px(shape.pick(320, 400, 366));
     }
 }
 
@@ -1267,34 +1443,69 @@ fn scroll(
     }
 }
 
-fn dress(
-    sheets: Res<Sheets>,
-    mut frames: Query<
-        (&Frame, &ComputedNode, &mut ImageNode),
-        Or<(Changed<Frame>, Changed<ComputedNode>)>,
-    >,
+/// A page that goes on beyond its edge fades out there.
+fn edges(
+    mut commands: Commands,
+    new: Query<Entity, Added<Scroll>>,
+    pages: Query<(&ComputedNode, &ScrollPosition)>,
+    mut edges: Query<(&Beyond, &ChildOf, &mut Visibility)>,
 ) {
-    for (frame, node, mut image) in &mut frames {
-        let [x, y, wide, high, border] = sheets.pieces[frame.name()];
-        let rect = Rect::new(x, y, x + wide, y + high);
-        // the sheet is drawn at twice its size on screen
-        let scale = 0.5 / node.inverse_scale_factor.max(0.01);
-        let worn = match &image.image_mode {
-            NodeImageMode::Sliced(slicer) => slicer.max_corner_scale == scale,
-            mode => border == 0.0 && *mode == NodeImageMode::Stretch,
-        };
-        if image.rect == Some(rect) && worn {
+    /// of the plates such pages lie on
+    const GROUND: Color = Color::srgb(0.095, 0.112, 0.15);
+    let clear = GROUND.with_alpha(0.0);
+    for page in &new {
+        commands.entity(page).with_children(|page| {
+            for (edge, top, bottom, shades) in [
+                (Beyond::Above, px(0), auto(), [GROUND, clear]),
+                (Beyond::Below, auto(), px(0), [clear, GROUND]),
+            ] {
+                page.spawn((
+                    edge,
+                    Node {
+                        height: px(34),
+                        ..at(px(0), px(0), top, bottom)
+                    },
+                    BackgroundGradient::from(LinearGradient::to_bottom(
+                        shades.map(ColorStop::auto).to_vec(),
+                    )),
+                    IgnoreScroll(BVec2::TRUE),
+                    ZIndex(1),
+                    Visibility::Hidden,
+                    Pickable::IGNORE,
+                ));
+            }
+        });
+    }
+    for (edge, page, mut visibility) in &mut edges {
+        let Ok((node, position)) = pages.get(page.parent()) else {
             continue;
-        }
+        };
+        let most = (node.content_size.y - node.size.y) * node.inverse_scale_factor;
+        let more = match edge {
+            Beyond::Above => position.y,
+            Beyond::Below => most - position.y,
+        };
+        visibility.set_if_neq(if more > 2.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
+fn dress(sheets: Res<Sheets>, mut frames: Query<(&Frame, &mut ImageNode), Changed<Frame>>) {
+    for (frame, mut image) in &mut frames {
+        let piece = frame.piece();
         image.image = sheets.frames.clone();
-        image.rect = Some(rect);
+        image.rect = Some(piece.rect);
         image.visual_box = VisualBox::BorderBox;
-        image.image_mode = if border == 0.0 {
+        image.image_mode = if piece.border == 0.0 {
             NodeImageMode::Stretch
         } else {
+            // the engine measures borders in the pixels of the layout, whatever the screen has
             NodeImageMode::Sliced(TextureSlicer {
-                border: BorderRect::all(border),
-                max_corner_scale: scale,
+                border: BorderRect::all(piece.border),
+                max_corner_scale: SHEET,
                 ..default()
             })
         };
@@ -1344,7 +1555,7 @@ fn hang(sheets: Res<Sheets>, mut icons: Query<(&Icon, &mut ImageNode), Changed<I
 fn fill(
     time: Res<Time<Real>>,
     mut gauges: Query<(&mut Gauge, &Children)>,
-    mut fills: Query<(&Fill, &mut Node)>,
+    mut fills: Query<(&Fill, &mut Node, &mut ImageNode)>,
 ) {
     for (mut gauge, children) in &mut gauges {
         let value = gauge.value.clamp(0.0, 1.0);
@@ -1357,10 +1568,13 @@ fn fill(
             gauge.pale = pale;
         }
         for child in children {
-            if let Ok((fill, mut node)) = fills.get_mut(*child) {
+            if let Ok((fill, mut node, mut image)) = fills.get_mut(*child) {
                 let width = percent(if *fill == Fill::Pale { pale } else { value } * 100.0);
                 if node.width != width {
                     node.width = width;
+                }
+                if *fill == Fill::Full && image.color != gauge.colour {
+                    image.color = gauge.colour;
                 }
             }
         }
@@ -1445,6 +1659,59 @@ struct Card {
     on: Option<Entity>,
     of: Option<Hint>,
     frames: u32,
+    /// what it was laid beside and how large it was then
+    laid: Option<(Rect, Vec2)>,
+}
+
+/// What else can be chosen or read on a page. A card is a choice even if its button is the only thing
+/// on it to press.
+#[derive(SystemParam)]
+struct Others<'w, 's> {
+    nodes: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            &'static InheritedVisibility,
+            Option<&'static CalculatedClip>,
+            Option<&'static Frame>,
+            Has<Tap>,
+            Has<Hint>,
+        ),
+        Or<(With<Tap>, With<Hint>, With<Frame>)>,
+    >,
+    parents: Query<'w, 's, &'static ChildOf>,
+}
+
+impl Others<'_, '_> {
+    /// Where everything else on the page of `on` is, and whether it can be chosen.
+    fn around(&self, on: Entity) -> Vec<(Rect, bool)> {
+        let page = self.parents.root_ancestor(on);
+        let holds = |outer, inner| self.parents.iter_ancestors(inner).any(|it| it == outer);
+        self.nodes
+            .iter()
+            .filter(|(other, _, _, seen, ..)| {
+                seen.get()
+                    && *other != on
+                    && self.parents.root_ancestor(*other) == page
+                    && !holds(*other, on)
+                    && !holds(on, *other)
+            })
+            .filter_map(|(_, node, place, _, clip, frame, tap, hint)| {
+                let choice = tap || frame.is_some_and(|frame| frame.is_card());
+                let rect = Rect::from_center_size(place.translation, node.size);
+                let rect = clip.map_or(rect, |clip| rect.intersect(clip.clip));
+                ((choice || hint) && !rect.is_empty())
+                    .then(|| (scaled(rect, node.inverse_scale_factor), choice))
+            })
+            .collect()
+    }
+}
+
+fn scaled(rect: Rect, by: f32) -> Rect {
+    Rect::from_corners(rect.min * by, rect.max * by)
 }
 
 #[expect(clippy::type_complexity, reason = "a query is its type")]
@@ -1471,6 +1738,7 @@ fn explain(
         ),
         Without<Hint>,
     >,
+    others: Others,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let (Ok((card_entity, mut card, mut transform, mut visibility, size)), Ok(window)) =
@@ -1491,7 +1759,7 @@ fn explain(
                     }
             });
     let Some((on, hint, .., target, place, _)) = over else {
-        (card.on, card.of) = (None, None);
+        *card = Card::default();
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
@@ -1520,33 +1788,53 @@ fn explain(
         Visibility::Hidden
     });
     let to_logical = target.inverse_scale_factor;
-    let (own, other) = (size.size() * to_logical, target.size() * to_logical);
-    let middle = place.translation * to_logical;
+    let own = size.size() * to_logical;
+    let target = Rect::from_center_size(place.translation, target.size());
+    let target = scaled(target, to_logical);
+    if card.laid.replace((target, own)) == Some((target, own)) {
+        return;
+    }
     let window = window.size() * window.scale_factor() * to_logical;
-    let at = beside(middle, other, own, window);
+    let at = beside(target, own, window, &others.around(on));
     transform.set_if_neq(UiTransform::from_translation(Val2::px(at.x, at.y)));
 }
 
-/// Where a card of `own` size lies next to something, inside the window: beside it if it is tall,
-/// above it if it is in the lower half, below it otherwise.
-fn beside(middle: Vec2, other: Vec2, own: Vec2, window: Vec2) -> Vec2 {
+/// Where a card of `own` size lies next to something, inside the window. As long as there is another
+/// place it covers none of the `others` that can be chosen, and those that can be read only where the
+/// way around them is long.
+fn beside(target: Rect, own: Vec2, window: Vec2, others: &[(Rect, bool)]) -> Vec2 {
     const GAP: f32 = 8.0;
-    let half = other * 0.5 + GAP;
-    let at = if other.y > window.y * 0.4 {
-        let right = middle.x + half.x;
-        let x = if right + own.x + GAP <= window.x {
-            right
-        } else {
-            middle.x - half.x - own.x
-        };
-        Vec2::new(x, middle.y - own.y * 0.5)
-    } else if middle.y > window.y * 0.5 {
-        Vec2::new(middle.x - own.x * 0.5, middle.y - half.y - own.y)
-    } else {
-        Vec2::new(middle.x - own.x * 0.5, middle.y + half.y)
-    };
     let most = (window - own - GAP).max(Vec2::splat(GAP));
-    at.clamp(Vec2::splat(GAP), most)
+    // in the middle of it, or just before or behind something
+    let steps = |axis: usize| -> Vec<f32> {
+        others
+            .iter()
+            .map(|(rect, _)| rect)
+            .chain([&target])
+            .flat_map(|rect| [rect.min[axis] - GAP - own[axis], rect.max[axis] + GAP])
+            .chain([target.center()[axis] - own[axis] * 0.5])
+            .map(|at| at.clamp(GAP, most[axis]))
+            .collect()
+    };
+    let cost = |at: Vec2| {
+        let card = Rect::from_corners(at, at + own);
+        let covered = |rect: Rect| rect.intersect(card).size().element_product();
+        let others: f32 = others
+            .iter()
+            .map(|(rect, choice)| covered(*rect) * if *choice { 1.0 } else { 0.01 })
+            .sum();
+        let way = card.center() - target.center();
+        let between = way.abs() - (own + target.size()) * 0.5;
+        // the pointer hides what is below it
+        let below = if way.y > 0.0 { 12.0 } else { 0.0 };
+        covered(target) + others + between.max(Vec2::ZERO).length() + way.length() * 0.25 + below
+    };
+    let (across, down) = (steps(0), steps(1));
+    across
+        .iter()
+        .flat_map(|x| down.iter().map(|y| Vec2::new(*x, *y)))
+        .min_by(|a, b| cost(*a).total_cmp(&cost(*b)))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1556,7 +1844,7 @@ pub mod bench;
 mod tests {
     use super::*;
 
-    const FRAMES: [Frame; 24] = [
+    const FRAMES: [Frame; 26] = [
         Frame::Panel,
         Frame::Plain,
         Frame::Tooltip,
@@ -1573,6 +1861,8 @@ mod tests {
         Frame::RoundReady,
         Frame::SlotBack,
         Frame::RoundBack,
+        Frame::Stick,
+        Frame::Knob,
         Frame::Bar,
         Frame::BarFill,
         Frame::Ribbon,
@@ -1585,9 +1875,52 @@ mod tests {
 
     #[test]
     fn every_frame_lies_on_the_sheet() {
-        let pieces = pieces();
         for frame in FRAMES {
-            assert!(pieces.contains_key(frame.name()), "{frame:?} is not drawn");
+            assert!(PIECES.contains_key(frame.name()), "{frame:?} is not drawn");
+        }
+    }
+
+    /// The table says how thick a painted edge is; the picture must agree.
+    #[test]
+    fn an_edge_ends_where_the_table_says() {
+        let sheet = Image::from_buffer(
+            include_bytes!("../../assets/ui/kit.webp"),
+            bevy::image::ImageType::Extension("webp"),
+            bevy::image::CompressedImageFormats::NONE,
+            true,
+            bevy::image::ImageSampler::Default,
+            bevy::asset::RenderAssetUsages::MAIN_WORLD,
+        )
+        .unwrap();
+        for frame in FRAMES {
+            let piece = frame.piece();
+            // the edge of a slot lies on its picture and holds no words
+            let slot = matches!(
+                frame,
+                Frame::Slot | Frame::SlotReady | Frame::Round | Frame::RoundReady
+            );
+            if slot || piece.edge == 0.0 {
+                continue;
+            }
+            let middle = piece.rect.center().y as u32;
+            // how bright each pixel is on the way from the left side to the middle
+            let light: Vec<f32> = (0..piece.rect.half_size().x as u32)
+                .map(|x| {
+                    let colour = sheet.get_color_at(piece.rect.min.x as u32 + x, middle);
+                    let colour = colour.unwrap().to_srgba();
+                    (colour.red + colour.green + colour.blue) * colour.alpha
+                })
+                .collect();
+            let last = light
+                .windows(2)
+                .rposition(|two| (two[0] - two[1]).abs() > 0.055)
+                .unwrap() as f32
+                + 1.0;
+            assert!(
+                (last - piece.edge).abs() <= 2.0,
+                "{frame:?} is painted {last} deep, the table says {}",
+                piece.edge
+            );
         }
     }
 
@@ -1626,7 +1959,7 @@ mod tests {
             parts("Deals 1,250 damage, +15% speed for 1.5 s."),
             ["1,250", "+15%", "1.5"]
         );
-        assert_eq!(parts("对3个敌人造成128%伤害。"), ["3", "128%"]);
+        assert_eq!(parts("对 3 个敌人造成 128% 伤害。"), ["3", "128%"]);
         let whole: String = numbers_apart("a 1.5-2 b")
             .into_iter()
             .map(|p| p.0)
@@ -1635,7 +1968,41 @@ mod tests {
     }
 
     #[test]
-    fn the_card_of_words_never_leaves_the_window() {
+    fn a_large_number_is_written_in_groups() {
+        let written = [0.0, 4540.4, 63_000.0, 1_234_567.0].map(whole);
+        assert_eq!(written, ["0", "4540", "63,000", "1,234,567"]);
+    }
+
+    #[test]
+    fn a_sentence_is_held_together_where_a_line_would_end_badly() {
+        for (text, wanted) in [
+            (
+                "It leaves after 90 s. Get behind it.",
+                "It leaves after 90~s. Get behind~it.",
+            ),
+            (
+                "Mends the gate.\nHolds 5 m for 10 s.",
+                "Mends the~gate.\nHolds 5~m for 10~s.",
+            ),
+            ("+10% resistance pierced.", "+10% resistance pierced."),
+            ("用于城门的永久强化。", "用于城门的永|久|强|化|。"),
+            ("移动速度 +0.5 米/秒。", "移动速度 +0.5~米|/|秒|。"),
+            (
+                "移动速度 +15%，闪避冷却 −15%。",
+                "移|动|速|度~+15%|，闪|避|冷|却~−15%|。",
+            ),
+            (
+                "获得 1 枚黄金果实，开启羁绊「力量之道」「智力之道」。",
+                "获得 1~枚黄金果实，开启羁绊「|力|量|之|道|」「|智|力|之|道|」|。",
+            ),
+        ] {
+            let held = held(text).replace(TIE, "~").replace('\u{2060}', "|");
+            assert_eq!(held, wanted);
+        }
+    }
+
+    #[test]
+    fn the_card_of_words_never_leaves_the_window_nor_covers_what_it_speaks_of() {
         let window = Vec2::new(390.0, 844.0);
         let own = Vec2::new(300.0, 120.0);
         for middle in [
@@ -1643,15 +2010,30 @@ mod tests {
             Vec2::new(380.0, 830.0),
             Vec2::new(200.0, 400.0),
         ] {
-            let at = beside(middle, Vec2::splat(48.0), own, window);
+            let target = Rect::from_center_size(middle, Vec2::splat(48.0));
+            let at = beside(target, own, window, &[]);
             assert!(at.cmpge(Vec2::ZERO).all() && (at + own).cmple(window).all());
+            let card = Rect::from_corners(at, at + own);
+            assert!(card.intersect(target).is_empty(), "{card:?} on {target:?}");
         }
-        // next to a card of a draft, on the side that has room for it
-        let (window, card) = (Vec2::new(1280.0, 720.0), Vec2::new(252.0, 396.0));
-        for (x, right) in [(364.0, true), (640.0, true), (1000.0, false)] {
-            let at = beside(Vec2::new(x, 330.0), card, own, window);
-            assert_eq!(at.x >= x + card.x * 0.5, right);
-            assert_eq!(at.x + own.x <= x - card.x * 0.5, !right);
+    }
+
+    #[test]
+    fn the_card_of_words_covers_no_other_choice() {
+        let window = Vec2::new(1280.0, 720.0);
+        let hand = [364.0, 640.0, 916.0]
+            .map(|x| Rect::from_center_size(Vec2::new(x, 350.0), Vec2::new(252.0, 396.0)));
+        let own = Vec2::new(320.0, 130.0);
+        for (i, card) in hand.iter().enumerate() {
+            let others: Vec<_> = (0..3)
+                .filter(|j| *j != i)
+                .map(|j| (hand[j], true))
+                .collect();
+            let at = beside(*card, own, window, &others);
+            let words = Rect::from_corners(at, at + own);
+            for card in hand {
+                assert!(words.intersect(card).is_empty(), "{words:?} on {card:?}");
+            }
         }
     }
 

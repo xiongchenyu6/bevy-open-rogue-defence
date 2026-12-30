@@ -1,6 +1,6 @@
 //! What the screen says: numbers on it, and the words on the card when something is pointed at.
 use super::super::{
-    available_bond_cards, available_bond_cards_at,
+    GATE_REBUILD_SECONDS, available_bond_cards, available_bond_cards_at,
     localization::{boss_name, hero_name, skill_name},
     progression::{bond_cost, skill_cost},
     trial::{
@@ -16,6 +16,7 @@ pub(super) enum Reading {
     Clock,
     Level,
     Health,
+    Gate,
     Gold,
     Wood,
     Skulls,
@@ -37,6 +38,7 @@ pub(super) enum Reading {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Topic {
     March,
+    Gate,
     Hero,
     Life,
     Skill(usize),
@@ -56,6 +58,24 @@ pub(super) enum Topic {
 pub(super) fn minutes(seconds: f32) -> String {
     let seconds = seconds.max(0.0).ceil() as u32;
     format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// How much of the gate stands; while it is built again, how far that has come.
+pub(super) fn gate_stands(session: &GameSession) -> f32 {
+    if session.core_hp > 0.0 {
+        session.core_hp / session.core_max_hp.max(1.0)
+    } else {
+        1.0 - rebuilt_in(session) / GATE_REBUILD_SECONDS
+    }
+}
+
+/// Seconds. The moment it falls the clock has not begun yet.
+fn rebuilt_in(session: &GameSession) -> f32 {
+    if session.gate_revive_remaining > 0.0 {
+        session.gate_revive_remaining
+    } else {
+        GATE_REBUILD_SECONDS
+    }
 }
 
 /// At most four characters.
@@ -150,7 +170,9 @@ impl State<'_> {
             Reading::Clock => (minutes(session.duration - session.elapsed), kit::PAPER),
             Reading::Level => (session.level.to_string(), kit::PAPER),
             Reading::Health if vitals.alive => (
-                format!("{:.0} / {:.0}", vitals.health, vitals.max_health),
+                [vitals.health, vitals.max_health]
+                    .map(kit::whole)
+                    .join(" / "),
                 Color::WHITE,
             ),
             Reading::Health if vitals.lives_remaining() > 0 => (
@@ -162,9 +184,26 @@ impl State<'_> {
                 kit::GOLD,
             ),
             Reading::Health => (self.language.pick("fallen", "阵亡").into(), kit::RED),
-            Reading::Gold => (session.gold.to_string(), kit::PAPER),
-            Reading::Wood => (session.wood.to_string(), kit::PAPER),
-            Reading::Skulls => (session.kills.to_string(), kit::PAPER),
+            Reading::Gate if session.core_hp > 0.0 => (
+                // it stands until nothing is left of it
+                format!(
+                    "{} {:.0}%",
+                    self.language.pick("Gate", "城门"),
+                    (gate_stands(session) * 100.0).max(1.0)
+                ),
+                Color::WHITE,
+            ),
+            Reading::Gate => (
+                format!(
+                    "{} {:.0}",
+                    self.language.pick("Gate rises in", "城门重建"),
+                    rebuilt_in(session).ceil()
+                ),
+                kit::GOLD,
+            ),
+            Reading::Gold => (purse(session.gold), kit::PAPER),
+            Reading::Wood => (purse(session.wood), kit::PAPER),
+            Reading::Skulls => (purse(session.kills), kit::PAPER),
             Reading::SkillPrice if self.draft.waits(DraftKind::Skill) => self.put_off(),
             Reading::SkillPrice if session.skill_points > 0 => (self.free(), kit::GREEN),
             Reading::SkillPrice => (
@@ -252,7 +291,7 @@ impl State<'_> {
                     },
                     if zh {
                         format!(
-                            "骷髅标出五名首领的位置。下一名：{}。\n提前清空道路，老兵就会到来：更强，金币却少。",
+                            "骷髅标出五名首领的位置。下一名：{}。\n提前清空道路会引来老兵：他们更强，掉落的金币却少。",
                             boss_name(*self.language, next)
                         )
                     } else {
@@ -263,6 +302,18 @@ impl State<'_> {
                     },
                 )
             }
+            Topic::Gate => Hint::new(
+                format!(
+                    "{} {} / {}",
+                    pick("The gate", "城门"),
+                    kit::whole(session.core_hp.max(0.0).ceil()),
+                    kit::whole(session.core_max_hp)
+                ),
+                pick(
+                    "Whoever comes through to it batters it down. When it falls, a fifth of your gold is carried off; it rises again in a moment, a fifth stronger.",
+                    "冲到城门前的敌人会攻打城门。城门倒塌时，五分之一的金币会被劫走；片刻后重建，耐久提高五分之一。",
+                ),
+            ),
             Topic::Hero => {
                 let hero = &HEROES[self.hero.kind.index()];
                 let more = if session.xp_next == u32::MAX {
@@ -288,8 +339,8 @@ impl State<'_> {
                     format!(
                         "{more}{}",
                         pick(
-                            "Opens the attributes with everything that feeds them.",
-                            "打开属性面板，查看各项来源。",
+                            "Press for attributes, bonds and equipment.",
+                            "点击查看属性、羁绊与装备。",
                         )
                     ),
                 )
@@ -375,13 +426,13 @@ impl State<'_> {
                 if available_bond_cards(&self.build).is_empty() {
                     Hint::new(
                         title,
-                        pick("Every bond card is yours.", "已拥有全部羁绊卡。"),
+                        pick("Every bond card is yours.", "已拥有全部羁绊卡牌。"),
                     )
                 } else if available_bond_cards_at(&self.build, session).is_empty() {
                     Hint::new(
                         title,
                         pick(
-                            "New families open at level 20, 40 and 50, or after 8, 15 and 20 minutes.",
+                            "New bonds open at level 20, 40 and 50, or after 8, 15 and 20 minutes.",
                             "新的羁绊在 20、40、50 级或第 8、15、20 分钟开放。",
                         ),
                     )
@@ -390,10 +441,10 @@ impl State<'_> {
                     Hint::new(
                         title,
                         if zh {
-                            format!("花 {cost} 木材选一张羁绊卡。集齐同一家族后获得强力效果。")
+                            format!("花 {cost} 木材选一张羁绊卡牌。集齐一组羁绊后获得强力效果。")
                         } else {
                             format!(
-                                "{cost} wood for one of several cards. A complete family gives a strong effect."
+                                "{cost} wood for one of several cards. A complete bond gives a strong effect."
                             )
                         },
                     )
@@ -404,8 +455,8 @@ impl State<'_> {
                 format!(
                     "{}{}",
                     pick(
-                        "Equipment for the skulls of the fallen. New goods every 3 minutes.",
-                        "用击杀换取装备，每 3 分钟更新货品。",
+                        "Equipment for skulls, one for every fallen enemy. New goods every 3 minutes.",
+                        "用骷髅换取装备，每击败一名敌人获得一枚。货品每 3 分钟更新。",
                     ),
                     opens(super::super::market::MARKET_UNLOCK_AT).unwrap_or_default()
                 ),
@@ -472,7 +523,7 @@ impl State<'_> {
                 )
             }
             Topic::Recruit => Hint::new(
-                pick("Golden fruit", "职业果实"),
+                pick("Golden fruit", "黄金果实"),
                 pick(
                     "Another commander takes over and keeps skills, bonds and equipment. The old one's nature lives on in them.",
                     "由另一位指挥官接任，保留技能、羁绊与装备，并继承前任的天赋。",
@@ -521,9 +572,29 @@ pub(super) fn explain(
     }
 }
 
+/// What is in a purse. A longer number would end under the button beside it.
+fn purse(amount: u32) -> String {
+    match amount {
+        0..100_000 => kit::whole(amount as f32),
+        _ => format!("{}k", amount / 1_000),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_purse_is_written_in_thousands() {
+        for (amount, text) in [
+            (903, "903"),
+            (22_650, "22,650"),
+            (99_999, "99,999"),
+            (123_456, "123k"),
+        ] {
+            assert_eq!(purse(amount), text);
+        }
+    }
 
     #[test]
     fn a_challenge_waits_opens_runs_and_rests() {
@@ -532,6 +603,27 @@ mod tests {
         assert_eq!(trial(30.0, 18.0, true, 0.0, true), (0.0, false));
         assert_eq!(trial(60.0, 18.0, false, 0.25, true), (0.25, false));
         assert_eq!(trial(60.0, 18.0, false, 0.0, false), (1.0, false));
+    }
+
+    #[test]
+    fn a_fallen_gate_counts_four_steps_and_rises_with_them() {
+        let mut session = GameSession {
+            core_hp: 0.0,
+            ..default()
+        };
+        for (left, steps, stands) in [
+            (0.0, 4.0, 0.0),
+            (3.01, 4.0, 0.2475),
+            (3.0, 3.0, 0.25),
+            (2.0, 2.0, 0.5),
+            (0.01, 1.0, 0.9975),
+        ] {
+            session.gate_revive_remaining = left;
+            assert_eq!(rebuilt_in(&session).ceil(), steps);
+            assert!((gate_stands(&session) - stands).abs() < 1e-4, "{left}");
+        }
+        session.core_hp = session.core_max_hp * 0.4;
+        assert!((gate_stands(&session) - 0.4).abs() < 1e-5);
     }
 
     #[test]

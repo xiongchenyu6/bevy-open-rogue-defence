@@ -1,6 +1,6 @@
 """What the figures hold. A weapon stands on +Z with the fist at the origin and its edge towards +X, in metres for somebody of 1.8 m.
 
-blender -b -P tools/cast/weapons.py -- <outdir> [name ..]      writes <name>.glb and <name>.png
+blender -b -P tools/cast/weapons.py -- <outdir> [name ..]      writes <name>.glb and <name>.png; those of CARVED come from a raw model in $RAW and need $THIN (beast.py)
 fig.py figure <who> <body.glb> .. --weapon <outdir>/<name>.glb <outdir>/<name>.png hand_r
 
 The node of each GLB says how it lies in the hand: across the fist like a stick, along the arm like a crossbow, or on the back of the hand like a shield.
@@ -74,15 +74,6 @@ def grip(b, low, high, radius, colour, wraps=BRONZE, pommel=None):
     b.bar([(0, 0, low), (0, 0, high)], radius, colour)
     for k in range(int((high - low) / 0.07)): b.ring(low + 0.035 + 0.07 * k, radius * 1.18, 0.02, wraps)
     if pommel: b.stone((0, 0, low - 0.03), radius * 1.9, pommel, radius * 1.7)
-
-
-def stone_sword():
-    b = Weapon(); dice = random.Random(4); grip(b, -0.34, 0.12, 0.028, DARK, WOOD); b.block((0.12, 0.11, 0.11), (0, 0, -0.38), STONE, (0, 45, 0), 0.02); b.block((0.40, 0.12, 0.11), (0, 0, 0.17), STONE, (0, 0, 0), 0.025); b.block((0.17, 0.135, 0.135), (0, 0, 0.17), BRONZE, bevel=0.015)
-    rows = [(0.2 + 1.2 * k / 11, 0.135 + dice.uniform(-0.016, 0.018), 0.135 + dice.uniform(-0.016, 0.018)) for k in range(11)] + [(1.44, 0.07, 0.02), (1.5, 0.03, 0.005)]
-    b.blade(straight(rows), 0.085, (0.28, 0.29, 0.31), (0.60, 0.60, 0.56), (0.22, 0.22))
-    for z, high in ((0.46, 0.13), (0.68, 0.10), (0.87, 0.13), (1.08, 0.08)): b.block((0.034, 0.1, high), (0, 0, z), EMBER, (0, 12 if z > 0.6 else -10, 0), 0.006)
-    for x, y, z in ((0.09, 0.03, 0.26), (-0.1, -0.03, 0.31), (0.1, -0.03, 0.42), (-0.15, 0.02, 0.2)): b.block((0.07, 0.06, 0.06), (x, y, z), MOSS, (20, 30, 40), 0.02)
-    return b, STICK
 
 
 def blood_axe():
@@ -187,11 +178,23 @@ def gear_crossbow():
     b.bar([(up - 0.035, 0, 0.22), (up - 0.14, 0, 0.22)], 0.04, LEAF, 8); b.ring(0.22, 0.02, 0.09, BRONZE, up - 0.09); return b, BOW
 
 
-ALL = {f.__name__: f for f in (stone_sword, blood_axe, rift_blade, tide_blade, sun_sword, sun_shield, void_scythe, storm_rod, chant_staff, crown_staff, bone_sword, iron_maul, ember_crossbow, gear_crossbow)}
+ALL = {f.__name__: f for f in (blood_axe, rift_blade, tide_blade, sun_sword, sun_shield, void_scythe, storm_rod, chant_staff, crown_staff, bone_sword, iron_maul, ember_crossbow, gear_crossbow)}
 ALL.update({f.__name__ + "_left": lambda f=f: (f()[0], OTHER) for f in (rift_blade, tide_blade)})
+
+# out of a raw model that stands on its pommel and shows its flat side: how long it is, and where the fist holds it, as a share of that
+CARVED = {"stone_sword": dict(tall=1.85, fist=0.19, faces=1400)}
+
+
+def carved(name, out):
+    import beast
+    spec = CARVED[name]; work = f"{out}/{name}"; os.makedirs(work, exist_ok=True); beast.prep(f"{os.environ['RAW']}/{name}.glb", spec, work); ob = bpy.data.objects["Body"]; ob.data.transform(Matrix.Translation((0, 0, -spec["fist"] * spec["tall"])))
+    os.replace(f"{work}/skin.png", f"{out}/{name}.png"); return ob, STICK
+
 
 if __name__ == "__main__":
     out, *names = sys.argv[sys.argv.index("--") + 1:]
-    for name in names or ALL:
-        bpy.ops.wm.read_factory_settings(use_empty=True); props.PAINTS.clear(); weapon, way = ALL[name](); ob = one(weapon, name, out); ob.vertex_groups.clear(); ob.matrix_world = way
+    for name in names or [*CARVED, *ALL]:
+        if name in CARVED: ob, way = carved(name, out)
+        else: bpy.ops.wm.read_factory_settings(use_empty=True); props.PAINTS.clear(); weapon, way = ALL[name](); ob = one(weapon, name, out)
+        ob.vertex_groups.clear(); ob.matrix_world = way
         bpy.ops.object.select_all(action="DESELECT"); ob.select_set(True); bpy.ops.export_scene.gltf(filepath=f"{out}/{name}.glb", use_selection=True, export_format="GLB", export_materials="NONE", export_yup=False); print("WEAPON", name, len(ob.data.polygons), "faces")

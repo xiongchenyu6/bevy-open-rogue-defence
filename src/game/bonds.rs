@@ -148,9 +148,8 @@ impl DamageProfile {
     }
 }
 
-/// Source values use Warcraft range units; 100 units map to one arena metre.
-const REFERENCE_RANGE_SCALE: f32 = 0.01;
-#[derive(Default, Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct CardModifiers {
     suppression_chance: f32,
     suppression_multiplier: f32,
@@ -293,7 +292,7 @@ impl CardModifiers {
             DamageAmplification(x) => self.damage_amp += x,
             SkillDamage(x) => self.skill_damage += x,
             AttackSpeed(x) => self.attack_speed += x,
-            AttackRange(x) => self.range += x * REFERENCE_RANGE_SCALE,
+            AttackRange(x) => self.range += x,
             Evasion(x) => self.evasion += x * 0.01,
             ArrowCount(x) => self.arrows += x,
             ArrowPiercing(x) => self.pierce += x,
@@ -371,7 +370,8 @@ fn element_tag_index(tag: Tag) -> Option<usize> {
         _ => None,
     }
 }
-#[derive(Default, Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct AppliedStats {
     armor: f32,
     strength: f32,
@@ -388,7 +388,8 @@ struct AppliedStats {
     pierce: u8,
     ricochet: u8,
 }
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct BondRuntime {
     modifiers: CardModifiers,
     permanent: CardModifiers,

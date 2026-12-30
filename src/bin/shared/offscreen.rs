@@ -2,6 +2,7 @@
 use bevy::{
     app::PluginGroupBuilder,
     asset::RenderAssetUsages,
+    camera::{ImageRenderTarget, RenderTarget},
     prelude::*,
     render::{
         RenderPlugin,
@@ -9,21 +10,21 @@ use bevy::{
         renderer::RenderDevice,
         view::screenshot::{Screenshot, save_to_disk},
     },
-    window::{ExitCondition, PrimaryWindow},
+    window::{ExitCondition, PrimaryWindow, WindowResolution},
     winit::WinitPlugin,
 };
 use std::{path::PathBuf, time::Instant};
 
 /// Everything but the window system. The interface measures `window`, if there is one.
-pub fn plugins(window: Option<UVec2>) -> PluginGroupBuilder {
+pub fn plugins(window: Option<WindowResolution>) -> PluginGroupBuilder {
     DefaultPlugins
         .set(AssetPlugin {
             file_path: format!("{}/assets", env!("CARGO_MANIFEST_DIR")),
             ..default()
         })
         .set(WindowPlugin {
-            primary_window: window.map(|size| Window {
-                resolution: (size.x, size.y).into(),
+            primary_window: window.map(|resolution| Window {
+                resolution,
                 ..default()
             }),
             exit_condition: ExitCondition::DontExit,
@@ -36,7 +37,8 @@ pub fn plugins(window: Option<UVec2>) -> PluginGroupBuilder {
         .disable::<WinitPlugin>()
 }
 
-pub fn picture(app: &mut App, size: UVec2) -> Handle<Image> {
+/// `ratio` pixels of the picture are one of the interface.
+pub fn picture(app: &mut App, size: UVec2, ratio: f32) -> ImageRenderTarget {
     let mut picture = Image::new_uninit(
         Extent3d {
             width: size.x,
@@ -48,7 +50,10 @@ pub fn picture(app: &mut App, size: UVec2) -> Handle<Image> {
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
     picture.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
-    app.world_mut().resource_mut::<Assets<Image>>().add(picture)
+    ImageRenderTarget {
+        handle: app.world_mut().resource_mut::<Assets<Image>>().add(picture),
+        scale_factor: ratio,
+    }
 }
 
 /// One frame, until the graphics card is done with it.
@@ -91,9 +96,9 @@ pub fn measure(app: &mut App, count: usize) {
 }
 
 /// The next frame goes into a file.
-pub fn save(world: &mut World, picture: &Handle<Image>, file: PathBuf) {
+pub fn save(world: &mut World, picture: &ImageRenderTarget, file: PathBuf) {
     world
-        .spawn(Screenshot::image(picture.clone()))
+        .spawn(Screenshot(RenderTarget::Image(picture.clone())))
         .observe(save_to_disk(file));
 }
 

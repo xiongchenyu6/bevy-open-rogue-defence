@@ -1,5 +1,5 @@
 //! What stands on the screen during a fight: the march of the waves above, the commander with what
-//! he fights with below, purses and challenges beside him, and the life of the gate at the gate.
+//! he fights with below, purses and challenges beside him, and how much of the gate still stands.
 //! It is laid out anew for every shape of window.
 use super::{
     ActiveSkill, BondDrawButton, ChallengeKind, ControlScheme, DodgeButton, DodgeState, DraftKind,
@@ -13,6 +13,7 @@ use super::{
     progression::{BondEconomy, SkillEconomy},
     skill_details::Book,
     skills::SkillRuntime,
+    stage::gate_state,
 };
 use bevy::{
     ecs::system::SystemParam,
@@ -56,16 +57,8 @@ struct State<'w> {
 }
 
 impl State<'_> {
-    /// The skills he has learned, in the order of the slots.
-    fn learned(&self) -> impl Iterator<Item = (SkillId, u8)> {
-        (0..SkillId::COUNT as u8)
-            .map(SkillId)
-            .map(|skill| (skill, self.build.skill_rank(skill)))
-            .filter(|(_, rank)| *rank > 0)
-    }
-
     fn skill(&self, slot: usize) -> Option<(SkillId, u8)> {
-        self.learned().nth(slot)
+        self.build.learned().nth(slot)
     }
 }
 
@@ -94,16 +87,16 @@ pub(super) fn plugin(app: &mut App) {
 
 pub(super) fn reset_run(world: &mut World) {
     world.insert_resource(BattleSpeed::default());
+    world.insert_resource(PauseWish::default());
     world.insert_resource(Herald::default());
 }
 
 #[derive(Component)]
 struct Hud;
 
-/// What lies under the hands on an upright phone. It stays when the HUD steps aside: the
-/// battlefield does not reach down there.
+/// What stands at the side of a wide window: purses, trials and offers.
 #[derive(Component)]
-struct Deck;
+struct Side;
 
 /// The gauges.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
@@ -111,6 +104,7 @@ enum Meter {
     March,
     Health,
     Experience,
+    Gate,
 }
 
 /// The place of a skill.
@@ -169,11 +163,15 @@ fn lay_out(
     old: Query<Entity, With<Hud>>,
     mut slots: Local<usize>,
 ) {
-    let capacity = state.fusion.skill_capacity();
-    if !old.is_empty() && !shape.is_changed() && !state.scheme.is_changed() && *slots == capacity {
+    // what he brought along or was given may be more than he can learn
+    let places = state
+        .fusion
+        .skill_capacity()
+        .max(state.build.learned().count());
+    if !old.is_empty() && !shape.is_changed() && !state.scheme.is_changed() && *slots == places {
         return;
     }
-    *slots = capacity;
+    *slots = places;
     for hud in &old {
         commands.entity(hud).despawn();
     }
@@ -187,39 +185,36 @@ fn lay_out(
             Pickable::IGNORE,
         ))
         .with_children(|hud| match *shape {
-            Shape::Wide => wide(hud, capacity, keys),
-            Shape::Low => low(hud, capacity),
-            Shape::Tall => tall(hud, capacity),
+            Shape::Wide => wide(hud, places, keys),
+            Shape::Low => low(hud, places),
+            Shape::Tall => tall(hud, places),
         });
 }
 
 /// Every page has the window to itself, and so has the last moment of a battle. Only the cards of a
-/// draft leave the HUD in view where there is room for both: what he has helps to choose.
+/// draft leave the HUD in view where there is room for both: what he has helps to choose. They need
+/// the place of what stands at the side.
 fn step_aside(
     shape: Res<Shape>,
     session: Res<GameSession>,
     pages: Query<Has<DraftRoot>, With<kit::Veil>>,
-    mut huds: Query<&mut Visibility, With<Hud>>,
-    mut decks: Query<&mut Visibility, (With<Deck>, Without<Hud>)>,
+    mut huds: Query<(&mut Visibility, Has<Side>), Or<(With<Hud>, With<Side>)>>,
 ) {
-    for mut visibility in &mut decks {
-        visibility.set_if_neq(if session.finished {
-            Visibility::Hidden
-        } else {
-            Visibility::Visible
-        });
-    }
     let covered = pages.iter().any(|draft| !draft || *shape != Shape::Wide);
-    for mut visibility in &mut huds {
-        visibility.set_if_neq(if covered || session.finished {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
+    for (mut visibility, side) in &mut huds {
+        visibility.set_if_neq(
+            if covered || session.finished || side && !pages.is_empty() {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            },
+        );
     }
 }
 
-fn wide(hud: &mut ChildSpawnerCommands, capacity: usize, keys: bool) {
+fn wide(hud: &mut ChildSpawnerCommands, places: usize, keys: bool) {
+    hud.spawn(at(px(16), auto(), px(16), auto()))
+        .with_children(|corner| gate(corner, 40.0, Vec2::new(200.0, 25.0)));
     hud.spawn(Node {
         justify_content: JustifyContent::Center,
         ..at(px(0), px(0), px(10), auto())
@@ -231,11 +226,14 @@ fn wide(hud: &mut ChildSpawnerCommands, capacity: usize, keys: bool) {
     })
     .with_children(|corner| corner_buttons(corner, 46.0, keys));
     // the horde comes in from the lower right: nothing stands there
-    hud.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        row_gap: px(7),
-        ..at(px(16), auto(), auto(), px(16))
-    })
+    hud.spawn((
+        Side,
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(7),
+            ..at(px(16), auto(), auto(), px(16))
+        },
+    ))
     .with_children(|side| {
         side.spawn(kit::row(10.0)).with_children(|row| {
             offer(row, Offer::Recruit, 54.0, keys);
@@ -260,28 +258,28 @@ fn wide(hud: &mut ChildSpawnerCommands, capacity: usize, keys: bool) {
                 Frame::Panel,
                 FocusPolicy::Block,
                 Node {
-                    padding: UiRect::axes(px(16), px(10)),
+                    padding: Frame::Panel.room(5.0, 3.0),
                     ..kit::row(14.0)
                 },
             ))
             .with_children(|deck| {
                 portrait(deck, 74.0);
-                vitals(deck, 184.0, 20.0);
-                deck.spawn(kit::column(8.0)).with_children(|rows| {
-                    let half = capacity.div_ceil(2);
-                    for slots in [0..half, half..capacity] {
-                        rows.spawn(kit::row(6.0)).with_children(|row| {
-                            slots.for_each(|slot| skill(row, slot, 42.0));
-                        });
-                    }
-                });
+                vitals(deck, 184.0, 25.0);
+                let (rows, size) = if places > 16 { (3, 30.0) } else { (2, 42.0) };
+                skills(
+                    deck,
+                    places,
+                    rows,
+                    Vec2::new(344.0, size),
+                    Vec2::new(6.0, 8.0),
+                );
                 ultimate(deck, 62.0);
                 dodge(deck, 56.0, keys);
             });
     });
 }
 
-fn low(hud: &mut ChildSpawnerCommands, capacity: usize) {
+fn low(hud: &mut ChildSpawnerCommands, places: usize) {
     hud.spawn(Node {
         justify_content: JustifyContent::Center,
         ..at(px(0), px(0), px(6), auto())
@@ -295,8 +293,9 @@ fn low(hud: &mut ChildSpawnerCommands, capacity: usize) {
     .with_children(|corner| {
         corner.spawn(kit::row(8.0)).with_children(|row| {
             portrait(row, 54.0);
-            vitals(row, 126.0, 16.0);
+            vitals(row, 126.0, 23.0);
         });
+        gate(corner, 26.0, Vec2::new(156.0, 23.0));
         corner
             .spawn(kit::row(7.0))
             .with_children(|row| challenges(row, 40.0, false));
@@ -325,10 +324,14 @@ fn low(hud: &mut ChildSpawnerCommands, capacity: usize) {
         ..at(px(0), px(0), auto(), px(10))
     })
     .with_children(|bottom| {
-        bottom.spawn(kit::row(4.0)).with_children(|row| {
-            let size = (290.0 / capacity as f32 - 4.0).min(38.0);
-            (0..capacity).for_each(|slot| skill(row, slot, size));
-        });
+        let rows = places.div_ceil(10);
+        skills(
+            bottom,
+            places,
+            rows,
+            Vec2::new(420.0, 38.0),
+            Vec2::new(4.0, 8.0),
+        );
     });
     hud.spawn(Node {
         align_items: AlignItems::End,
@@ -342,9 +345,11 @@ fn low(hud: &mut ChildSpawnerCommands, capacity: usize) {
     stick_ring(hud, at(px(40), auto(), auto(), px(22)), 116.0);
 }
 
-fn tall(hud: &mut ChildSpawnerCommands, capacity: usize) {
+fn tall(hud: &mut ChildSpawnerCommands, places: usize) {
     hud.spawn(at(px(10), auto(), px(10), auto()))
         .with_children(|top| march(top, 44.0, Vec2::new(156.0, 14.0), 17.0));
+    hud.spawn(at(px(14), auto(), px(62), auto()))
+        .with_children(|corner| gate(corner, 32.0, Vec2::new(176.0, 24.0)));
     hud.spawn(Node {
         column_gap: px(6),
         ..at(auto(), px(10), px(11), auto())
@@ -358,18 +363,18 @@ fn tall(hud: &mut ChildSpawnerCommands, capacity: usize) {
         offer(row, Offer::Recruit, 48.0, false);
         offer(row, Offer::Encounter, 48.0, false);
     });
-    let hands = Node {
-        height: percent(40),
-        ..at(px(0), px(0), auto(), px(0))
-    };
-    hud.spawn((Deck, Frame::Panel, FocusPolicy::Block, hands.clone()));
-    hud.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        align_items: AlignItems::Center,
-        row_gap: px(9),
-        padding: UiRect::axes(px(12), px(12)),
-        ..hands
-    })
+    hud.spawn((
+        Frame::Panel,
+        FocusPolicy::Block,
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(9),
+            height: percent(40),
+            padding: Frame::Panel.room(4.0, 4.0),
+            ..at(px(0), px(0), auto(), px(0))
+        },
+    ))
     .with_children(|deck| {
         deck.spawn(Node {
             width: percent(100),
@@ -378,20 +383,29 @@ fn tall(hud: &mut ChildSpawnerCommands, capacity: usize) {
         })
         .with_children(|row| {
             portrait(row, 58.0);
-            vitals(row, 216.0, 18.0);
+            vitals(row, 216.0, 24.0);
             ultimate(row, 54.0);
         });
-        deck.spawn(kit::row(6.0)).with_children(|row| {
-            let size = (356.0 / capacity as f32 - 6.0).min(46.0);
-            (0..capacity).for_each(|slot| skill(row, slot, size));
-        });
+        // a second row of skills takes its height from what is below
+        let (rows, size, tile) = if places > 8 {
+            (2, 31.0, 44.0)
+        } else {
+            (1, 46.0, 50.0)
+        };
+        skills(
+            deck,
+            places,
+            rows,
+            Vec2::new(356.0, size),
+            Vec2::new(6.0, 7.0),
+        );
         deck.spawn(Node {
             width: percent(100),
             flex_grow: 1.0,
             ..default()
         })
         .with_children(|row| {
-            stick_ring(row, at(px(8), auto(), px(6), auto()), 128.0);
+            stick_ring(row, at(px(8), auto(), px(6), auto()), tile * 2.56);
             row.spawn(Node {
                 width: px(116),
                 flex_wrap: FlexWrap::Wrap,
@@ -400,10 +414,17 @@ fn tall(hud: &mut ChildSpawnerCommands, capacity: usize) {
                 ..at(px(152), auto(), px(4), auto())
             })
             .with_children(|middle| {
-                for purse in PURSES {
-                    purse.tile(middle, 50.0);
-                }
-                challenges(middle, 50.0, false);
+                let [skills, bonds, market] = PURSES;
+                skills.tile(middle, tile);
+                bonds.tile(middle, tile);
+                middle
+                    .spawn(Node {
+                        width: percent(100),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    })
+                    .with_children(|centre| market.tile(centre, tile));
+                challenges(middle, tile, false);
             });
             row.spawn(at(auto(), px(4), px(24), auto()))
                 .with_children(|thumb| dodge(thumb, 84.0, false));
@@ -505,6 +526,8 @@ fn corner_buttons(parent: &mut ChildSpawnerCommands, size: f32, keys: bool) {
             pause::PauseButton,
             Topic::Pause,
             Hint::default(),
+            // the cards of a draft do not cover it
+            GlobalZIndex(160),
             Name::new("Battle pause"),
         ),
     );
@@ -535,7 +558,7 @@ fn cap(tile: &mut ChildSpawnerCommands, key: &str, shown: bool) {
                 border_radius: BorderRadius::all(px(3)),
                 ..at(px(-3), auto(), px(-4), auto())
             },
-            BackgroundColor(Color::srgba(0.03, 0.04, 0.06, 0.92)),
+            BackgroundColor(kit::STRIP),
             Pickable::IGNORE,
         ))
         .with_child(words(key, 11.0, kit::SOFT));
@@ -547,7 +570,7 @@ fn label(tile: &mut ChildSpawnerCommands, reading: Reading, size: f32) {
     tile.spawn((
         Node {
             justify_content: JustifyContent::Center,
-            ..at(px(0), px(0), auto(), px(-size * 0.45))
+            ..at(px(0), px(0), auto(), px(-size * 0.4))
         },
         Pickable::IGNORE,
     ))
@@ -558,7 +581,7 @@ fn label(tile: &mut ChildSpawnerCommands, reading: Reading, size: f32) {
                 border_radius: BorderRadius::all(px(4)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.03, 0.04, 0.06, 0.92)),
+            BackgroundColor(kit::STRIP),
             Pickable::IGNORE,
         ))
         .with_child((reading, kit::title("", size, kit::PAPER)));
@@ -583,7 +606,52 @@ fn portrait(parent: &mut ChildSpawnerCommands, size: f32) {
     });
 }
 
-/// His life with the lives he has left, how near the next level is, and the life of the gate.
+/// The gate, and how much of it still stands. It has a place of its own in every window: he may be
+/// far out on the road.
+fn gate(parent: &mut ChildSpawnerCommands, picture: f32, bar: Vec2) {
+    parent
+        .spawn((
+            kit::row(7.0),
+            Topic::Gate,
+            Hint::default(),
+            Interaction::default(),
+            Name::new("Gate"),
+        ))
+        .with_children(|gate| {
+            gate.spawn((
+                Icon("iron_bulwark".into()),
+                Node {
+                    width: px(picture),
+                    height: px(picture),
+                    border_radius: BorderRadius::MAX,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+            measured(gate, bar, WHOLE, Meter::Gate, Reading::Gate);
+        });
+}
+
+/// A gauge with its number on it.
+fn measured(
+    parent: &mut ChildSpawnerCommands,
+    size: Vec2,
+    colour: Color,
+    meter: Meter,
+    reading: Reading,
+) {
+    let bar = kit::gauge(parent, size, colour, (meter, Pickable::IGNORE));
+    parent.commands().entity(bar).with_children(|bar| {
+        middle(bar).with_child((
+            reading,
+            words("", size.y * 0.5, Color::WHITE),
+            kit::lifted(),
+        ));
+    });
+}
+
+/// His life with the lives he has left, and how near the next level is.
 fn vitals(parent: &mut ChildSpawnerCommands, wide: f32, high: f32) {
     parent
         .spawn((
@@ -602,8 +670,8 @@ fn vitals(parent: &mut ChildSpawnerCommands, wide: f32, high: f32) {
                         Life(life),
                         Icon("life".into()),
                         Node {
-                            width: px(high * 0.95),
-                            height: px(high * 0.95),
+                            width: px(high * 0.82),
+                            height: px(high * 0.82),
                             border_radius: BorderRadius::MAX,
                             ..default()
                         },
@@ -611,32 +679,36 @@ fn vitals(parent: &mut ChildSpawnerCommands, wide: f32, high: f32) {
                     ));
                 }
             });
-            let bar = kit::gauge(
+            measured(
                 column,
                 Vec2::new(wide, high),
                 Color::srgb(0.80, 0.24, 0.20),
-                (Meter::Health, Pickable::IGNORE),
+                Meter::Health,
+                Reading::Health,
             );
-            column.commands().entity(bar).with_children(|bar| {
-                middle(bar).with_child((
-                    Reading::Health,
-                    words("", high * 0.72, Color::WHITE),
-                    kit::lifted(),
-                ));
-            });
             kit::gauge(
                 column,
                 Vec2::new(wide, high * 0.5),
                 Color::srgb(0.50, 0.72, 0.93),
                 (Meter::Experience, Pickable::IGNORE),
             );
-            kit::gauge(
-                column,
-                Vec2::new(wide, high * 0.62),
-                Color::srgb(0.93, 0.66, 0.27),
-                (herald::GateLife, Pickable::IGNORE),
-            );
         });
+}
+
+/// All the skills he has, and the places that are left. The pictures give way before they would be
+/// wider than `most.x`; they are no larger than `most.y`.
+fn skills(parent: &mut ChildSpawnerCommands, places: usize, rows: usize, most: Vec2, gap: Vec2) {
+    let across = places.div_ceil(rows);
+    let size = (most.x / across as f32 - gap.x).min(most.y);
+    parent.spawn(kit::column(gap.y)).with_children(|lines| {
+        for first in (0..places).step_by(across) {
+            lines.spawn(kit::row(gap.x)).with_children(|line| {
+                for slot in first..(first + across).min(places) {
+                    skill(line, slot, size);
+                }
+            });
+        }
+    });
 }
 
 fn skill(parent: &mut ChildSpawnerCommands, slot: usize, size: f32) {
@@ -771,12 +843,8 @@ impl Purse {
             .spawn((
                 Frame::Plain,
                 Node {
-                    padding: UiRect {
-                        left: px(10),
-                        right: px(5),
-                        top: px(5),
-                        bottom: px(5),
-                    },
+                    // the price hangs from the tile
+                    padding: Frame::Plain.room(5.0, 5.0).with_bottom(px(16)),
                     ..kit::row(8.0)
                 },
             ))
@@ -895,8 +963,7 @@ fn stick_ring(parent: &mut ChildSpawnerCommands, place: Node, size: f32) {
     parent
         .spawn((
             Stick,
-            Frame::RoundBack,
-            ImageNode::default().with_color(Color::WHITE.with_alpha(0.55)),
+            Frame::Stick,
             Node {
                 width: px(size),
                 height: px(size),
@@ -907,7 +974,7 @@ fn stick_ring(parent: &mut ChildSpawnerCommands, place: Node, size: f32) {
         .with_children(|ring| {
             ring.spawn((
                 Knob,
-                Frame::Round,
+                Frame::Knob,
                 Node {
                     width: px(knob),
                     height: px(knob),
@@ -941,6 +1008,12 @@ fn swell(mut commands: Commands, numbers: Query<(Entity, &Reading), Added<Readin
     }
 }
 
+/// The gate in one piece, cracked, about to break, and while it is built again.
+const WHOLE: Color = Color::srgb(0.42, 0.66, 0.34);
+const CRACKED: Color = Color::srgb(0.90, 0.62, 0.20);
+const BREAKING: Color = Color::srgb(0.86, 0.22, 0.16);
+const RISING: Color = Color::srgb(0.55, 0.60, 0.68);
+
 fn meters(state: State, mut gauges: Query<(&Meter, &mut Gauge)>) {
     let (session, vitals) = (&state.session, &state.vitals);
     for (meter, mut gauge) in &mut gauges {
@@ -953,9 +1026,16 @@ fn meters(state: State, mut gauges: Query<(&Meter, &mut Gauge)>) {
             Meter::Health => 0.0,
             Meter::Experience if session.xp_next == u32::MAX => 1.0,
             Meter::Experience => session.xp as f32 / session.xp_next.max(1) as f32,
+            Meter::Gate => tell::gate_stands(session),
         };
         if gauge.value != value {
             gauge.value = value;
+        }
+        if *meter == Meter::Gate {
+            let colour = [WHOLE, CRACKED, BREAKING, RISING][gate_state(session)];
+            if gauge.colour != colour {
+                gauge.colour = colour;
+            }
         }
     }
 }
@@ -1115,7 +1195,9 @@ fn slots(
 fn offers(state: State, mut offers: Query<(&Offer, &mut Visibility)>) {
     for (offer, mut visibility) in &mut offers {
         let open = match offer {
-            Offer::Recruit => state.recruitment.fruit_count > 0,
+            Offer::Recruit => {
+                state.recruitment.fruit_count > 0 && state.fusion.somebody_left(state.hero.kind)
+            }
             Offer::Encounter => state.encounters.banked > 0 || state.encounters.pending(),
         };
         visibility.set_if_neq(if open {
@@ -1162,7 +1244,7 @@ fn stick(
         } else {
             Visibility::Hidden
         });
-        let colour = Color::WHITE.with_alpha(if joystick.active() { 0.85 } else { 0.4 });
+        let colour = Color::WHITE.with_alpha(if joystick.active() { 1.0 } else { 0.75 });
         if image.color != colour {
             image.color = colour;
         }

@@ -94,7 +94,7 @@ pub(crate) fn passive_effect(language: GameLanguage, kind: HeroKind) -> String {
             let healed = iron_berserker_kill_heal(100.0) * scale;
             (
                 format!("Every 8th kill heals {healed:.0}% of your life."),
-                format!("每击败 8 名敌人恢复 {healed:.0}% 最大生命。"),
+                format!("每击败 8 名敌人恢复 {healed:.0}% 生命。"),
             )
         }
         HeroKind::RiftDancer => {
@@ -180,7 +180,7 @@ pub(crate) fn ultimate_effect(language: GameLanguage, kind: HeroKind) -> &'stati
         ),
         HeroKind::StarWagerer => (
             "Fate helps where it hurts: it mends a weak gate, strikes a large horde, or brings gold, wood and skulls.",
-            "命运雪中送炭：城门危急时修复，敌群密集时轰击，否则带来金币、木材与击杀数。",
+            "命运雪中送炭：城门危急时修复，敌群密集时轰击，否则带来金币、木材与骷髅。",
         ),
         HeroKind::FrostOracle => (
             "Freezes the field, slows bosses, and bursts four times.",
@@ -200,7 +200,7 @@ pub(crate) fn ultimate_effect(language: GameLanguage, kind: HeroKind) -> &'stati
         ),
         HeroKind::SolarVanguard => (
             "Mends gate and commander, then burns the road five times.",
-            "治疗城门与指挥官，随后灼烧道路 5 次。",
+            "修复城门，治疗指挥官，随后灼烧道路 5 次。",
         ),
         HeroKind::VoidReaper => (
             "An event horizon slows everyone and reaps five times at its heart.",

@@ -1,6 +1,5 @@
 //! The whole game without a window, for tests that need everything at once.
 use bevy::{
-    camera::RenderTargetInfo,
     input::{
         ButtonState,
         keyboard::{Key, KeyboardInput},
@@ -78,7 +77,8 @@ pub fn whole_game_with(window: Vec2, more: impl FnOnce(&mut App)) -> App {
     loop {
         app.update();
         let gate = app.world().resource::<super::AssetReadiness>();
-        if gate.ready {
+        // the numbers of the gates come by themselves
+        if gate.ready && app.world().contains_resource::<super::ChapterCatalog>() {
             break;
         }
         assert!(
@@ -90,9 +90,6 @@ pub fn whole_game_with(window: Vec2, more: impl FnOnce(&mut App)) -> App {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    // nothing a test does is saved
-    app.insert_resource(super::CampaignProgress::default());
-    app.insert_resource(super::CampaignReward::default());
     app
 }
 
@@ -113,7 +110,7 @@ pub fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
 }
 
 /// A key goes down and up again.
-fn press(app: &mut App, key_code: KeyCode) {
+pub fn press(app: &mut App, key_code: KeyCode) {
     for state in [ButtonState::Pressed, ButtonState::Released] {
         key(app, key_code, state);
         app.update();
@@ -123,15 +120,12 @@ fn press(app: &mut App, key_code: KeyCode) {
 /// Gives the window another size. Without the renderer nobody else tells the cameras.
 pub fn resize(app: &mut App, window: Vec2) {
     let world = app.world_mut();
-    let size = window.as_uvec2();
+    let (resolution, target) = super::kit::bench::screen(window);
     for mut window in world.query::<&mut Window>().iter_mut(world) {
-        window.resolution = WindowResolution::new(size.x, size.y);
+        window.resolution = resolution.clone();
     }
     for mut camera in world.query::<&mut Camera>().iter_mut(world) {
-        camera.computed.target_info = Some(RenderTargetInfo {
-            physical_size: size,
-            scale_factor: 1.0,
-        });
+        camera.computed.target_info = Some(target.clone());
     }
 }
 
@@ -175,16 +169,17 @@ mod screens {
     use super::*;
     use crate::game::{
         BondCardId, BondId, ControlScheme, DraftChoice, DraftKind, DraftState, EncounterId,
-        EncounterState, GameLanguage, GameSession, PlayerBuild, RecruitmentProgress, SkillEconomy,
-        SkillId, SpawnDirector, UrEvolutionPath,
-        kit::{Shape, bench},
+        EncounterState, GameLanguage, GameSession, HeroKind, PlayerBuild, RecruitmentProgress,
+        SkillEconomy, SkillId, SpawnDirector, UrEvolutionPath,
+        kit::{Icon, Shape, bench},
         market::test_stock,
         progression::BondEconomy,
     };
 
-    /// The screen called `named` fits into every window in both languages, and so does every
-    /// explanation on it.
-    fn fits(app: &mut App, named: &str) {
+    /// What keeps the screen called `named`, and the explanations on it, from fitting into every
+    /// window in both languages.
+    fn unfit(app: &mut App, named: &str) -> Vec<String> {
+        let mut faults = Vec::new();
         for window in bench::WINDOWS {
             resize(app, window);
             let wide = Shape::of(window) == Shape::Wide;
@@ -197,15 +192,16 @@ mod screens {
                 });
             for language in GameLanguage::ALL {
                 app.insert_resource(language);
-                bench::check(app, named);
+                faults.extend(bench::check(app, named));
                 if wide {
-                    bench::point_at_everything(app, named);
+                    faults.extend(bench::point_at_everything(app, named));
                 }
             }
         }
         resize(app, bench::WINDOWS[0]);
         app.insert_resource(ControlScheme::Keyboard);
         bench::settle(app);
+        faults
     }
 
     /// Late in a battle that goes well; nobody comes up the road.
@@ -238,23 +234,71 @@ mod screens {
     #[test]
     fn the_hud_fits() {
         let mut app = late();
-        fits(&mut app, "HUD");
+        bench::none(unfit(&mut app, "HUD"));
+    }
+
+    /// He may own more skills than he can learn, and the gate may lie in ruins.
+    #[test]
+    fn all_his_skills_and_the_gate_are_on_the_screen() {
+        let mut app = late();
+        let faults = everywhere(&mut app, |app, _| {
+            let mut faults = Vec::new();
+            for owned in [6, 8, 9, 14, 20] {
+                let world = app.world_mut();
+                let mut build = world.resource_mut::<PlayerBuild>();
+                build.skills.fill(0);
+                build.skills[..owned].fill(3);
+                let mut session = world.resource_mut::<GameSession>();
+                (session.core_hp, session.gate_revive_remaining) = (0.0, 0.0);
+                for _ in 0..5 {
+                    app.update();
+                }
+                let world = app.world_mut();
+                let shown: Vec<_> = world
+                    .query::<(&Icon, &InheritedVisibility)>()
+                    .iter(world)
+                    .filter(|(_, seen)| seen.get())
+                    .map(|(icon, _)| icon.0.clone())
+                    .collect();
+                for skill in (0..owned).map(|id| SkillId(id as u8)) {
+                    let id = skill.definition().id;
+                    if !shown.iter().any(|icon| icon == id) {
+                        faults.push(format!("{owned} skills: {id} cannot be seen"));
+                    }
+                }
+                if !bench::shows(app, "Gate") {
+                    faults.push("the gate cannot be seen".into());
+                }
+                let more = bench::faults(app).into_iter();
+                faults.extend(more.map(|fault| format!("{owned} skills: {fault}")));
+            }
+            faults
+        });
+        bench::none(faults);
     }
 
     #[test]
     fn drafts_fit_and_wait_for_later() {
         let mut app = late();
+        let mut faults = Vec::new();
         for (key, button) in [
             (KeyCode::KeyG, "Learn a skill"),
             (KeyCode::KeyF, "Draw a bond"),
         ] {
             press(&mut app, key);
-            fits(&mut app, "Draft");
+            let side = "Tower trial";
+            assert!(!bench::shows(&mut app, side), "{button} needs its place");
+            faults.extend(unfit(&mut app, "Draft"));
             click(&mut app, "Later");
             app.update();
             assert!(!bench::shows(&mut app, "Draft"), "{button}");
+            assert!(bench::shows(&mut app, side));
         }
+        bench::none(faults);
     }
+
+    /// So many skills are seen at once when one of them has to go; more of them can be scrolled.
+    const SEEN: usize = 14;
 
     /// Everything a hand can hold, as many as lie side by side, and the rank its skills have already.
     fn hands() -> Vec<(DraftKind, u8, Vec<DraftChoice>)> {
@@ -267,10 +311,6 @@ mod screens {
             for rank in [0, 1, 4] {
                 hands.push((DraftKind::Skill, rank, hand(&DraftChoice::Skill)));
             }
-            // the skill with the longest name goes
-            let old = SkillId(6);
-            let ousted = hand(&|new| DraftChoice::ReplaceSkill { old, new });
-            hands.push((DraftKind::Skill, 0, ousted));
             let grown = hand(&|skill| DraftChoice::Evolution { skill, tier: 2 });
             hands.push((DraftKind::Skill, 5, grown));
         }
@@ -283,8 +323,21 @@ mod screens {
             hands.push((DraftKind::Bond, 1, hand));
         }
         for seven in BondId::ALL.chunks(7) {
-            let hand = seven.iter().map(|family| DraftChoice::ReplaceBond(*family));
-            hands.push((DraftKind::BondReplacement, 1, hand.collect()));
+            let new = BondCardId::ALL[0];
+            let hand = seven
+                .iter()
+                .map(|old| DraftChoice::ReplaceBond { old: *old, new });
+            hands.push((DraftKind::Bond, 1, hand.collect()));
+        }
+        // a bar has room for six skills, and for one more with every commander
+        for owned in [6, 7, 8, SEEN, 6 + HeroKind::COUNT - 1] {
+            for some in skills.chunks(owned) {
+                let new = SkillId(6);
+                let hand = some
+                    .iter()
+                    .map(|old| DraftChoice::ReplaceSkill { old: *old, new });
+                hands.push((DraftKind::Skill, 3, hand.collect()));
+            }
         }
         for three in EncounterId::ALL.chunks(3) {
             let hand = three.iter().map(|event| DraftChoice::Encounter(*event));
@@ -304,26 +357,55 @@ mod screens {
                 let mut build = world.resource_mut::<PlayerBuild>();
                 build.skills.fill(0);
                 for choice in &choices {
-                    if let DraftChoice::Skill(skill) | DraftChoice::Evolution { skill, .. } = choice
+                    if let DraftChoice::Skill(skill)
+                    | DraftChoice::Evolution { skill, .. }
+                    | DraftChoice::ReplaceSkill { old: skill, .. } = choice
                     {
                         build.skills[usize::from(skill.0)] = rank;
                     }
                 }
                 let mut draft = world.resource_mut::<DraftState>();
                 draft.kind = Some(kind);
+                draft.before = match choices[0] {
+                    DraftChoice::ReplaceSkill { new, .. } => vec![DraftChoice::Skill(new)],
+                    DraftChoice::ReplaceBond { new, .. } => vec![DraftChoice::Bond(new)],
+                    _ => Vec::new(),
+                };
+                let count = choices.len();
                 draft.choices = choices;
-                draft.pending_bond_replacement =
-                    (kind == DraftKind::BondReplacement).then_some(BondCardId::ALL[0]);
                 // the cards are laid out again
                 app.insert_resource(language);
                 for _ in 0..3 {
                     app.update();
                 }
                 faults.extend(bench::faults(app));
+                let seen = (1..=count).filter(|card| whole(app, &format!("Card {card}")));
+                let seen = seen.count();
+                if seen < count.min(SEEN) {
+                    faults.push(format!("{seen} of {count} cards are seen"));
+                }
             }
             faults
         });
-        assert!(faults.is_empty(), "{}", faults.join("\n"));
+        bench::none(faults);
+    }
+
+    /// It lies in the window with all its sides.
+    fn whole(app: &mut App, named: &str) -> bool {
+        let world = app.world_mut();
+        let window = world.query::<&Window>().single(world).unwrap();
+        let window = window.physical_size().as_vec2();
+        world
+            .query::<(&Name, &ComputedNode, &UiGlobalTransform)>()
+            .iter(world)
+            .filter(|(name, ..)| name.as_str() == named)
+            .any(|(_, node, at)| {
+                let (from, to) = (
+                    at.translation - node.size / 2.0,
+                    at.translation + node.size / 2.0,
+                );
+                from.min_element() >= 0.0 && to.x <= window.x && to.y <= window.y
+            })
     }
 
     #[test]
@@ -343,22 +425,21 @@ mod screens {
             }
             faults
         });
-        assert!(faults.is_empty(), "{}", faults.join("\n"));
+        bench::none(faults);
     }
 
-    /// What `look` complains about on a monitor and on the smallest phones, in both languages.
+    /// What `look` complains about in every window and in both languages.
     fn everywhere(
         app: &mut App,
         mut look: impl FnMut(&mut App, GameLanguage) -> Vec<String>,
     ) -> Vec<String> {
-        let mut faults = std::collections::BTreeSet::new();
-        for (window, scheme) in [
-            (bench::WINDOWS[0], ControlScheme::Keyboard),
-            (bench::WINDOWS[3], ControlScheme::Touch),
-            (bench::WINDOWS[5], ControlScheme::Touch),
-        ] {
+        let mut faults = Vec::new();
+        for window in bench::WINDOWS {
             resize(app, window);
-            app.insert_resource(scheme);
+            app.insert_resource(match Shape::of(window) {
+                Shape::Wide => ControlScheme::Keyboard,
+                Shape::Low | Shape::Tall => ControlScheme::Touch,
+            });
             for language in GameLanguage::ALL {
                 app.insert_resource(language);
                 bench::settle(app);
@@ -366,12 +447,58 @@ mod screens {
                     .extend((look(app, language).iter()).map(|fault| format!("{window} {fault}")));
             }
         }
-        faults.into_iter().collect()
+        faults
+    }
+
+    /// Cards and commanders have no way back into the battle, but the pause page has one out of it.
+    #[test]
+    fn cards_and_commanders_can_be_paused() {
+        let mut app = late();
+        let paused = |app: &App| app.world().resource::<GameSession>().paused;
+        press(&mut app, KeyCode::KeyG);
+        for (window, button) in [
+            (bench::WINDOWS[0], "Battle pause"),
+            (bench::WINDOWS[3], "Settings open"),
+            (bench::WINDOWS[5], "Settings open"),
+        ] {
+            resize(&mut app, window);
+            bench::settle(&mut app);
+            for by_key in [true, false] {
+                if by_key {
+                    press(&mut app, KeyCode::Escape);
+                } else {
+                    click(&mut app, button);
+                }
+                app.update();
+                assert!(bench::shows(&mut app, "Settings"), "{window} {by_key}");
+                press(&mut app, KeyCode::Escape);
+                app.update();
+                assert!(!bench::shows(&mut app, "Settings"));
+                assert!(bench::shows(&mut app, "Draft") && paused(&app));
+            }
+        }
+        resize(&mut app, bench::WINDOWS[0]);
+        bench::settle(&mut app);
+        click(&mut app, "Later");
+        app.update();
+        press(&mut app, KeyCode::KeyV);
+        app.update();
+        assert!(bench::shows(&mut app, "Commander recruitment"));
+        press(&mut app, KeyCode::Escape);
+        app.update();
+        assert!(bench::shows(&mut app, "Settings"));
+        press(&mut app, KeyCode::Escape);
+        app.update();
+        assert!(bench::shows(&mut app, "Commander recruitment") && paused(&app));
+        press(&mut app, KeyCode::KeyV);
+        app.update();
+        assert!(!bench::shows(&mut app, "Commander recruitment") && !paused(&app));
     }
 
     #[test]
     fn pages_fit_and_close_with_the_key_that_opened_them() {
         let mut app = late();
+        let mut faults = Vec::new();
         for (key, page) in [
             (KeyCode::KeyB, "Market"),
             (KeyCode::KeyC, "Commander"),
@@ -380,10 +507,11 @@ mod screens {
             (KeyCode::KeyP, "Settings"),
         ] {
             press(&mut app, key);
-            fits(&mut app, page);
+            faults.extend(unfit(&mut app, page));
             press(&mut app, key);
             app.update();
             assert!(!bench::shows(&mut app, page), "{page}");
         }
+        bench::none(faults);
     }
 }

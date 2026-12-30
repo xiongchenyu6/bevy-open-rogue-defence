@@ -68,7 +68,7 @@ fn set_up_plate(mut commands: Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 left: px(12),
-                padding: UiRect::axes(px(13), px(7)),
+                padding: Frame::Tooltip.room(8.0, 4.0),
                 ..default()
             },
             Visibility::Hidden,

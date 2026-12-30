@@ -37,13 +37,13 @@
       <div class="panel">
         <h1>Rogue Commander</h1>
         <p id="subtitle"></p>
-        <button id="start" type="button"></button>
+        <button id="start" type="button"><span id="start-label"></span><small id="start-battle" hidden></small></button>
+        <button id="start-road" type="button" hidden></button>
         <div class="progress" aria-hidden="true"><span id="progress-fill"></span></div>
         <p id="status" role="status"></p>
         <section id="cache-card" aria-live="polite">
           <p id="cache-status"></p>
-          <progress id="cache-progress" hidden max="1" value="0"></progress>
-          <div id="cache-actions"><button id="cache-update" type="button" hidden></button><button id="cache-later" type="button" hidden></button></div>
+          <button id="cache-update" type="button" hidden></button>
         </section>
         <section id="install-card" hidden>
           <p id="install-summary"></p>
@@ -65,10 +65,13 @@
     </dialog>
     <script type="module">
       import { setInstallLanguage } from "./pwa.js";
-      import { setCacheLanguage, prepareGameCache, markGameStarted, consumeCacheResume } from "./game-cache.js";
+      import { setCacheLanguage, setDownloadMeter, prepareGameCache, markGameStarted, consumeCacheResume } from "./game-cache.js";
       const loading = document.querySelector("#loading");
       const progress = document.querySelector("#progress-fill");
       const start = document.querySelector("#start");
+      const startLabel = document.querySelector("#start-label");
+      const startBattle = document.querySelector("#start-battle");
+      const startRoad = document.querySelector("#start-road");
       const status = document.querySelector("#status");
       const subtitle = document.querySelector("#subtitle");
       const languageSwitch = document.querySelector("#language-switch");
@@ -83,15 +86,17 @@
           subtitle: "Six gates on one long road. Hold them.",
           idle: "",
           start: "Play",
+          goOn: "Continue",
+          road: "To the other gates",
           loading: "Loading",
           download: (received, total) => `Loading ${received} of ${total} MB`,
-          downloadUnknown: (received) => `Loading ${received} MB`,
           opening: "Opening the gate",
           ready: "The gate is open",
           loadError: "The game could not be loaded. Check the connection or update the browser, then try again.",
           retry: "Try again",
           lost: "The picture is gone",
-          lostCopy: "The browser has taken it away, as it does with pages that wait in the background. Open the game again: the gates you have won are kept, this battle starts over.",
+          lostCopy: "The browser has taken it away, as it does with pages that wait in the background. Open the game again: the gates you have won are kept.",
+          lostBattle: "The browser has taken it away, as it does with pages that wait in the background. Open the game again: the battle goes on at the start of this wave.",
           lostAgain: "Open again",
         },
         "zh-CN": {
@@ -100,15 +105,17 @@
           subtitle: "一条漫长大道，六座城关。守住它们。",
           idle: "",
           start: "开始游戏",
+          goOn: "继续",
+          road: "前往其他城关",
           loading: "加载中",
           download: (received, total) => `正在加载 ${received} / ${total} MB`,
-          downloadUnknown: (received) => `正在加载 ${received} MB`,
           opening: "正在开启城门",
           ready: "城门已开",
           loadError: "游戏加载失败。请检查网络或更新浏览器后重试。",
           retry: "重试",
           lost: "画面中断了",
-          lostCopy: "浏览器收回了画面，页面在后台放久了就会这样。重新打开就能接着玩：守住的城关都记着，这一战要重新打。",
+          lostCopy: "浏览器收回了画面，页面在后台放久了就会这样。重新打开就能接着玩：守住的城关都记着。",
+          lostBattle: "浏览器收回了画面，页面在后台放久了就会这样。重新打开就能接着玩：战斗从这一波开始时继续。",
           lostAgain: "重新打开",
         },
       };
@@ -155,9 +162,19 @@
         return typeof value === "function" ? value(...args) : value;
       }
 
+      // The battle that was broken off. The second line of what the game has written down tells of it in every language.
+      function waitingBattle() {
+        try {
+          return JSON.parse(localStorage.getItem("rogue_commander_run_v1").split("\n")[1]).told;
+        } catch (_) {
+          return null;
+        }
+      }
+      const battle = waitingBattle();
+
       let statusKey = "idle";
       let statusArgs = [];
-      let startKey = "start";
+      let startKey = battle ? "goOn" : "start";
       function setStatus(key, ...args) {
         statusKey = key;
         statusArgs = args;
@@ -165,7 +182,11 @@
       }
       function setStartLabel(key) {
         startKey = key;
-        start.textContent = copy(key);
+        startLabel.textContent = copy(key);
+        startBattle.hidden = !battle;
+        startBattle.textContent = battle?.[currentLanguage] ?? "";
+        startRoad.hidden = !battle || start.disabled;
+        startRoad.textContent = copy("road");
       }
 
       function setLanguage(value, { persist = false, updateUrl = true } = {}) {
@@ -179,7 +200,7 @@
         setStatus(statusKey, ...statusArgs);
         setStartLabel(startKey);
         document.querySelector("#lost-title").textContent = copy("lost");
-        document.querySelector("#lost-copy").textContent = copy("lostCopy");
+        document.querySelector("#lost-copy").textContent = copy(waitingBattle() ? "lostBattle" : "lostCopy");
         document.querySelector("#lost-again").textContent = copy("lostAgain");
         for (const button of languageButtons) {
           button.setAttribute(
@@ -209,54 +230,7 @@
       // Called by the running game settings; preserve the current run and canvas.
       window.rogueCommanderLanguage = (value) => setLanguage(value);
 
-      function normalizeRunSeed(value) {
-        const raw = value?.trim() ?? "";
-        if (!/^(?:0[xX][0-9a-fA-F]+|[0-9]+)$/.test(raw)) return null;
-        try {
-          const parsed = BigInt(raw);
-          if (parsed < 0n || parsed > 0xffffffffffffffffn) return null;
-          return `0x${parsed.toString(16).padStart(16, "0")}`;
-        } catch {
-          return null;
-        }
-      }
-
-      function ensureRunSeedInUrl() {
-        try {
-          const url = new URL(window.location.href);
-          const supplied = normalizeRunSeed(url.searchParams.get("seed"));
-          if (supplied) {
-            url.searchParams.set("seed", supplied);
-            history.replaceState(history.state, "", url);
-            return;
-          }
-
-          let seed;
-          if (globalThis.crypto?.getRandomValues) {
-            const words = new Uint32Array(2);
-            do {
-              globalThis.crypto.getRandomValues(words);
-            } while (words[0] === 0 && words[1] === 0);
-            seed = `0x${words[0].toString(16).padStart(8, "0")}${words[1]
-              .toString(16)
-              .padStart(8, "0")}`;
-          } else {
-            const fallback =
-              (BigInt(Date.now()) << 20n) ^
-              BigInt(Math.floor(Math.random() * 0x100000000));
-            seed = `0x${BigInt.asUintN(64, fallback)
-              .toString(16)
-              .padStart(16, "0")}`;
-          }
-          url.searchParams.set("seed", seed);
-          history.replaceState(history.state, "", url);
-        } catch (error) {
-          console.warn("Run seed URL setup failed; using engine entropy.", error);
-        }
-      }
-
       setLanguage(resolveInitialLanguage());
-      ensureRunSeedInUrl();
 
       for (const button of languageButtons) {
         button.addEventListener("click", () => {
@@ -286,30 +260,43 @@
         }
       }
 
-      async function downloadCompressedWasm() {
+      // One bar from the click to the first picture: what is downloaded, the engine unpacked, the engine begun.
+      let reached = 0;
+      function advance(share) {
+        reached = Math.max(reached, share);
+        progress.style.width = `${(reached * 100).toFixed(1)}%`;
+      }
+      function rewind() {
+        reached = 0;
+        progress.style.width = "0";
+      }
+      const megabytes = (bytes) => (bytes / 1048576).toFixed(1);
+      setDownloadMeter((received, total) => {
+        if (total) {
+          advance((received / total) * 0.88);
+          setStatus("download", megabytes(received), megabytes(total));
+        } else {
+          rewind();
+          setStatus("idle");
+        }
+      });
+
+      // It comes from the network only where nothing can be saved, and only then is there something to count.
+      async function unpackEngine(saved) {
         if (typeof DecompressionStream !== "function") return undefined;
 
         const response = await fetch("./rogue_commander_bg.wasm.gz");
         if (!response.ok || !response.body) return undefined;
 
         const total = Number(response.headers.get("content-length") || 0);
+        const from = reached;
         let received = 0;
         const meter = new TransformStream({
           transform(chunk, controller) {
             received += chunk.byteLength;
             if (total) {
-              const percent = Math.min(92, 8 + (received / total) * 84);
-              progress.style.width = `${percent}%`;
-              setStatus(
-                "download",
-                (received / 1048576).toFixed(1),
-                (total / 1048576).toFixed(1),
-              );
-            } else {
-              setStatus(
-                "downloadUnknown",
-                (received / 1048576).toFixed(1),
-              );
+              advance(from + (received / total) * (0.95 - from));
+              if (!saved) setStatus("download", megabytes(received), megabytes(total));
             }
             controller.enqueue(chunk);
           },
@@ -334,53 +321,62 @@
         if (Math.abs(ratio - devicePixelRatio) > 0.1) delete ResizeObserverEntry.prototype[answer];
       }
 
-      start.addEventListener("click", async () => {
+      function begun() {
+        markGameStarted();
+        loading.classList.add("hidden");
+        // A seed in the address deals one expedition; after a reload the cards are dealt anew.
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("seed")) {
+          url.searchParams.delete("seed");
+          history.replaceState(history.state, "", url);
+        }
+      }
+
+      async function open(goesOn) {
+        // the engine reads it when it begins
+        window.rogueContinue = goesOn;
         start.disabled = true;
         setStartLabel("loading");
         setStatus("opening");
-        progress.style.width = "8%";
+        rewind();
         void fillTheScreen();
 
         try {
-          if (await prepareGameCache() === 'update-available') {
-            setStatus("idle"); progress.style.width = "0";
-            start.disabled = false; setStartLabel("start");
-            return;
-          }
-          const { default: init } = await import("./rogue_commander.js");
-          const wasm = await downloadCompressedWasm();
+          const saved = await prepareGameCache();
           setStatus("opening");
-          progress.style.width = "96%";
+          const { default: init } = await import("./rogue_commander.js");
+          const wasm = await unpackEngine(saved);
+          setStatus("opening");
+          advance(0.96);
           await checkDevicePixels();
           await init(wasm ? { module_or_path: wasm } : undefined);
           setStatus("ready");
-          progress.style.width = "100%";
+          advance(1);
           document.querySelector("#bevy-canvas")?.focus();
           void keepScreenAwake();
-          window.setTimeout(() => {
-            markGameStarted();
-            loading.classList.add("hidden");
-          }, 250);
+          window.setTimeout(begun, 250);
         } catch (error) {
           console.error(error);
           const message = String(error);
           if (message.includes("Using exceptions for control flow")) {
-            markGameStarted();
-            loading.classList.add("hidden");
+            begun();
           } else {
             setStatus("loadError");
-            progress.style.width = "0";
+            rewind();
             start.disabled = false;
             setStartLabel("retry");
           }
         }
-      });
+      }
+      start.addEventListener("click", () => open(battle !== null));
+      startRoad.addEventListener("click", () => open(false));
 
       // Now and then a browser takes the graphics away from a page, above all from one that waited in the background of
       // a phone. The game cannot draw after that.
       const lost = document.querySelector("#lost");
       document.querySelector("#bevy-canvas").addEventListener("webglcontextlost", (event) => {
         event.target.style.visibility = "hidden";
+        setLanguage(currentLanguage);
         lost.showModal();
       });
       lost.addEventListener("cancel", (event) => event.preventDefault());

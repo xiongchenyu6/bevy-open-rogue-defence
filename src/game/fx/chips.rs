@@ -1,10 +1,11 @@
-//! Small solid things: stones out of the wall, splinters of ice, coins, arrows. One mesh holds
-//! a stock of each; a record in the sheet says where each of them is.
+//! Small solid things: stones out of the wall, splinters of ice, coins, arrows, swords; and waves and
+//! whirlwinds. One mesh holds a stock of each; a record in the sheet says where each of them is.
 use super::TEXELS;
+use crate::game::stage::LOOK;
 use bevy::{
     mesh::PrimitiveTopology, prelude::*, render::render_resource::AsBindGroup, shader::ShaderRef,
 };
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Solid {
@@ -13,16 +14,45 @@ pub enum Solid {
     Coin,
     /// Points along +z.
     Arrow,
+    /// Sword with a guard and a grip; points along +z.
+    Blade,
+    /// Flat sickle that flies along +z with its bulge ahead.
+    Sickle,
+    /// A wave that rolls towards +x. Its size is how far it reaches, how high and how wide it is.
+    Breaker,
+    /// The same as a ring that runs outwards: how broad it is, how high, and its radius.
+    Swell,
+    /// A whirlwind: its radius at the top, its height, and how far it bends.
+    Funnel,
+}
+
+impl Solid {
+    /// How the shader paints it, and whether it also gives it its form.
+    const fn paint(self) -> f32 {
+        match self {
+            Self::Stone | Self::Coin | Self::Arrow | Self::Sickle => 0.0,
+            Self::Breaker => 1.0,
+            Self::Swell => 2.0,
+            Self::Funnel => 3.0,
+            Self::Blade => 4.0,
+            Self::Shard => 5.0,
+        }
+    }
 }
 
 /// How many of each kind there can be at once.
-const STOCK: [(Solid, usize); 4] = [
-    (Solid::Stone, 256),
-    (Solid::Shard, 96),
-    (Solid::Coin, 96),
+const STOCK: [(Solid, usize); 9] = [
+    (Solid::Stone, 240),
+    (Solid::Shard, 312),
+    (Solid::Coin, 80),
     (Solid::Arrow, 64),
+    (Solid::Blade, 24),
+    (Solid::Sickle, 24),
+    (Solid::Breaker, 6),
+    (Solid::Swell, 10),
+    (Solid::Funnel, 8),
 ];
-pub const SLOTS: usize = 512;
+pub const SLOTS: usize = 768;
 /// Records are kept a little longer than there are bodies for them.
 pub const MOST: usize = 600;
 
@@ -39,6 +69,10 @@ pub struct Chip {
     /// How much of its colour it gives off by itself; above 1 only its cracks do, like embers.
     pub glow: f32,
     pub going: Vec3,
+    /// What is added to its size in a second.
+    pub grows: Vec3,
+    /// It shoots up to its size in this many seconds.
+    pub rises: f32,
     /// Axis times radians per second.
     pub spin: Vec3,
     pub weight: f32,
@@ -65,6 +99,8 @@ impl Chip {
             colour: Vec3::ONE,
             glow: 0.0,
             going: Vec3::ZERO,
+            grows: Vec3::ZERO,
+            rises: 0.0,
             spin: Vec3::ZERO,
             weight: 16.0,
             bounce: 0.35,
@@ -78,6 +114,16 @@ impl Chip {
     /// Points where it flies.
     pub fn flying(mut self, along: Vec3) -> Self {
         self.turn = Quat::from_rotation_arc(Vec3::Z, along.normalize_or(Vec3::Z));
+        self.weight = 0.0;
+        self
+    }
+
+    /// Points where it flies, with its flat side to the viewer.
+    pub fn shown(mut self, along: Vec3) -> Self {
+        let along = along.normalize_or(Vec3::Z);
+        let up = LOOK.reject_from_normalized(along) * -1.0;
+        let up = up.normalize_or(along.any_orthonormal_vector());
+        self.turn = Quat::from_mat3(&Mat3::from_cols(up.cross(along), up, along));
         self.weight = 0.0;
         self
     }
@@ -98,6 +144,7 @@ impl Chip {
         }
         self.going.y -= self.weight * dt;
         self.at += self.going * dt;
+        self.size += self.grows * dt;
         self.turn = Quat::from_scaled_axis(self.spin * dt) * self.turn;
         let floor = self.size.min_element() * 0.5;
         // beside the road it falls into the valley
@@ -121,10 +168,22 @@ impl Chip {
             ((self.life - self.age) / (self.life * 0.25)).clamp(0.0, 1.0)
         };
         let seen = f32::from(self.wait <= 0.0);
+        let grown = if self.rises > 0.0 {
+            (self.age / self.rises).min(1.0)
+        } else {
+            1.0
+        };
+        // a wave sinks where it is, everything else shrinks away
+        let size = if self.kind == Solid::Swell {
+            self.size * Vec3::new(1.0, left, 1.0)
+        } else {
+            self.size * left * grown
+        };
         texels[0] = self.at.extend(seen);
         texels[1] = Vec4::from(self.turn);
-        texels[2] = (self.size * left).extend(self.glow);
-        texels[3] = self.colour.extend(0.0);
+        texels[2] = size.extend(self.glow);
+        texels[3] = self.colour.extend(self.kind.paint());
+        texels[4] = Vec4::X * (self.age / self.life).min(1.0);
     }
 }
 
@@ -185,6 +244,27 @@ type Face = [Vec3; 3];
 
 fn quad(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> [Face; 2] {
     [[a, b, c], [a, c, d]]
+}
+
+/// A box from one corner to the other.
+fn block(low: Vec3, high: Vec3) -> Vec<Face> {
+    let middle = (low + high) * 0.5;
+    let half = (high - low) * 0.5;
+    [Vec3::X, Vec3::Y, Vec3::Z]
+        .into_iter()
+        .flat_map(|out| [out, -out])
+        .flat_map(|out| {
+            let side = Vec3::new(out.y, out.z, out.x);
+            let up = out.cross(side);
+            let corner = |x: f32, y: f32| middle + (out + side * x + up * y) * half;
+            quad(
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+            )
+        })
+        .collect()
 }
 
 /// A bar between two square ends along z.
@@ -304,6 +384,84 @@ fn body(kind: Solid) -> Vec<Face> {
             }
             faces
         }
+        Solid::Blade => {
+            // four faces with a ridge on both sides, and a point
+            let ring = |z: f32, wide: f32| {
+                [
+                    Vec3::new(wide, 0.0, z),
+                    Vec3::new(0.0, 0.016, z),
+                    Vec3::new(-wide, 0.0, z),
+                    Vec3::new(0.0, -0.016, z),
+                ]
+            };
+            let (root, end, tip) = (ring(-0.24, 0.056), ring(0.36, 0.046), Vec3::Z * 0.5);
+            let mut faces: Vec<Face> = (0..4)
+                .flat_map(|i| {
+                    let k = (i + 1) % 4;
+                    let mut side = quad(root[i], root[k], end[k], end[i]).to_vec();
+                    side.push([end[i], end[k], tip]);
+                    side
+                })
+                .collect();
+            faces.extend(block(
+                Vec3::new(-0.14, -0.026, -0.28),
+                Vec3::new(0.14, 0.026, -0.235),
+            ));
+            faces.extend(bar([-0.45, -0.28], [0.020, 0.020]));
+            faces.extend(bar([-0.50, -0.45], [0.036, 0.036]));
+            faces
+        }
+        Solid::Sickle => {
+            const STEPS: usize = 10;
+            // outer edge, ridge and inner edge meet in the two points
+            let at = |i: usize, deep: f32, high: f32| {
+                let turn = (i as f32 / STEPS as f32 - 0.5) * PI;
+                Vec3::new(
+                    turn.sin() * 0.5,
+                    high * turn.cos(),
+                    turn.cos() * 0.5 * deep - 0.2,
+                )
+            };
+            (0..STEPS)
+                .flat_map(|i| {
+                    let [a, b] = [i, i + 1].map(|i| [at(i, 1.0, 0.0), at(i, 0.45, 0.0)]);
+                    [0.055, -0.055].into_iter().flat_map(move |high| {
+                        let (c, d) = (at(i, 0.78, high), at(i + 1, 0.78, high));
+                        let mut faces = quad(a[0], b[0], d, c).to_vec();
+                        faces.extend(quad(c, d, b[1], a[1]));
+                        if high < 0.0 {
+                            for face in &mut faces {
+                                face.swap(1, 2);
+                            }
+                        }
+                        faces
+                    })
+                })
+                // in the points two corners fall together
+                .filter(|[a, b, c]| (b - a).cross(c - a).length() > 1e-6)
+                .collect()
+        }
+        // a cloth whose corners say which part of the body they are: x from the back of a wave to its
+        // foot or from the foot of a whirlwind to its top, z along the crest or around. The shader
+        // gives it its form.
+        Solid::Breaker | Solid::Swell | Solid::Funnel => {
+            const ROUND: usize = 22;
+            const LONG: usize = 30;
+            let point = |i: usize, k: usize| {
+                Vec3::new(i as f32 / ROUND as f32, 0.0, k as f32 / LONG as f32 - 0.5)
+            };
+            (0..ROUND)
+                .flat_map(|i| (0..LONG).map(move |k| (i, k)))
+                .flat_map(|(i, k)| {
+                    quad(
+                        point(i, k),
+                        point(i, k + 1),
+                        point(i + 1, k + 1),
+                        point(i + 1, k),
+                    )
+                })
+                .collect()
+        }
     }
 }
 
@@ -340,13 +498,24 @@ mod tests {
     #[test]
     fn bodies_face_outwards() {
         for (kind, _) in STOCK {
+            // a cloth has no form before the shader gives it one, and feathers have both sides
+            if matches!(
+                kind,
+                Solid::Breaker | Solid::Swell | Solid::Funnel | Solid::Arrow
+            ) {
+                continue;
+            }
             for face in body(kind) {
                 let middle = (face[0] + face[1] + face[2]) / 3.0;
                 let normal = (face[1] - face[0]).cross(face[2] - face[0]);
-                // feathers are flat and have both sides
-                if kind != Solid::Arrow {
-                    assert!(normal.dot(middle) > 0.0, "{kind:?} {face:?}");
-                }
+                // a sickle and a sword are not round: what is above looks up, what is below down
+                let out = match kind {
+                    Solid::Sickle => Vec3::Y * middle.y,
+                    Solid::Blade if middle.z > -0.23 => middle.with_z(0.0),
+                    Solid::Blade => continue,
+                    _ => middle,
+                };
+                assert!(normal.dot(out) > 0.0, "{kind:?} {face:?}");
             }
         }
     }

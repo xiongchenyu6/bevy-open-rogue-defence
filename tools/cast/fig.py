@@ -1,7 +1,7 @@
 """Figure files of the game: one binary with mesh, skeleton and clips, one webp skin (see src/game/figures/file.rs for the reader).
 
 fig.py clips <library.glb>[,<another.glb>] <out.fig> name[*2][+name..][=as][:loop][@contact]...   shared clips; a + joins two, *2 makes the movement twice as large; contact is the moment of the blow in seconds, @auto finds the fastest moment of a hand
-fig.py figure <name> <body.glb> <outdir> [--skin body.webp] [--size 768] [--glow ff7a20[:hue reach[:x,y,z,radius]]]... [--lift 1.3] [--grade 1c1018,7d3a22,f2a65a[:.6]] [--eyes ffb040[:x,y,z,radius]] [--arms <dir of weapons.py>] [--weapon storm_rod hand_r]... [--clips name[:loop][@contact] ...]
+fig.py figure <name> <body.glb> <outdir> [--skin body.webp] [--size 768] [--glow ff7a20[:hue reach[:x,y,z,radius]]]... [--lift 1.3] [--seams ff6a20:.03[:.16]] [--paper] [--grade 1c1018,7d3a22,f2a65a[:.6]] [--eyes ffb040[:x,y,z,radius]] [--arms <dir of weapons.py>] [--weapon storm_rod hand_r]... [--clips name[:loop][@contact] ...]
 Strong colours of that hue shine by themselves (only within the radius of a point, if one is given); the skin's alpha is 0 there.
 A figure without own clips plays the shared human ones. Model axes: y up, facing +z, metres."""
 import argparse, json, os, struct, sys
@@ -95,6 +95,25 @@ def shining(page, places, glow):
     on = cv2.GaussianBlur(on.astype(np.float32), (0, 0), .8); print("GLOW", round(float((on > .5).mean() * 100), 2), "% of the skin"); return on
 
 
+def seams(spec, P, N, page, places, solid):
+    """light in the hollows between the parts of a body, like fire between stones: colour:reach[:share of the surface], the reach as a share of its height"""
+    import cv2
+    from scipy.spatial import cKDTree
+    colour, reach, share = (spec.split(":") + [".16"])[:3]; reach = float(reach) * float(P[:, 1].max()); seen = ~np.isnan(places).any(2); at = places[seen]; dice = np.random.default_rng(7); some = at[dice.permutation(len(at))[:120000]]; n = N[cKDTree(P).query(at)[1]]
+    far, near = cKDTree(some).query(at, k=48, distance_upper_bound=reach); there = np.isfinite(far); deep = np.where(there[..., None], np.vstack([some, np.zeros(3)])[near] - at[:, None], 0).sum(1) / np.maximum(there.sum(1), 1)[:, None]; deep = (deep * n).sum(1)
+    low, high = np.quantile(deep, (1 - float(share), 1 - float(share) * .35)); x, y, z = (at / P[:, 1].max() * 23).T; own = .72 + .28 * np.sin(x + 2.1 * np.sin(y)) * np.sin(z * 1.3 + y); on = np.zeros(seen.shape, np.float32); on[seen] = np.clip((deep - low) / (high - low), 0, 1) * own; on = cv2.GaussianBlur(on, (0, 0), 1.0)[..., None]
+    hue = np.array([int(colour[i:i + 2], 16) for i in (4, 2, 0)], float); ramp = np.where(on < .5, hue * [.1, .25, .6] + (hue - hue * [.1, .25, .6]) * on * 2, hue + (np.array([90, 215, 255]) - hue) * (on * 2 - 1)); cover = np.clip(on * 2.6, 0, 1)
+    page[:] = np.round(page * (1 - cover) + ramp * cover); solid[:] = np.minimum(solid, (1 - np.clip(on[..., 0] * 1.3, 0, 1)) * 255); print("SEAMS", round(float((on > .4).mean() * 100), 1), "% of the skin")
+
+
+def paper(image):
+    """the white of the reference picture that clings to leaves and other thin parts takes the colour beside it"""
+    import cv2
+    white = cv2.dilate(np.uint8((image.min(2) > 200) & (np.ptp(image, 2) < 36)), np.ones((5, 5))); own = white == 0
+    label = cv2.distanceTransformWithLabels(white, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)[1]; colour = np.zeros((label.max() + 1, 3), np.uint8); colour[label[own]] = image[own]
+    print("PAPER", round(float(100 - own.mean() * 100), 2), "% of the skin"); return colour[label]
+
+
 def grade(image, spec):
     """another palette for a drab skin: dark,middle,bright[:share]; what is left of its own colours gets stronger"""
     stops, share = (spec.split(":") + [".6"])[:2]; stops = np.array([[int(c[i:i + 2], 16) / 255 for i in (4, 2, 0)] for c in stops.split(",")]); x = image[..., :3] / 255; light = x @ [.11, .59, .30]; low, high = np.percentile(light, (4, 97)); t = np.clip((light - low) / (high - low), 0, 1) ** 1.25
@@ -118,6 +137,7 @@ def figure(a):
     import chart
     s = Glb(a.body).skin(); o = order(s); names = [s["names"][i] for i in o]; parent = [o.index(s["parent"][i]) if s["parent"][i] >= 0 else -1 for i in o]; rest = [s["rest"][i] for i in o]; inv = s["inv"][o]; back = np.argsort(o); tips = []; world = np.linalg.inv(inv)[:, :3, 3]
     parts = [dict(P=s["P"], N=s["N"], U=s["U"], F=s["F"], J=back[s["J"]], W=s["W"] / s["W"].sum(1, keepdims=True), image=cv2.imread(a.skin or os.path.splitext(a.body)[0] + ".webp"))]
+    if a.paper: parts[0]["image"] = paper(parts[0]["image"])
     if a.grade: parts[0]["image"] = grade(parts[0]["image"], a.grade)
     for k, (weapon, hand) in enumerate(a.weapon):
         g = Glb(f"{a.arms}/{weapon}.glb"); w = g.mesh(); far = w["P"] @ g.world(next(i for i, x in enumerate(g.nodes) if "mesh" in x))[:3, 2]; h = names.index(hand); bone = len(names); names.append(f"weapon{k}"); parent.append(h); rest.append((np.array([0, 0, 0, 1.]), np.zeros(3), np.ones(3))); at = np.linalg.inv(inv[h]); inv = np.concatenate([inv, inv[h][None]]); n = len(w["P"])
@@ -126,6 +146,7 @@ def figure(a):
     m, page, places = chart.page(parts, a.size); P, N, U, J, W, F = (m[k] for k in "PNUJWF"); solid = np.full(page.shape[:2], 255, np.uint8); top = float(s["P"][:, 1].max())
     for glow in a.glow or []: solid = np.minimum(solid, ((1 - shining(page, places, glow)) * 255).astype(np.uint8))
     lit = solid[..., None] / 255; page = np.uint8(np.round(255 * (page / 255) ** (1 / a.lift) * lit + page * (1 - lit)))
+    if a.seams: seams(a.seams, parts[0]["P"], parts[0]["N"], page, places, solid)
     if a.eyes: head = names.index("head"); toe, heel = (names.index(k) if k in names else head for k in ("ball_l", "foot_l")); eyes(a.eyes, parts[0], head, world[head], -1 if world[toe][2] < world[heel][2] else 1, page, places, solid)
     cv2.imwrite(f"{a.outdir}/{a.name}.mips.webp", np.dstack([page, solid]), [cv2.IMWRITE_WEBP_QUALITY, 90])
     # places as shares of the farthest coordinate; the game adds the ink line around the figure by itself
@@ -138,5 +159,5 @@ def figure(a):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); sub = ap.add_subparsers(dest="do"); c = sub.add_parser("clips"); c.add_argument("library"); c.add_argument("out"); c.add_argument("names", nargs="+")
-    f = sub.add_parser("figure"); f.add_argument("name"); f.add_argument("body"); f.add_argument("outdir"); f.add_argument("--skin"); f.add_argument("--size", type=int, default=768); f.add_argument("--glow", action="append"); f.add_argument("--lift", type=float, default=1, help="brighter (above 1) or darker (below 1) middle tones of what does not shine"); f.add_argument("--grade", help=grade.__doc__); f.add_argument("--eyes", help=eyes.__doc__); f.add_argument("--arms", default="weapons"); f.add_argument("--weapon", nargs=2, action="append", default=[]); f.add_argument("--clips", nargs="+"); f.add_argument("--mover", default="root")
+    f = sub.add_parser("figure"); f.add_argument("name"); f.add_argument("body"); f.add_argument("outdir"); f.add_argument("--skin"); f.add_argument("--paper", action="store_true"); f.add_argument("--size", type=int, default=768); f.add_argument("--glow", action="append"); f.add_argument("--lift", type=float, default=1, help="brighter (above 1) or darker (below 1) middle tones of what does not shine"); f.add_argument("--seams", help=seams.__doc__); f.add_argument("--grade", help=grade.__doc__); f.add_argument("--eyes", help=eyes.__doc__); f.add_argument("--arms", default="weapons"); f.add_argument("--weapon", nargs=2, action="append", default=[]); f.add_argument("--clips", nargs="+"); f.add_argument("--mover", default="root")
     a = ap.parse_args(); globals()[a.do](a)

@@ -20,6 +20,8 @@ pub struct Look {
     pub body: &'static str,
     /// Colour that the skin is dyed in, and how strongly.
     pub dye: [f32; 4],
+    /// How much larger than in its file its head is: from high above a face is small.
+    pub head: f32,
 }
 
 const FALLS: &[&str] = &["fall_a", "fall_b", "fall_c"];
@@ -62,6 +64,7 @@ const fn person(
         agile: 12.0,
         body: name,
         dye: UNDYED,
+        head: 1.22,
     }
 }
 
@@ -79,6 +82,7 @@ const fn beast(name: &'static str, tall: f32, agile: f32) -> Look {
         agile,
         body: name,
         dye: UNDYED,
+        head: 1.0,
     }
 }
 
@@ -97,6 +101,7 @@ const fn prop(name: &'static str, tall: f32, strikes: &'static [&'static str]) -
         agile: 9.0,
         body: name,
         dye: UNDYED,
+        head: 1.0,
     }
 }
 
@@ -105,7 +110,7 @@ const LIGHT: [&str; 3] = ["idle_easy", "walk", "run_light"];
 const ARMED: [&str; 3] = ["sword_ready", "walk", "run"];
 const LONG: [&str; 3] = ["staff_ready", "walk", "run"];
 const SAVAGE: [&str; 3] = ["lurch", "shamble", "run"];
-const HEAVY: [&str; 3] = ["lurch", "stride", "run"];
+const HEAVY: [&str; 3] = ["ready", "stride", "run"];
 const BOW: [&str; 3] = ["bow_ready", "bow_walk", "bow_run"];
 const SHIELD: [&str; 3] = ["shield_ready", "walk", "run"];
 
@@ -150,8 +155,7 @@ pub const CAST: &[Look] = &[
     person("chanting_acolyte", 2.1, LONG, &["sweep"], "sing"),
     person("iron_colossus", 3.0, HEAVY, &["slam", "swing"], "pound"),
     beast("burrow_stalker", 1.5, 9.0),
-    person("field_mender", 2.05, CALM, &["flick"], "cast")
-        .kin("chanting_acolyte", [0.95, 0.80, 0.72, 0.8]),
+    person("field_mender", 2.05, CALM, &["flick"], "cast"),
     person("split_spore", 1.95, SAVAGE, &["claw"], "roar"),
     beast("null_eye", 1.9, 6.0),
     person("siege_lobber", 2.8, HEAVY, &["throw"], "roar"),
@@ -180,9 +184,8 @@ pub const CAST: &[Look] = &[
         "roar",
     ),
     beast("spirit_hound", 1.45, 12.0).kin("gnawling", SPIRIT),
-    person("tide_elemental", 2.3, CALM, &["hurl", "throw"], "burst").kin("tide_walker", SPIRIT),
-    person("ancestor_colossus", 3.6, HEAVY, &["slam", "swing"], "pound")
-        .kin("stone_warden", SPIRIT),
+    person("tide_elemental", 2.3, CALM, &["hurl", "throw"], "burst"),
+    person("ancestor_colossus", 3.6, HEAVY, &["slam", "swing"], "pound"),
     beast("frost_wyrm", 2.3, 6.0),
     prop("bolt_turret", 1.9, &["shoot"]),
     prop("oath_banner", 3.4, &["wave"]),

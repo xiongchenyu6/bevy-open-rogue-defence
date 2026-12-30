@@ -239,6 +239,7 @@ mod tests {
         include_str!("market/stall.rs"),
         include_str!("progression.rs"),
         include_str!("progression/draft.rs"),
+        include_str!("progression/draft/family.rs"),
         include_str!("kit.rs"),
         include_str!("hud.rs"),
         include_str!("hud/tell.rs"),
@@ -260,6 +261,7 @@ mod tests {
         include_str!("campaign/config.rs"),
         include_str!("finale.rs"),
         include_str!("resources.rs"),
+        include_str!("run_record.rs"),
         include_str!("../../web/index.html"),
         include_str!("../../web/downloads.js"),
         include_str!("../../web/game-cache.js"),
@@ -296,18 +298,45 @@ mod tests {
         );
     }
 
+    /// Each of these once stood beside the word that is used for the same thing now.
     #[test]
-    fn gold_challenge_has_a_single_chinese_name_in_player_facing_text() {
-        let retired_name = concat!("金币", "试炼");
-        for source in PLAYER_FACING_SOURCES {
-            assert!(!source.contains(retired_name));
+    fn one_thing_has_one_name_in_all_texts() {
+        for [a, b] in [
+            ["金币", "试炼"], // 金币挑战
+            ["爬塔", "怪物"], // 试炼塔中的敌人
+            ["职业", "果实"], // 黄金果实
+            ["击杀", "数"],   // 骷髅
+            ["杀敌", "数"],
+            ["最大", "生命"],    // 生命上限
+            ["招募", "英雄"],    // 指挥官
+            ["卡", "片"],        // 卡牌
+            ["range ", "units"], // m
+            ["Max ", "health"],  // life
+        ] {
+            let retired = format!("{a}{b}");
+            for source in PLAYER_FACING_SOURCES {
+                assert!(!source.contains(&retired), "{retired}");
+            }
         }
-        assert!(include_str!("hud/tell.rs").contains("金币挑战"));
+    }
+
+    #[test]
+    fn numbers_stand_apart_from_chinese_words() {
+        let chinese = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c);
+        for source in PLAYER_FACING_SOURCES {
+            for line in source.lines() {
+                let crowded = line.chars().zip(line.chars().skip(1)).any(|(a, b)| {
+                    chinese(a) && b.is_ascii_digit()
+                        || (a.is_ascii_digit() || a == '%') && chinese(b)
+                });
+                assert!(!crowded, "{}", line.trim());
+            }
+        }
     }
 
     #[test]
     fn both_faces_cover_every_player_facing_character() {
-        let mut required: BTreeSet<char> = (' '..='~').collect();
+        let mut required: BTreeSet<char> = (' '..='~').chain([super::super::kit::TIE]).collect();
         required.extend(
             PLAYER_FACING_SOURCES
                 .iter()

@@ -1,4 +1,4 @@
-//! What he is worth: the numbers of a fight, his basic attack, and what he has taken over from others.
+//! What he is worth: how he attacks, the numbers of a fight, and what he has taken over from others.
 use super::*;
 use crate::game::{
     HeroKind,
@@ -13,7 +13,7 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
     let stats = &sources.stats;
     let pick = |en, zh| language.pick(en, zh);
     parent
-        .spawn(sheet(shape.pick(18.0, 10.0, 16.0)))
+        .spawn(sheet(shape.pick(15.0, 10.0, 16.0)))
         .with_children(|page| {
             if shape == Shape::Tall {
                 page.spawn(kit::column(10.0))
@@ -67,6 +67,7 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                         kit::prose(text, &words, shape.pick(15.0, 12.5, 14.5), kit::SOFT);
                     });
             });
+            skills(page, sources, shape);
             page.spawn(Node {
                 flex_direction: if shape == Shape::Tall {
                     FlexDirection::Column
@@ -75,6 +76,9 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                 },
                 column_gap: px(shape.pick(26, 14, 0)),
                 row_gap: px(14),
+                // the lines take the room there is on a large screen
+                flex_grow: shape.pick(1.0, 0.0, 0.0),
+                max_height: shape.pick(px(200), auto(), auto()),
                 flex_shrink: 0.0,
                 ..default()
             })
@@ -84,6 +88,7 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                         .spawn(Node {
                             flex_basis: if shape == Shape::Tall { auto() } else { px(0) },
                             flex_grow: 1.0,
+                            justify_content: JustifyContent::SpaceBetween,
                             ..kit::column(0.0)
                         })
                         .with_children(|group| {
@@ -99,7 +104,7 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                 .filter(|other| sources.fusion.has(*other))
                 .collect();
             if !inherited.is_empty() {
-                heading(page, pick("Taken over from recruits", "继承自招募英雄"), shape);
+                heading(page, pick("Taken over from earlier commanders", "继承自前任指挥官"), shape);
                 kit::prose(
                     page,
                     pick(
@@ -137,7 +142,7 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                 .filter(|index| sources.relics.owns(*index))
                 .collect();
             if !prizes.is_empty() {
-                heading(page, pick("Prizes of the camps", "营地战利品"), shape);
+                heading(page, pick("Relics of the lairs", "巢穴遗物"), shape);
                 shelf(page, |shelf| {
                     for index in prizes {
                         kit::tile(
@@ -156,6 +161,32 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                 });
             }
         });
+}
+
+/// All skills he has, also those that find no place under his hands.
+fn skills(page: &mut ChildSpawnerCommands, sources: &Sources, shape: Shape) {
+    let language = *sources.language;
+    let mut skills = sources.build.learned().peekable();
+    if skills.peek().is_none() {
+        return;
+    }
+    heading(page, language.pick("Skills", "技能"), shape);
+    shelf(page, |shelf| {
+        let size = shape.pick(50.0, 42.0, 46.0);
+        for (skill, rank) in skills {
+            let def = skill.definition();
+            let hint = Hint::new(
+                skill_name(language, skill),
+                sources.book.telling(skill, rank),
+            );
+            let tile = kit::tile(shelf, size, def.id, (Interaction::default(), hint));
+            shelf
+                .commands()
+                .entity(tile)
+                .insert(Worth(def.rarity))
+                .with_child(kit::corner_number(rank, size));
+        }
+    });
 }
 
 /// Pictures beside each other, in as many rows as they need.
@@ -217,7 +248,12 @@ fn root(
             flex_basis: px(0),
             flex_grow: 1.0,
             min_width: px(0),
-            padding: UiRect::axes(px(shape.pick(12, 8, 8)), px(shape.pick(9, 6, 8))),
+            padding: Frame::Plain.room(shape.pick(6.0, 4.0, 4.0), 4.0),
+            flex_wrap: if shape == Shape::Tall {
+                FlexWrap::Wrap
+            } else {
+                FlexWrap::NoWrap
+            },
             ..kit::row(shape.pick(11.0, 7.0, 7.0))
         },
         Interaction::default(),
@@ -225,14 +261,24 @@ fn root(
     ))
     .with_children(|root| {
         kit::tile(root, shape.pick(46.0, 32.0, 34.0), icon, Pickable::IGNORE);
-        root.spawn(kit::column(0.0)).with_children(|text| {
+        root.spawn(Node {
+            flex_shrink: 1.0,
+            ..kit::column(0.0)
+        })
+        .with_children(|text| {
             text.spawn(kit::title(
                 format!("{value:.0}"),
                 shape.pick(23.0, 16.0, 18.0),
                 if main { kit::GOLD } else { kit::PAPER },
             ));
-            text.spawn(words(name, shape.pick(13.5, 11.5, 11.5), kit::SOFT));
+            if shape != Shape::Tall {
+                text.spawn(words(name, shape.pick(13.5, 11.5, 0.0), kit::SOFT));
+            }
         });
+        // three beside each other leave no room for the word there
+        if shape == Shape::Tall {
+            root.spawn((words(name, 12.0, kit::SOFT), Node::default()));
+        }
     });
 }
 
@@ -276,19 +322,22 @@ fn table(language: GameLanguage, sources: &Sources) -> [(&'static str, Vec<Row>)
     };
     let share = |value: f32| format!("{:.0}%", value * 100.0);
     let hit = if (stats.basic_hit_max - stats.basic_hit_min).abs() > 0.5 {
-        format!("{:.0}–{:.0}", stats.basic_hit_min, stats.basic_hit_max)
+        let [least, most] = [stats.basic_hit_min, stats.basic_hit_max].map(kit::whole);
+        format!("{least}–{most}")
     } else {
-        format!("{:.0}", stats.basic_hit_damage)
+        kit::whole(stats.basic_hit_damage)
     };
     let armor = share(stats.physical_damage_reduction);
     [
         (
-            pick("Life", "生存"),
+            pick("Defense", "生存"),
             vec![
                 row(
                     "Life",
                     "生命",
-                    format!("{:.0} / {:.0}", stats.health, stats.max_health),
+                    [stats.health, stats.max_health]
+                        .map(kit::whole)
+                        .join(" / "),
                     "At 0 the commander falls and comes back at the gate a while later. The third fall ends the battle.".into(),
                     "归零时指挥官倒下，稍后在城门处复活。第 3 次倒下时战斗失败。".into(),
                 ),

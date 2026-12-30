@@ -66,7 +66,7 @@ const PHASE: AdventureAbility = AdventureAbility {
     name_en: "Desperate fury",
     name_zh: "半血狂暴",
     description_en: "Below half its life it strikes 25% faster, wider and 35% harder.",
-    description_zh: "生命低于一半后，出手加快25%，范围更大，伤害提高35%。",
+    description_zh: "生命低于一半后，出手加快 25%，范围更大，伤害提高 35%。",
 };
 pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
     AdventureBossDef {
@@ -85,7 +85,7 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
                 name_en: "Rending fan",
                 name_zh: "裂焰扇爪",
                 description_en: "Claws in a wide arc before it: 200% of a blow. Get behind it.",
-                description_zh: "横扫身前的扇形区域，造成200%攻击力的伤害。绕到它背后。",
+                description_zh: "横扫身前的扇形区域，造成 200% 攻击力的伤害。绕到它背后。",
             },
             AdventureAbility {
                 name_en: "Meteor triad",
@@ -139,13 +139,13 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
                 name_en: "Venom pods",
                 name_zh: "疫毒孢囊",
                 description_en: "Three pools of poison lie on the road for 5 s. Do not stand in them.",
-                description_zh: "三处毒池在路面上停留5秒。不要站在里面。",
+                description_zh: "三处毒池在路面上停留 5 秒。不要站在里面。",
             },
             AdventureAbility {
                 name_en: "Plague burst",
                 name_zh: "疫颚爆种",
                 description_en: "A spore bursts where you stand: 220% of a blow. Dash away.",
-                description_zh: "孢子在你脚下爆开，造成220%攻击力的伤害。及时冲刺。",
+                description_zh: "孢子在你脚下爆开，造成 220% 攻击力的伤害。及时冲刺。",
             },
             PHASE,
         ],
@@ -688,10 +688,14 @@ fn advance_arrivals(
 }
 #[derive(Message, Debug, Clone, Copy)]
 pub struct AdventureCampRequest(pub u8);
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AdventureBossState {
+    #[serde(skip)]
     pub pending: Option<u8>,
+    #[serde(skip)]
     pub active: Option<Entity>,
+    #[serde(skip)]
     pub remaining_secs: f32,
     pub revision: u64,
     pub completed: u8,
@@ -699,8 +703,22 @@ pub struct AdventureBossState {
     pub resolved: u8,
     /// Whose leaders left their lair to fight, whatever came of it.
     pub(crate) fought: u8,
+    #[serde(skip)]
     boss_defeated: bool,
     pub active_index: u8,
+}
+
+impl AdventureBossState {
+    /// As the lairs are when the wave begins again: a leader who is out fighting is back in its own.
+    pub(crate) fn rested(&self) -> Self {
+        let mut rested = self.clone();
+        if self.active.is_some() {
+            let others = !(1 << self.active_index);
+            rested.resolved &= others;
+            rested.fought &= others;
+        }
+        rested
+    }
 }
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdventureBossChoice {
@@ -1007,8 +1025,7 @@ fn show_adventure_dangers(
         match danger.shape {
             AdventureDangerShape::Wave { half_width, .. } => {
                 let front = danger.wave_origin + along * danger.distance;
-                fx.surge(front, along, half_width, colour, time.elapsed_secs());
-                fx.foam(front, along, half_width, colour, dt);
+                fx.surge(front, along, half_width, colour, dt);
             }
             AdventureDangerShape::Circle { radius } if danger.active_secs > 0.5 => {
                 let left = (danger.remaining_secs / 0.4).min(1.0);

@@ -8,6 +8,7 @@ use super::{
     campaign_ui::CampaignMenu,
     hud::PauseWish,
     kit::{self, Frame, Gauge, Hint, Press, Shape, Tap, words},
+    run_record::RunRecord,
 };
 use bevy::{
     ecs::system::SystemParam,
@@ -138,6 +139,8 @@ fn input(
     mut keyboard: ResMut<ButtonInput<KeyCode>>,
     opens: Query<&Tap, With<Open>>,
     buttons: Query<(&Tap, &Do)>,
+    menu: Res<CampaignMenu>,
+    readiness: Option<Res<super::AssetReadiness>>,
     mut wish: Option<ResMut<PauseWish>>,
     mut state: ResMut<SettingsState>,
     mut guide: Option<ResMut<OnboardingState>>,
@@ -151,12 +154,19 @@ fn input(
         keyboard.clear();
         return;
     }
+    // the guide lies over this page and leads back to it
+    if guide.as_ref().is_some_and(|guide| guide.guide) {
+        return;
+    }
+    // while the files of the gate come in, nothing stands there that could be paused
+    if readiness.is_some_and(|gate| !gate.ready) && !menu.0 {
+        return;
+    }
+    let wished = wish
+        .as_deref_mut()
+        .is_some_and(|wish| std::mem::take(&mut wish.0));
     if !state.open {
-        let wished = wish
-            .as_deref_mut()
-            .is_some_and(|wish| std::mem::take(&mut wish.0));
-        let blocked = guide.as_ref().is_some_and(|guide| guide.guide);
-        if !blocked && (wished || opens.iter().any(|tap| tap.0)) {
+        if wished || opens.iter().any(|tap| tap.0) {
             state.begin(&mut session);
             keyboard.clear();
         }
@@ -178,7 +188,6 @@ fn input(
     match wanted {
         Do::Back => state.finish(&mut session),
         Do::Guide => {
-            state.finish(&mut session);
             if let Some(guide) = &mut guide {
                 guide.guide = true;
             }
@@ -248,6 +257,8 @@ struct Page;
 struct Face {
     asked: Option<Way>,
     battle: bool,
+    /// the wave at which a battle goes on that is quit
+    kept: Option<u32>,
     language: GameLanguage,
     shape: Shape,
     guide: bool,
@@ -267,6 +278,7 @@ struct Around<'w> {
     audio: Res<'w, AudioPreferences>,
     audio_saved: Option<Res<'w, AudioSaveStatus>>,
     guide: Option<Res<'w, OnboardingState>>,
+    record: Option<Res<'w, RunRecord>>,
     #[cfg(not(target_arch = "wasm32"))]
     fullscreen: Option<Res<'w, window::Fullscreen>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -287,6 +299,7 @@ impl Around<'_> {
         Face {
             asked: self.state.asked,
             battle: !self.menu.0 && !self.session.finished,
+            kept: self.record.as_ref().and_then(|record| record.wave()),
             language: *self.language,
             shape: *self.shape,
             guide: self.guide.is_some(),
@@ -303,7 +316,8 @@ fn lay(
     pages: Query<Entity, With<Page>>,
     mut drawn: Local<Option<Face>>,
 ) {
-    let face = around.state.open.then(|| around.face());
+    let reads = around.guide.as_ref().is_some_and(|guide| guide.guide);
+    let face = (around.state.open && !reads).then(|| around.face());
     if *drawn == face && pages.is_empty() == face.is_none() {
         return;
     }
@@ -316,7 +330,7 @@ fn lay(
     commands
         .spawn((Page, Name::new("Settings"), kit::veil(500)))
         .with_children(|page| match face.asked {
-            Some(way) => question(page, face, way),
+            Some(way) => leaving(page, face, way),
             None => everything(page, face, keys),
         });
 }
@@ -329,7 +343,7 @@ fn everything(page: &mut ChildSpawnerCommands, face: Face, keys: bool) {
         Node {
             width: shape.pick(px(500), px(780), percent(95)),
             align_items: AlignItems::Center,
-            padding: UiRect::axes(px(shape.pick(34, 26, 22)), px(shape.pick(26, 14, 24))),
+            padding: Frame::Panel.room(shape.pick(23.0, 15.0, 11.0), shape.pick(15.0, 4.0, 13.0)),
             ..kit::column(shape.pick(16.0, 8.0, 18.0))
         },
     ))
@@ -576,46 +590,69 @@ fn show(audio: Res<AudioPreferences>, mut gauges: Query<(&Channel, &mut Gauge)>)
     }
 }
 
-fn question(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
-    let shape = face.shape;
-    let pick = |en: &'static str, zh: &'static str| face.language.pick(en, zh);
+fn leaving(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
+    let language = face.language;
+    let title = match way {
+        Way::Chapters => language.pick("Leave the expedition?", "离开远征？"),
+        #[cfg(not(target_arch = "wasm32"))]
+        Way::Desktop => language.pick("Quit the game?", "退出游戏？"),
+    };
+    let text = match (way, face.kept) {
+        #[cfg(not(target_arch = "wasm32"))]
+        (Way::Desktop, Some(wave)) if face.battle && language.is_chinese() => {
+            format!("这场战斗已经记下。下次打开游戏，可以从第 {wave} 波开始时继续。")
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        (Way::Desktop, Some(wave)) if face.battle => {
+            format!("This battle is written down. Next time it goes on at the start of wave {wave}.")
+        }
+        _ if face.battle => language
+            .pick(
+                "This expedition ends here. Skills, bonds and purses are lost; what the campaign has saved stays.",
+                "本次远征将就此结束，技能、羁绊与资源全部失去；已保存的战役进度会保留。",
+            )
+            .to_owned(),
+        _ => language
+            .pick("What the campaign has saved stays.", "已保存的战役进度会保留。")
+            .to_owned(),
+    };
+    question(
+        page,
+        face.shape,
+        [title, &text],
+        (
+            language.pick("Stay", "留下"),
+            (Do::Stay, Name::new("Settings stay")),
+        ),
+        (
+            language.pick("Leave", "离开"),
+            (Do::Go, Name::new("Settings go")),
+        ),
+    );
+}
+
+/// Asks before something is lost: one button leads back, the other goes on.
+pub(super) fn question(
+    page: &mut ChildSpawnerCommands,
+    shape: Shape,
+    [title, text]: [&str; 2],
+    (back, stays): (&str, impl Bundle),
+    (on, goes): (&str, impl Bundle),
+) {
     page.spawn((
         Frame::Panel,
         Node {
             width: shape.pick(px(500), px(520), percent(92)),
             align_items: AlignItems::Center,
-            padding: UiRect::axes(px(30), px(26)),
+            padding: Frame::Panel.room(19.0, 15.0),
             ..kit::column(18.0)
         },
     ))
     .with_children(|panel| {
-        panel.spawn(kit::title(
-            match way {
-                Way::Chapters => pick("Leave the expedition?", "离开远征？"),
-                #[cfg(not(target_arch = "wasm32"))]
-                Way::Desktop => pick("Quit the game?", "退出游戏？"),
-            },
-            26.0,
-            kit::GOLD,
-        ));
-        panel.spawn((
-            words(
-                if face.battle {
-                    pick(
-                        "This expedition ends here. Skills, bonds and purses are lost; what the campaign has saved stays.",
-                        "本次远征将就此结束，技能、羁绊与资源全部失去；已保存的战役进度会保留。",
-                    )
-                } else {
-                    pick(
-                        "What the campaign has saved stays.",
-                        "已保存的战役进度会保留。",
-                    )
-                },
-                17.0,
-                kit::PAPER,
-            ),
-            TextLayout::justify(Justify::Center),
-        ));
+        panel.spawn(kit::title(title, 26.0, kit::GOLD));
+        let cost = kit::prose(panel, text, 17.0, kit::PAPER);
+        let centred = TextLayout::justify(Justify::Center);
+        panel.commands().entity(cost).insert(centred);
         panel
             .spawn(Node {
                 width: percent(100),
@@ -627,22 +664,8 @@ fn question(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
                     flex_basis: px(0),
                     ..default()
                 };
-                kit::button(
-                    row,
-                    Press::Plain,
-                    pick("Stay", "留下"),
-                    None,
-                    half(),
-                    (Do::Stay, kit::Back, Name::new("Settings stay")),
-                );
-                kit::button(
-                    row,
-                    Press::Gold,
-                    pick("Leave", "离开"),
-                    None,
-                    half(),
-                    (Do::Go, Name::new("Settings go")),
-                );
+                kit::button(row, Press::Gold, back, None, half(), (stays, kit::Back));
+                kit::button(row, Press::Plain, on, None, half(), goes);
             });
     });
 }
@@ -651,10 +674,42 @@ fn question(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_page_and_its_questions_fit_into_every_window() {
+        let mut faults = Vec::new();
+        for window in kit::bench::WINDOWS {
+            for language in GameLanguage::ALL {
+                let mut app = kit::bench::app(window, language);
+                app.init_resource::<GameSession>()
+                    .init_resource::<OnboardingState>()
+                    .insert_resource(AudioPreferences {
+                        music: 50,
+                        effects: 95,
+                        muted: false,
+                    })
+                    .insert_resource(AudioSaveStatus { failed: true })
+                    .add_systems(PostUpdate, lay.before(kit::Look));
+                for menu in [true, false] {
+                    for asked in [None, Some(Way::Chapters), Some(Way::Desktop)] {
+                        app.insert_resource(CampaignMenu(menu))
+                            .insert_resource(SettingsState {
+                                open: true,
+                                asked,
+                                ..default()
+                            });
+                        faults.extend(kit::bench::check(&mut app, "Settings"));
+                    }
+                }
+            }
+        }
+        kit::bench::none(faults);
+    }
+
     fn page() -> App {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<SettingsState>()
+            .init_resource::<CampaignMenu>()
             .init_resource::<PauseWish>()
             .init_resource::<GameSession>()
             .insert_resource(GameLanguage::English)
@@ -715,6 +770,22 @@ mod tests {
         assert_eq!(held(&app), (true, true));
         tap(&mut app, Do::Back);
         assert_eq!(held(&app), (false, true));
+    }
+
+    #[test]
+    fn the_guide_leads_back_to_this_page() {
+        let mut app = page();
+        app.init_resource::<OnboardingState>();
+        wish(&mut app);
+        tap(&mut app, Do::Guide);
+        assert!(app.world().resource::<OnboardingState>().guide);
+        press(&mut app, KeyCode::Escape);
+        assert_eq!(held(&app), (true, true), "the key belongs to the guide");
+        app.world_mut().resource_mut::<OnboardingState>().guide = false;
+        app.update();
+        assert_eq!(held(&app), (true, true));
+        press(&mut app, KeyCode::Escape);
+        assert_eq!(held(&app), (false, false));
     }
 
     #[test]

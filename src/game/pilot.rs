@@ -2,18 +2,20 @@
 //! captures. It sees what the picture shows, takes a moment to react, and errs now and then.
 use super::{
     AssetReadiness, BattleCamera, CampaignMenu, DodgeState, DraftChoice, DraftState, Enemy,
-    GameSession, Hero, HeroVitals, PlayerBuild, RecruitmentProgress, RunRng, SkillEconomy,
+    GameSession, Hero, HeroVitals, PlayerBuild, RecruitmentProgress, RunRng, SkillEconomy, SkillId,
     TrialState,
     content::{HEROES, Rarity},
     encounter_bosses::{ADVENTURE_OFFER_TIMES, AdventureBossState, AdventureCampRequest},
     encounters::EncounterState,
     fx::{Fly, Fx, Shape, Show},
     hero::HeroState,
+    kit::NUMBERS,
     market::{MarketEffects, MarketItem, MarketState},
     mobile_input::ground_movement,
     progression::{available_bond_cards_at, bond_cost, skill_cost},
     resources::GoldChallengeState,
     road_collision::sweep_and_slide,
+    skill_evolution::SkillEvolution,
     trial::{GOLD_LEVEL_COUNT, GOLD_UNLOCK_AT, TOWER_FLOOR_COUNT, TOWER_UNLOCK_AT},
 };
 use bevy::{ecs::system::SystemParam, input::InputSystems, prelude::*};
@@ -130,6 +132,7 @@ struct Sight<'w, 's> {
     readiness: Option<Res<'w, AssetReadiness>>,
     vitals: Res<'w, HeroVitals>,
     build: Res<'w, PlayerBuild>,
+    evolution: Res<'w, SkillEvolution>,
     dodge: Res<'w, DodgeState>,
     heroes: Res<'w, HeroState>,
     camps: Res<'w, AdventureBossState>,
@@ -180,16 +183,6 @@ fn play(
     pilot.walk(&mut keys, way);
 }
 
-const DIGITS: [KeyCode; 7] = [
-    KeyCode::Digit1,
-    KeyCode::Digit2,
-    KeyCode::Digit3,
-    KeyCode::Digit4,
-    KeyCode::Digit5,
-    KeyCode::Digit6,
-    KeyCode::Digit7,
-];
-
 fn weight(rarity: Rarity) -> f32 {
     match rarity {
         Rarity::R => 1.0,
@@ -207,7 +200,7 @@ impl Pilot {
             if ready {
                 let worth = offers.iter().map(|o| weight(HEROES[o.kind.index()].rarity));
                 let place = self.best(worth);
-                self.tap(keys, DIGITS[place], HANDS);
+                self.tap(keys, NUMBERS[place], HANDS);
             }
         } else if sight.camps.pending.is_some() {
             if ready {
@@ -225,13 +218,9 @@ impl Pilot {
             }
         } else if sight.draft.root.is_some() {
             if ready {
-                let worth = sight
-                    .draft
-                    .choices
-                    .iter()
-                    .map(|choice| sight.worth(*choice));
-                let place = self.best(worth);
-                self.tap(keys, DIGITS[place], HANDS);
+                let choices = sight.draft.choices.iter().take(NUMBERS.len());
+                let place = self.best(choices.map(|choice| sight.worth(*choice)));
+                self.tap(keys, NUMBERS[place], HANDS);
             }
         } else {
             return false;
@@ -253,7 +242,7 @@ impl Pilot {
         let payable = goods.iter().find(|good| good.2 <= session.kills);
         let keep = goods.first().filter(|_| goods.iter().all(|good| !good.3));
         match payable.or(keep) {
-            Some(good) => self.tap(keys, DIGITS[good.1], HANDS),
+            Some(good) => self.tap(keys, NUMBERS[good.1], HANDS),
             None => self.tap(keys, KeyCode::Escape, HANDS),
         }
     }
@@ -434,24 +423,35 @@ impl Sight<'_, '_> {
         match choice {
             DraftChoice::Skill(skill) => {
                 let rank = self.build.skill_rank(skill);
-                let known = if rank > 0 { 0.4 } else { 0.0 };
-                weight(choice.rarity()) + 1.0 + known + 0.3 * f32::from(rank)
+                if rank > 0 {
+                    return weight(choice.rarity()) + 1.4 + 0.3 * f32::from(rank);
+                }
+                let owned = (0..SkillId::COUNT).map(|index| SkillId(index as u8));
+                let owned: Vec<_> = owned.filter(|s| self.build.skill_rank(*s) > 0).collect();
+                let loss = if owned.len() < self.evolution.skill_capacity() {
+                    -1.0
+                } else {
+                    let losses = owned.iter().map(|skill| self.loss(*skill));
+                    losses.fold(f32::INFINITY, f32::min)
+                };
+                weight(choice.rarity()) - loss
             }
             DraftChoice::Evolution { .. } | DraftChoice::EvolveUr { .. } => 7.0,
-            DraftChoice::ReplaceSkill { old, new } => {
-                let loss =
-                    weight(old.definition().rarity) + 0.6 * f32::from(self.build.skill_rank(old));
-                weight(new.definition().rarity) - loss
-            }
+            DraftChoice::ReplaceSkill { old, .. } => -self.loss(old),
             DraftChoice::Bond(card) => {
                 let family = card.family();
                 let have = usize::from(self.build.bond(family));
                 let whole = have + 1 == family.definition().members.len();
                 weight(card.rarity()) + 0.8 * have as f32 + if whole { 3.0 } else { 0.0 }
             }
-            DraftChoice::ReplaceBond(_) => 0.5,
+            DraftChoice::ReplaceBond { old, .. } => -f32::from(self.build.bond(old)),
             DraftChoice::Encounter(_) => 1.0,
         }
+    }
+
+    /// What it would miss if this skill were gone.
+    fn loss(&self, skill: SkillId) -> f32 {
+        weight(skill.definition().rarity) + 0.6 * f32::from(self.build.skill_rank(skill))
     }
 }
 
@@ -482,12 +482,13 @@ mod tests {
     use super::*;
     use crate::game::{SpawnDirector, testing::whole_game};
 
-    /// Somebody has been sent out and the road is empty.
+    /// Somebody has been sent out, the road is empty, and there is nothing to buy a card with.
     fn on_the_road(seed: u64, plays: bool) -> App {
         let mut app = whole_game(Vec2::new(1280.0, 720.0));
         app.insert_resource(Pilot::new(seed, plays));
         plugin(&mut app);
         app.world_mut().resource_mut::<SpawnDirector>().enabled = false;
+        app.world_mut().resource_mut::<GameSession>().wood = 0;
         assert!(app.world().resource::<HeroState>().offered().is_some());
         for _ in 0..240 {
             app.update();

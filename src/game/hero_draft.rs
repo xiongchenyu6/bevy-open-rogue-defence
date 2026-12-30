@@ -1,13 +1,14 @@
 //! The commanders who offer themselves: what each of them brings and how the cards lie in every
 //! shape of window. Who comes and what the choice does is decided in `hero.rs`.
-use super::{HeroChoiceButton, HeroOffer, HeroState};
+use super::{HeroChoiceButton, HeroOffer, HeroState, StayButton};
 use crate::game::{
-    ControlScheme, GameLanguage, RecruitmentProgress, RecruitmentSource, SelectedHero, SkillId,
+    ControlScheme, GameLanguage, HeroKind, RecruitmentProgress, RecruitmentSource, SelectedHero,
+    SkillId,
     asset_readiness::Needed,
     basic_attack_details::weapon_name,
     content::{Attribute, HEROES, SKILLS},
     hero_abilities::{passive_effect, passive_name, ultimate_effect, ultimate_name},
-    kit::{self, Arrive, Frame, Press, Raise, Shape, words},
+    kit::{self, Arrive, Frame, Hint, Press, Raise, Shape, words},
     localization::{hero_name, skill_name},
     settings, skill_details,
 };
@@ -26,6 +27,8 @@ pub(super) struct Face {
     keys: bool,
     /// the card that lies open where there is no room for all of them
     open: Option<HeroOffer>,
+    /// who has the command and may keep it
+    stays: Option<HeroKind>,
 }
 
 /// Nobody chooses among blank cards: the portraits are there before the battle begins.
@@ -90,6 +93,7 @@ pub(super) fn lay(
         language: *language,
         keys: !scheme.touch() && !scheme.controller(),
         open: state.preview.filter(|_| *shape != Shape::Wide),
+        stays: progress.pending.map(|_| leader.kind),
     });
     if *laid == face {
         return;
@@ -115,19 +119,21 @@ pub(super) fn lay(
                 table
                     .spawn(Node {
                         column_gap: px(24),
-                        margin: UiRect::top(px(16)),
+                        margin: UiRect::top(px(10)),
                         ..default()
                     })
                     .with_children(|row| {
                         for (index, offer) in offers.iter().enumerate() {
+                            let frame = Frame::card(HEROES[offer.kind.index()].rarity);
                             let mut card = row.spawn((
                                 Raise::default(),
-                                Frame::card(HEROES[offer.kind.index()].rarity),
+                                frame,
                                 HeroChoiceButton(*offer),
                                 Name::new(format!("Commander card {index}")),
                                 Node {
                                     width: px(344),
-                                    padding: UiRect::all(px(17)),
+                                    // the number of the key hangs on the lower edge
+                                    padding: frame.room(6.0, 6.0).with_bottom(px(24)),
                                     ..kit::column(11.0)
                                 },
                             ));
@@ -142,10 +148,12 @@ pub(super) fn lay(
                             });
                         }
                     });
+                stay(table, &face);
                 return;
             }
             // one card lies open, the others beside or under it are folded
             let open = face.open.unwrap_or(offers[0]);
+            let frame = Frame::card(HEROES[open.kind.index()].rarity);
             table
                 .spawn(Node {
                     width: percent(97),
@@ -177,34 +185,89 @@ pub(super) fn lay(
                             for offer in offers {
                                 folded(list, offer, *offer == open, &face);
                             }
+                            if shape == Shape::Low {
+                                stay(list, &face);
+                            }
                         });
                     place
                         .spawn((
-                            Frame::card(HEROES[open.kind.index()].rarity),
+                            frame,
                             Node {
                                 flex_grow: 1.0,
                                 min_width: px(0),
-                                padding: UiRect::all(px(14)),
+                                padding: frame.room(6.0, 5.0),
                                 ..kit::column(9.0)
                             },
                         ))
                         .with_children(|card| {
                             whole(card, &assets, &open, &face);
-                            kit::button(
-                                card,
-                                Press::Gold,
-                                language.pick("Take command", "由其出战"),
-                                None,
-                                Node {
-                                    width: percent(100),
-                                    min_height: px(shape.pick(0, 38, 50)),
-                                    ..default()
-                                },
-                                (HeroChoiceButton(open), Name::new("Commander card 0")),
-                            );
+                            card.spawn(Node {
+                                width: percent(100),
+                                ..kit::row(8.0)
+                            })
+                            .with_children(|ways| {
+                                if shape == Shape::Tall {
+                                    stay(ways, &face);
+                                }
+                                kit::button(
+                                    ways,
+                                    Press::Gold,
+                                    language.pick("Take command", "由其出战"),
+                                    None,
+                                    Node {
+                                        flex_grow: 1.0,
+                                        min_height: px(shape.pick(0, 38, 50)),
+                                        padding: UiRect::axes(px(10), px(6)),
+                                        ..default()
+                                    },
+                                    (HeroChoiceButton(open), Name::new("Commander card 0")),
+                                );
+                            });
                         });
                 });
         });
+}
+
+/// Nobody has to be taken.
+fn stay(parent: &mut ChildSpawnerCommands, face: &Face) {
+    let (shape, language) = (face.shape, face.language);
+    let Some(leader) = face.stays else {
+        return;
+    };
+    let name = hero_name(language, leader);
+    let label = format!(
+        "{}{}",
+        if language.is_chinese() {
+            format!("仍由{name}指挥")
+        } else {
+            format!("Keep {name}")
+        },
+        if face.keys { "  (V)" } else { "" }
+    );
+    kit::button(
+        parent,
+        Press::Plain,
+        label,
+        None,
+        Node {
+            min_height: px(shape.pick(42, 38, 50)),
+            margin: UiRect::top(px(shape.pick(12, 0, 0))),
+            padding: UiRect::axes(px(shape.pick(18, 10, 10)), px(6)),
+            ..default()
+        },
+        (
+            StayButton,
+            kit::Back,
+            Hint::new(
+                language.pick("Nobody new", "暂不更换"),
+                language.pick(
+                    "The call stays with you as a golden fruit: with it you can call them again whenever you want.",
+                    "这次机会会化为一枚黄金果实，之后随时可以再次招募。",
+                ),
+            ),
+            Name::new("Commander stays"),
+        ),
+    );
 }
 
 fn head(
@@ -225,7 +288,7 @@ fn head(
         Some(RecruitmentSource::Fruit) => language
             .pick(
                 "A golden fruit calls a new commander",
-                "职业果实：新的指挥官",
+                "黄金果实：新的指挥官",
             )
             .to_owned(),
     };
@@ -237,12 +300,14 @@ fn head(
     ));
     if pending.is_some() {
         let old = hero_name(language, leader.kind);
+        // on a monitor the height is short, not the width
+        let apart = shape.pick(" ", "\n", "\n");
         table.spawn((
             words(
                 if language.is_chinese() {
-                    format!("新指挥官接替{old}，保留全部技能与羁绊，并继承{old} 45%的属性、武器与终极技能威力。")
+                    format!("新指挥官接替{old}，保留全部技能与羁绊。\n同时继承{old} 45% 的属性、武器与终极技能威力。")
                 } else {
-                    format!("Whoever you choose leads from now on and keeps all skills and bonds. {old} lives on in them: 45% of the attributes, the weapon and the ultimate.")
+                    format!("Whoever you choose leads from now on and keeps all skills and bonds.{apart}{old} lives on in them: 45% of the attributes, the weapon and the ultimate.")
                 },
                 shape.pick(16.0, 13.0, 14.0),
                 kit::PAPER,
@@ -405,7 +470,7 @@ fn folded(list: &mut ChildSpawnerCommands, offer: &HeroOffer, open: bool, face: 
             align_items: AlignItems::Center,
             column_gap: px(11),
             row_gap: px(4),
-            padding: UiRect::all(px(9)),
+            padding: Frame::Button.room(5.0, 5.0),
             ..default()
         },
     ));
@@ -433,7 +498,6 @@ fn folded(list: &mut ChildSpawnerCommands, offer: &HeroOffer, open: bool, face: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::HeroKind;
 
     fn app(window: Vec2, language: GameLanguage) -> App {
         let mut app = kit::bench::app(window, language);
@@ -458,6 +522,7 @@ mod tests {
 
     #[test]
     fn every_commander_can_be_read_and_taken_in_every_window_and_language() {
+        let mut faults = Vec::new();
         for window in kit::bench::WINDOWS {
             for language in GameLanguage::ALL {
                 let mut app = app(window, language);
@@ -486,7 +551,7 @@ mod tests {
                     deal(&mut app, &offers, pending);
                     for looked_at in &offers {
                         app.world_mut().resource_mut::<HeroState>().preview = Some(*looked_at);
-                        kit::bench::check(&mut app, "Commander card 0");
+                        faults.extend(kit::bench::check(&mut app, "Commander card 0"));
                         let world = app.world_mut();
                         let taken: Vec<_> = world
                             .query::<&HeroChoiceButton>()
@@ -495,9 +560,16 @@ mod tests {
                             .collect();
                         assert!(taken.contains(looked_at));
                         assert_eq!(taken.len(), Shape::of(window).pick(3, 1, 1));
+                        let stays = kit::bench::shows(&mut app, "Commander stays");
+                        assert_eq!(
+                            stays,
+                            pending.is_some(),
+                            "only a second one can be declined"
+                        );
                     }
                 }
             }
         }
+        kit::bench::none(faults);
     }
 }

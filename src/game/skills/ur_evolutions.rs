@@ -9,8 +9,9 @@ use crate::game::{
 
 /// Where somebody is hit, seen from the feet.
 const CHEST: Vec3 = Vec3::new(0.0, 1.1, 0.0);
-#[derive(Resource, Default)]
-struct BranchClock {
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct BranchClock {
     remaining: [f32; 4],
     attack_seen: u64,
     attack_progress: u8,

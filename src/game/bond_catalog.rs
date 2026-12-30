@@ -4,9 +4,15 @@ use super::resources::BondId;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BondEffect {
-    SuppressionOnHit { chance: f32, attack_multiplier: f32 },
+    SuppressionOnHit {
+        chance: f32,
+        attack_multiplier: f32,
+    },
     ExtraAttackChance(f32),
-    SeriesDamagePerCard { family: BondId, amount: f32 },
+    SeriesDamagePerCard {
+        family: BondId,
+        amount: f32,
+    },
     Armor(f32),
     MoveSpeed(f32),
     HealthRegeneration(f32),
@@ -61,9 +67,13 @@ pub enum BondEffect {
     DamageAmplification(f32),
     HealthAmplification(f32),
     SkillDamage(f32),
+    /// Metres.
     AttackRange(f32),
     Evasion(f32),
-    LethalImmunity { seconds: f32, cooldown: f32 },
+    LethalImmunity {
+        seconds: f32,
+        cooldown: f32,
+    },
     Revives(u8),
     StrengthPerLevel(f32),
     AgilityPerLevel(f32),
@@ -110,7 +120,7 @@ pub struct BondFamilyDef {
     pub favored_tags: &'static [Tag],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum BondCardId {
     JourneyStrength,
     JourneyAgility,
@@ -343,8 +353,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Strength Journey",
         family: BondId::Journey,
         rarity: Rarity::R,
-        description: "力量 +20，立即获得20木材。",
-        description_en: "+20 Strength. Gain 20 wood.",
+        description: "力量 +20，立即获得 20 木材。",
+        description_en: "+20 Strength, and 20 wood at once.",
         effects: &[Strength(20.), Wood(20)],
     },
     BondCardDef {
@@ -353,8 +363,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Agility Journey",
         family: BondId::Journey,
         rarity: Rarity::R,
-        description: "敏捷 +20，立即获得20木材。",
-        description_en: "+20 Agility. Gain 20 wood.",
+        description: "敏捷 +20，立即获得 20 木材。",
+        description_en: "+20 Agility, and 20 wood at once.",
         effects: &[Agility(20.), Wood(20)],
     },
     BondCardDef {
@@ -363,8 +373,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Intelligence Journey",
         family: BondId::Journey,
         rarity: Rarity::R,
-        description: "智力 +20，立即获得20木材。",
-        description_en: "+20 Intelligence. Gain 20 wood.",
+        description: "智力 +20，立即获得 20 木材。",
+        description_en: "+20 Intelligence, and 20 wood at once.",
         effects: &[Intelligence(20.), Wood(20)],
     },
     BondCardDef {
@@ -383,8 +393,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Agility Growth",
         family: BondId::Agility,
         rarity: Rarity::Ssr,
-        description: "敏捷增幅 +10%。",
-        description_en: "+10% Agility amplification.",
+        description: "敏捷提高 10%。",
+        description_en: "+10% Agility.",
         effects: &[AgilityAmplification(0.10)],
     },
     BondCardDef {
@@ -394,7 +404,7 @@ const BASE_CARDS: [BondCardDef; 30] = [
         family: BondId::Ranger,
         rarity: Rarity::R,
         description: "敏捷 +30，攻击速度 +15%。",
-        description_en: "+30 Agility and +15% attack speed.",
+        description_en: "+30 Agility, +15% attack speed.",
         effects: &[Agility(30.), AttackSpeed(0.15)],
     },
     BondCardDef {
@@ -404,7 +414,7 @@ const BASE_CARDS: [BondCardDef; 30] = [
         family: BondId::Ranger,
         rarity: Rarity::R,
         description: "敏捷 +30，攻击伤害 +10%。",
-        description_en: "+30 Agility and +10% attack damage.",
+        description_en: "+30 Agility, +10% attack damage.",
         effects: &[Agility(30.), AttackAmplification(0.10)],
     },
     BondCardDef {
@@ -413,9 +423,9 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Sky Archer",
         family: BondId::Ranger,
         rarity: Rarity::Sr,
-        description: "敏捷 +30，攻击距离 +50。",
-        description_en: "+30 Agility and +50 attack range.",
-        effects: &[Agility(30.), AttackRange(50.)],
+        description: "敏捷 +30，射程 +0.5 米。",
+        description_en: "+30 Agility, +0.5 m range.",
+        effects: &[Agility(30.), AttackRange(0.5)],
     },
     BondCardDef {
         id: "ranger_windrunner",
@@ -423,8 +433,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Windrunner",
         family: BondId::Ranger,
         rarity: Rarity::R,
-        description: "敏捷 +30，闪避 +5。",
-        description_en: "+30 Agility and +5 evasion.",
+        description: "敏捷 +30，闪避率 +5%。",
+        description_en: "+30 Agility, +5% evasion.",
         effects: &[Agility(30.), Evasion(5.)],
     },
     BondCardDef {
@@ -433,8 +443,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Judge’s Brush",
         family: BondId::Underworld,
         rarity: Rarity::Sr,
-        description: "生命增幅 +10%；受到致命伤害时免死2秒，冷却120秒。",
-        description_en: "+10% health. Survive lethal damage for 2 seconds; 120-second cooldown.",
+        description: "生命上限 +10%。受到致命伤害后 2 秒内不会倒下，每 120 秒一次。",
+        description_en: "+10% life. Once every 120 s a deadly blow cannot fell you for 2 s.",
         effects: &[
             HealthAmplification(0.10),
             LethalImmunity {
@@ -449,8 +459,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Book of Life",
         family: BondId::Underworld,
         rarity: Rarity::Ssr,
-        description: "伤害增幅 +10%；抵挡一次死亡并立即复活。",
-        description_en: "+10% damage. Prevent one death and revive immediately.",
+        description: "伤害 +10%。第一次倒下时立即复活，不失去生命次数。",
+        description_en: "+10% damage. The first time you fall you stand up again at once, without losing a life.",
         effects: &[DamageAmplification(0.10), Revives(1)],
     },
     BondCardDef {
@@ -459,8 +469,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Divine Might",
         family: BondId::Ascension,
         rarity: Rarity::R,
-        description: "攻击 +20；此后每次升级永久增加3攻击。",
-        description_en: "+20 attack. Each future level grants 3 permanent attack.",
+        description: "攻击力 +20，此后每升一级再 +3。",
+        description_en: "+20 attack, and 3 more with every level from now on.",
         effects: &[Attack(20.), AttackPerLevel(3.)],
     },
     BondCardDef {
@@ -469,8 +479,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Divine Strength",
         family: BondId::Ascension,
         rarity: Rarity::R,
-        description: "力量 +20；此后每次升级永久增加2力量。",
-        description_en: "+20 Strength. Each future level grants 2 permanent Strength.",
+        description: "力量 +20，此后每升一级再 +2。",
+        description_en: "+20 Strength, and 2 more with every level from now on.",
         effects: &[Strength(20.), StrengthPerLevel(2.)],
     },
     BondCardDef {
@@ -479,8 +489,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Divine Wisdom",
         family: BondId::Ascension,
         rarity: Rarity::R,
-        description: "智力 +20；此后每次升级永久增加2智力。",
-        description_en: "+20 Intelligence. Each future level grants 2 permanent Intelligence.",
+        description: "智力 +20，此后每升一级再 +2。",
+        description_en: "+20 Intelligence, and 2 more with every level from now on.",
         effects: &[Intelligence(20.), IntelligencePerLevel(2.)],
     },
     BondCardDef {
@@ -489,8 +499,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Divine Grace",
         family: BondId::Ascension,
         rarity: Rarity::R,
-        description: "敏捷 +20；此后每次升级永久增加2敏捷。",
-        description_en: "+20 Agility. Each future level grants 2 permanent Agility.",
+        description: "敏捷 +20，此后每升一级再 +2。",
+        description_en: "+20 Agility, and 2 more with every level from now on.",
         effects: &[Agility(20.), AgilityPerLevel(2.)],
     },
     BondCardDef {
@@ -499,8 +509,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Divine Body",
         family: BondId::Ascension,
         rarity: Rarity::R,
-        description: "生命上限 +100；此后每次升级永久增加25生命上限。",
-        description_en: "+100 maximum health. Each future level grants 25 permanent maximum health.",
+        description: "生命上限 +100，此后每升一级再 +25。",
+        description_en: "+100 life, and 25 more with every level from now on.",
         effects: &[MaxHealth(100.), HealthPerLevel(25.)],
     },
     BondCardDef {
@@ -519,8 +529,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Strength Growth",
         family: BondId::Strength,
         rarity: Rarity::Ssr,
-        description: "力量增幅 +10%。",
-        description_en: "+10% Strength amplification.",
+        description: "力量提高 10%。",
+        description_en: "+10% Strength.",
         effects: &[StrengthAmplification(0.10)],
     },
     BondCardDef {
@@ -539,8 +549,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Intelligence Growth",
         family: BondId::Intelligence,
         rarity: Rarity::Ssr,
-        description: "智力增幅 +10%。",
-        description_en: "+10% Intelligence amplification.",
+        description: "智力提高 10%。",
+        description_en: "+10% Intelligence.",
         effects: &[IntelligenceAmplification(0.10)],
     },
     BondCardDef {
@@ -549,8 +559,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Preparation",
         family: BondId::Archery,
         rarity: Rarity::R,
-        description: "箭袋数量 +10。",
-        description_en: "+10 quiver capacity.",
+        description: "普通攻击会从箭袋中追加箭矢，射空后 12 秒补满。箭袋容量 +10。",
+        description_en: "Basic attacks also loose arrows from a quiver; an empty one refills after 12 s. It holds 10 more.",
         effects: &[QuiverCapacity(10)],
     },
     BondCardDef {
@@ -569,8 +579,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Volley",
         family: BondId::Archery,
         rarity: Rarity::Sr,
-        description: "多重射击额外发射1支箭；每支箭独立命中与弹射。",
-        description_en: "Multishot fires one extra arrow; each arrow hits and ricochets independently.",
+        description: "每次多射 1 支箭。",
+        description_en: "One more arrow at a time.",
         effects: &[ArrowCount(1)],
     },
     BondCardDef {
@@ -579,8 +589,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Rapid Recharge",
         family: BondId::Archery,
         rarity: Rarity::R,
-        description: "普攻箭矢额外弹射1次；跳距5，每跳保留75%伤害，不重复命中。箭矢充能时间减少5秒。",
-        description_en: "Basic arrows ricochet once more within 5 units, retaining 75% damage per jump without hitting the same foe twice. Arrow recharge takes 5 fewer seconds.",
+        description: "箭矢命中后弹向 5 米内的另一名敌人，保留 75% 伤害。箭袋补满快 5 秒。",
+        description_en: "Arrows leap on to another enemy within 5 m and keep 75% of their damage. The quiver refills 5 s sooner.",
         effects: &[ArrowRechargeReduction(5.), ArrowRicochet(1)],
     },
     BondCardDef {
@@ -589,8 +599,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Sweeping Edge",
         family: BondId::Warpath,
         rarity: Rarity::R,
-        description: "近战普攻额外分裂命中1个前方目标；战士分裂伤害随英雄等级提高，身后敌人不受伤。",
-        description_en: "Melee cleaves one additional foe in front; warrior cleave damage grows with hero level. Foes behind the hero are not hit.",
+        description: "近战攻击多命中身前 1 名敌人。",
+        description_en: "Melee attacks hit one more enemy in front of you.",
         effects: &[MeleeCleave(1)],
     },
     BondCardDef {
@@ -599,8 +609,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Battle Recovery",
         family: BondId::Warpath,
         rarity: Rarity::Sr,
-        description: "每击杀恢复2点英雄生命。",
-        description_en: "Each kill restores 2 hero health.",
+        description: "每次击杀恢复 2 点生命。",
+        description_en: "Every kill restores 2 life.",
         effects: &[HealOnKill(2.)],
     },
     BondCardDef {
@@ -609,8 +619,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Battle Fury",
         family: BondId::Warpath,
         rarity: Rarity::R,
-        description: "近战普攻伤害 +15%。",
-        description_en: "+15% melee basic attack damage.",
+        description: "近战攻击伤害 +15%。",
+        description_en: "+15% melee damage.",
         effects: &[MeleeDamage(0.15)],
     },
     BondCardDef {
@@ -619,8 +629,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Spell Echo",
         family: BondId::Arcanum,
         rarity: Rarity::Sr,
-        description: "法术命中有15%几率回响；额外攻击不再触发回响，与连锁共享1秒冷却。",
-        description_en: "Spell hits have a 15% echo chance. Extra hits cannot trigger echoes; shares a 1-second cooldown with chaining.",
+        description: "法术命中时有 15% 概率回响，再次造成伤害。每秒最多一次。",
+        description_en: "Spells have a 15% chance to echo and strike a second time. At most once a second.",
         effects: &[SpellEchoChance(0.15)],
     },
     BondCardDef {
@@ -629,8 +639,8 @@ const BASE_CARDS: [BondCardDef; 30] = [
         name_en: "Arcane Chain",
         family: BondId::Arcanum,
         rarity: Rarity::Sr,
-        description: "法术命中向附近1个目标连锁；额外攻击不再连锁，与回响共享1秒冷却。",
-        description_en: "Spell hits chain to 1 nearby target. Extra hits cannot chain again; shares a 1-second cooldown with echoes.",
+        description: "法术命中后跃向附近 1 名敌人。每秒最多一次。",
+        description_en: "Spells leap on to one enemy nearby. At most once a second.",
         effects: &[SpellChainTargets(1)],
     },
     BondCardDef {
@@ -659,13 +669,13 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 3,
             effects: &[Gold(100), Wood(100)],
-            description: "获得100金币和100木材，解锁力量、敏捷和智力家族。",
-            description_en: "Gain 100 gold and 100 wood; unlock Strength, Agility and Intelligence.",
+            description: "获得 100 金币与 100 木材，开启羁绊「力量之道」「敏捷之道」「智力之道」。",
+            description_en: "100 gold and 100 wood at once. Opens the bonds Strength, Agility and Intelligence.",
         }],
     },
     BondFamilyDef {
         id: "agility",
-        name: "我要玩敏捷",
+        name: "敏捷之道",
         name_en: "Agility",
         members: &[BondCardId::AgilityTraining, BondCardId::AgilityGrowth],
         prerequisite: Some(BondId::Journey),
@@ -673,8 +683,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 2,
             effects: &[AgilityPerKill(0.04), AgilityPerSecond(0.08)],
-            description: "每击杀敏捷 +0.04，每秒敏捷 +0.08，解锁游侠；游侠与神箭术的出现几率翻倍。",
-            description_en: "Gain 0.04 Agility per kill and 0.08 per second; unlock Ranger; Ranger and Archery come up twice as often.",
+            description: "每次击杀敏捷 +0.04，每秒敏捷 +0.08。开启羁绊「游侠」，它与「神箭术」的卡牌出现概率翻倍。",
+            description_en: "+0.04 Agility for every kill, +0.08 every second. Opens the bond Ranger; its cards and those of Archery come up twice as often.",
         }],
     },
     BondFamilyDef {
@@ -693,14 +703,14 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
             BondBonus {
                 required: 2,
                 effects: &[ArrowCount(1), ArrowPiercing(1)],
-                description: "箭矢数量 +1，穿透 +1。",
-                description_en: "+1 arrow and +1 arrow piercing.",
+                description: "每次多射 1 支箭，箭矢多贯穿 1 名敌人。",
+                description_en: "One more arrow at a time, and arrows go through one more enemy.",
             },
             BondBonus {
                 required: 4,
                 effects: &[ArrowCount(1), ArrowPiercing(1)],
-                description: "再增加1支箭矢和1次穿透。",
-                description_en: "Gain another arrow and another piercing hit.",
+                description: "每次再多射 1 支箭，再多贯穿 1 名敌人。",
+                description_en: "Another arrow at a time, and through another enemy.",
             },
         ],
     },
@@ -714,8 +724,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 2,
             effects: &[Revives(1)],
-            description: "复活次数 +1。",
-            description_en: "Gain one additional revival.",
+            description: "可以再立即复活一次。",
+            description_en: "Once more you stand up again at once when you fall.",
         }],
     },
     BondFamilyDef {
@@ -735,32 +745,32 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
             BondBonus {
                 required: 2,
                 effects: &[HealthAmplificationPerLevel(0.005)],
-                description: "此后每次升级永久增加0.5%生命增幅。",
-                description_en: "Each future level grants 0.5% permanent health amplification.",
+                description: "此后每升一级，生命上限 +0.5%。",
+                description_en: "+0.5% life with every level from now on.",
             },
             BondBonus {
                 required: 3,
                 effects: &[SkillDamagePerLevel(0.005)],
-                description: "此后每次升级永久增加0.5%技能伤害。",
-                description_en: "Each future level grants 0.5% permanent skill damage.",
+                description: "此后每升一级，技能伤害 +0.5%。",
+                description_en: "+0.5% skill damage with every level from now on.",
             },
             BondBonus {
                 required: 4,
                 effects: &[AttackAmplificationPerLevel(0.005)],
-                description: "此后每次升级永久增加0.5%攻击增幅。",
-                description_en: "Each future level grants 0.5% permanent attack amplification.",
+                description: "此后每升一级，攻击伤害 +0.5%。",
+                description_en: "+0.5% attack damage with every level from now on.",
             },
             BondBonus {
                 required: 5,
                 effects: &[DamageAmplificationPerLevel(0.005)],
-                description: "此后每次升级永久增加0.5%伤害增幅。",
-                description_en: "Each future level grants 0.5% permanent damage amplification.",
+                description: "此后每升一级，所有伤害 +0.5%。",
+                description_en: "+0.5% damage of every kind with every level from now on.",
             },
         ],
     },
     BondFamilyDef {
         id: "strength",
-        name: "我要玩力量",
+        name: "力量之道",
         name_en: "Strength",
         members: &[BondCardId::StrengthTraining, BondCardId::StrengthGrowth],
         prerequisite: Some(BondId::Journey),
@@ -768,13 +778,13 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 2,
             effects: &[StrengthPerKill(0.04), StrengthPerSecond(0.08)],
-            description: "每击杀力量 +0.04，每秒力量 +0.08，解锁战意，且其出现几率翻倍。",
-            description_en: "Gain 0.04 Strength per kill and 0.08 per second; unlock Warpath, which comes up twice as often.",
+            description: "每次击杀力量 +0.04，每秒力量 +0.08。开启羁绊「战意」，其卡牌出现概率翻倍。",
+            description_en: "+0.04 Strength for every kill, +0.08 every second. Opens the bond Warpath, whose cards come up twice as often.",
         }],
     },
     BondFamilyDef {
         id: "intelligence",
-        name: "我要玩智力",
+        name: "智力之道",
         name_en: "Intelligence",
         members: &[
             BondCardId::IntelligenceTraining,
@@ -785,8 +795,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 2,
             effects: &[IntelligencePerKill(0.04), IntelligencePerSecond(0.08)],
-            description: "每击杀智力 +0.04，每秒智力 +0.08，解锁秘法，且其出现几率翻倍。",
-            description_en: "Gain 0.04 Intelligence per kill and 0.08 per second; unlock Arcanum, which comes up twice as often.",
+            description: "每次击杀智力 +0.04，每秒智力 +0.08。开启羁绊「秘法」，其卡牌出现概率翻倍。",
+            description_en: "+0.04 Intelligence for every kill, +0.08 every second. Opens the bond Arcanum, whose cards come up twice as often.",
         }],
     },
     BondFamilyDef {
@@ -805,14 +815,14 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
             BondBonus {
                 required: 2,
                 effects: &[AgilityPerArrow(15.)],
-                description: "每支当前箭矢提供15敏捷，动态计算。",
-                description_en: "Gain 15 Agility per current arrow, calculated dynamically.",
+                description: "每次齐射每有 1 支箭，敏捷 +15。",
+                description_en: "+15 Agility for every arrow you shoot at a time.",
             },
             BondBonus {
                 required: 4,
                 effects: &[AgilityAmplificationPerArrow(0.03), JobFruit(1)],
-                description: "每支当前箭矢提供3%敏捷增幅，动态计算；获得1枚职业果实（可招募一位指挥官）。",
-                description_en: "Gain 3% Agility amplification per current arrow, calculated dynamically. Gain 1 golden fruit, which calls another commander.",
+                description: "每次齐射每有 1 支箭，敏捷再提高 3%。获得 1 枚黄金果实（可招募一位指挥官）。",
+                description_en: "+3% Agility for every arrow you shoot at a time, and a golden fruit, which calls another commander.",
             },
         ],
     },
@@ -830,8 +840,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 3,
             effects: &[MeleeDamage(0.10), JobFruit(1)],
-            description: "近战普攻伤害再增加10%，获得1枚职业果实（可招募一位指挥官）。",
-            description_en: "Gain another 10% melee basic attack damage and 1 golden fruit, which calls another commander.",
+            description: "近战攻击伤害再 +10%，获得 1 枚黄金果实（可招募一位指挥官）。",
+            description_en: "Another +10% melee damage, and a golden fruit, which calls another commander.",
         }],
     },
     BondFamilyDef {
@@ -848,8 +858,8 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
         bonuses: &[BondBonus {
             required: 3,
             effects: &[SkillDamage(0.10), JobFruit(1)],
-            description: "技能伤害再增加10%，获得1枚职业果实（可招募一位指挥官）。",
-            description_en: "Gain another 10% skill damage and 1 golden fruit, which calls another commander.",
+            description: "技能伤害再 +10%，获得 1 枚黄金果实（可招募一位指挥官）。",
+            description_en: "Another +10% skill damage, and a golden fruit, which calls another commander.",
         }],
     },
 ];

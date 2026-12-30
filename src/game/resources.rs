@@ -13,14 +13,17 @@ pub enum RecruitmentSource {
     Milestone(u32),
     Fruit,
 }
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RecruitmentProgress {
     pub fruit_count: u32,
     pub claimed_milestones: u8,
     pub absorbed_strength: f32,
     pub absorbed_agility: f32,
     pub absorbed_intelligence: f32,
+    #[serde(skip)]
     pub pending: Option<RecruitmentSource>,
+    #[serde(skip)]
     pub requested: bool,
 }
 impl RecruitmentProgress {
@@ -57,6 +60,16 @@ impl RecruitmentProgress {
         self.pending = None;
         true
     }
+
+    /// Nobody was chosen. The call is not lost: what a level has brought waits as a fruit.
+    pub fn put_off(&mut self) {
+        if let Some(call @ RecruitmentSource::Milestone(_)) = self.pending
+            && self.claim(call)
+        {
+            self.fruit_count += 1;
+        }
+        self.pending = None;
+    }
 }
 
 pub const HERO_REVIVE_BASE_SECONDS: f32 = 8.0;
@@ -76,7 +89,8 @@ pub const DODGE_COOLDOWN_SECONDS: f32 = 4.5;
 pub const DODGE_DISTANCE: f32 = 3.2;
 pub const DODGE_INVULNERABILITY: f32 = 0.22;
 
-#[derive(Resource)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct GameSession {
     pub elapsed: f32,
     pub duration: f32,
@@ -101,8 +115,11 @@ pub struct GameSession {
     pub save_remaining: f32,
     pub skill_points: u32,
     pub skill_rerolls: u32,
+    #[serde(skip)]
     pub paused: bool,
+    #[serde(skip)]
     pub finished: bool,
+    #[serde(skip)]
     pub victory: bool,
 }
 
@@ -156,7 +173,8 @@ impl Default for GameSession {
 }
 
 /// Who did the damage of this expedition: what reached somebody, not what was too much for them.
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DamageLedger {
     pub weapon: f32,
     pub ultimate: f32,
@@ -202,7 +220,8 @@ impl DamageLedger {
 /// Systems that create hero-owned attacks should call [`Self::can_act`] before
 /// doing work. This deliberately lives in the public game API so skills and
 /// equipment can share the same death, stun and invulnerability rules.
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct HeroVitals {
     pub kind: HeroKind,
     pub level: u32,
@@ -215,12 +234,17 @@ pub struct HeroVitals {
     pub permanent_spell_power: f32,
     pub armor: f32,
     pub magic_resistance: f32,
+    #[serde(skip)]
     pub alive: bool,
     pub deaths: u32,
+    #[serde(skip)]
     pub revive_remaining: f32,
+    #[serde(skip)]
     pub invulnerable_remaining: f32,
+    #[serde(skip)]
     pub stunned_remaining: f32,
     /// Whose blow took life the last time.
+    #[serde(skip)]
     pub struck_by: Option<Foe>,
 }
 
@@ -265,6 +289,15 @@ impl HeroVitals {
             stunned_remaining: 0.0,
             struck_by: None,
         }
+    }
+
+    /// As he is when the wave begins again: whoever has fallen stands.
+    pub(crate) fn rested(&self) -> Self {
+        let mut rested = self.clone();
+        if !self.alive {
+            rested.health = self.max_health;
+        }
+        rested
     }
 
     pub fn reset_for_hero(&mut self, kind: HeroKind, level: u32) {
@@ -408,7 +441,8 @@ impl Default for DodgeState {
     }
 }
 
-#[derive(Resource, Clone, Debug, PartialEq)]
+#[derive(Resource, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PlayerBuild {
     pub attack_damage: f32,
     pub attacks_per_second: f32,
@@ -419,6 +453,7 @@ pub struct PlayerBuild {
     pub pierce: u8,
     pub ricochet: u8,
     pub cleave: u8,
+    #[serde(with = "owned")]
     pub owned_bond_cards: [bool; BondCardId::COUNT],
     pub skills: [u8; SkillId::COUNT],
 }
@@ -441,12 +476,36 @@ impl Default for PlayerBuild {
     }
 }
 
-#[derive(Resource)]
+/// The cards one owns, written down by their names.
+mod owned {
+    use super::BondCardId;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    type Owned = [bool; BondCardId::COUNT];
+
+    pub(super) fn serialize<S: Serializer>(owned: &Owned, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(BondCardId::ALL.iter().filter(|card| owned[card.index()]))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Owned, D::Error> {
+        let mut owned = [false; BondCardId::COUNT];
+        for card in Vec::<BondCardId>::deserialize(from)? {
+            owned[card.index()] = true;
+        }
+        Ok(owned)
+    }
+}
+
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SpawnDirector {
+    #[serde(skip)]
     pub enabled: bool,
     /// Which gate on the road is besieged.
+    #[serde(skip)]
     pub gate: usize,
     pub next_elite_at: f32,
+    #[serde(skip)]
     pub boss_spawned: [bool; 5],
 }
 
@@ -473,39 +532,53 @@ impl Default for AttackClock {
 #[derive(Resource, Default)]
 pub struct MoveIntent(pub Vec2);
 
-#[derive(Resource)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ActiveSkill {
     pub cooldown: f32,
     pub remaining: f32,
 }
 
-#[derive(Resource)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TrialState {
     pub level: u8,
+    #[serde(skip)]
     pub active: bool,
+    #[serde(skip)]
     pub remaining: f32,
+    #[serde(skip)]
     pub cooldown: f32,
     /// The next one follows as long as the last one was won.
+    #[serde(skip)]
     pub series: bool,
+    #[serde(skip)]
     pub entity: Option<Entity>,
     pub command_points: u32,
     pub growth_ranks: [u8; CommandGrowth::COUNT],
     pub last_growth: Option<CommandGrowth>,
 }
 
-#[derive(Resource)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct GoldChallengeState {
     pub level: u8,
+    #[serde(skip)]
     pub active: bool,
+    #[serde(skip)]
     pub remaining: f32,
+    #[serde(skip)]
     pub cooldown: f32,
     /// The next one follows as long as the last one was won.
+    #[serde(skip)]
     pub series: bool,
+    #[serde(skip)]
     pub entity: Option<Entity>,
+    #[serde(skip)]
     pub remaining_targets: u8,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CommandGrowth {
     Attack,
     Vitality,
@@ -594,7 +667,8 @@ impl Default for ActiveSkill {
     }
 }
 
-#[derive(Resource, Debug, Clone, Copy)]
+#[derive(Resource, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SelectedHero {
     pub kind: HeroKind,
     pub locked: bool,
@@ -615,7 +689,7 @@ impl Default for SelectedHero {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SkillId(pub u8);
 
 impl SkillId {
@@ -630,7 +704,7 @@ impl SkillId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BondId {
     Journey,
     Agility,
@@ -730,9 +804,16 @@ impl PlayerBuild {
     pub fn skill_rank(&self, id: SkillId) -> u8 {
         self.skills[id.0 as usize]
     }
+
+    /// The skills he has, with their ranks.
+    pub fn learned(&self) -> impl Iterator<Item = (SkillId, u8)> {
+        (0..SkillId::COUNT as u8)
+            .map(|index| (SkillId(index), self.skills[usize::from(index)]))
+            .filter(|(_, rank)| *rank > 0)
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DraftChoice {
     Skill(SkillId),
     Evolution {
@@ -743,25 +824,30 @@ pub enum DraftChoice {
         skill: SkillId,
         path: super::skill_evolution::UrEvolutionPath,
     },
+    /// `old` goes with its ranks, so that `new` can be learned.
     ReplaceSkill {
         old: SkillId,
         new: SkillId,
     },
     Bond(BondCardId),
-    ReplaceBond(BondId),
+    /// `old` goes with all its cards, so that the first one of another family can come.
+    ReplaceBond {
+        old: BondId,
+        new: BondCardId,
+    },
     Encounter(super::encounters::EncounterId),
 }
 
 impl DraftChoice {
-    /// Encounters and bond replacements use the neutral frame.
+    /// Of what is gained. Encounters use the neutral frame.
     pub fn rarity(self) -> Rarity {
         match self {
             Self::Skill(skill) | Self::Evolution { skill, .. } | Self::EvolveUr { skill, .. } => {
                 skill.definition().rarity
             }
             Self::ReplaceSkill { new, .. } => new.definition().rarity,
-            Self::Bond(bond) => bond.rarity(),
-            Self::ReplaceBond(_) | Self::Encounter(_) => Rarity::R,
+            Self::Bond(new) | Self::ReplaceBond { new, .. } => new.rarity(),
+            Self::Encounter(_) => Rarity::R,
         }
     }
 
@@ -771,80 +857,63 @@ impl DraftChoice {
                 skill.title()
             }
             Self::ReplaceSkill { new, .. } => new.title(),
-            Self::Bond(bond) => bond.title().to_string(),
-            Self::ReplaceBond(bond) => bond.title().to_string(),
+            Self::Bond(new) | Self::ReplaceBond { new, .. } => new.title().to_string(),
             Self::Encounter(event) => event.name(super::GameLanguage::English).to_string(),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DraftKind {
     Skill,
     Bond,
-    BondReplacement,
     Encounter,
 }
 
-impl DraftKind {
-    /// What the button is called that this hand came from: giving a family up makes room for a bond.
-    fn drawn_as(self) -> Self {
-        match self {
-            Self::BondReplacement => Self::Bond,
-            kind => kind,
-        }
-    }
-}
-
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DraftState {
     pub choices: Vec<DraftChoice>,
+    #[serde(skip)]
     pub root: Option<Entity>,
     pub kind: Option<DraftKind>,
-    /// The new family already selected from a full seven-slot bond hand.
-    /// It is applied only after the player chooses an existing family to remove.
-    pub pending_bond_replacement: Option<BondCardId>,
+    /// He has taken a card for which something has to go: `choices` asks what, and this is the hand
+    /// it came from.
+    #[serde(skip)]
+    pub(super) before: Vec<DraftChoice>,
     /// Hands put off for later while another kind of hand is on the table.
-    pub(super) aside: Vec<(DraftKind, Vec<DraftChoice>, Option<BondCardId>)>,
+    pub(super) aside: Vec<(DraftKind, Vec<DraftChoice>)>,
 }
 
 impl DraftState {
     /// Lays the hand that is up aside and takes up the one that waits for `kind`, if there is one.
     pub(super) fn turn_to(&mut self, kind: DraftKind) {
-        if self.kind.is_some_and(|up| up.drawn_as() == kind) {
+        if self.kind == Some(kind) {
             return;
         }
         if let Some(up) = self.kind.take() {
-            self.aside.push((
-                up,
-                std::mem::take(&mut self.choices),
-                self.pending_bond_replacement.take(),
-            ));
+            self.aside.push((up, std::mem::take(&mut self.choices)));
         }
-        if let Some(place) = (self.aside.iter()).position(|(up, ..)| up.drawn_as() == kind) {
-            let (up, choices, replacement) = self.aside.swap_remove(place);
-            self.kind = Some(up);
-            self.choices = choices;
-            self.pending_bond_replacement = replacement;
+        if let Some(place) = self.aside.iter().position(|(up, _)| *up == kind) {
+            let (up, choices) = self.aside.swap_remove(place);
+            (self.kind, self.choices) = (Some(up), choices);
         }
     }
 
     /// Is there a hand of `kind` that is paid for and not yet decided?
     pub fn waits(&self, kind: DraftKind) -> bool {
-        (self.aside.iter().map(|(up, ..)| *up))
-            .chain(self.kind)
-            .any(|up| up.drawn_as() == kind)
+        self.kind == Some(kind) || self.aside.iter().any(|(up, _)| *up == kind)
     }
 }
 
 #[derive(Resource)]
-pub struct CaptureTarget(pub Handle<Image>);
+pub struct CaptureTarget(pub bevy::camera::ImageRenderTarget);
 
 pub const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
 
 /// Immutable identity for a run. Keep this value with bug reports or captures
 /// to replay draft, market, wave and affix rolls in the same version.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RunSeed(pub u64);
 
 impl RunSeed {
@@ -863,7 +932,7 @@ impl Default for RunSeed {
     }
 }
 
-#[derive(Resource, Debug, Clone, Copy)]
+#[derive(Resource, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct RunRng(pub u64);
 
 impl Default for RunRng {

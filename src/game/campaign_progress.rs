@@ -1,4 +1,5 @@
 //! Persistent campaign rewards and bounded permanent upgrades, separate from run state.
+use super::storage::{Storage, checksum};
 use super::{ArchiveOutcome, ArchiveState, GameSession, HeroVitals, PlayerBuild, SelectedHero};
 use bevy::prelude::*;
 
@@ -6,15 +7,6 @@ pub const MAX_UPGRADE_LEVEL: u8 = 10;
 pub const UPGRADE_PER_LEVEL: [f32; 6] = [2., 2., 2., 30., 3., 4.];
 const CHAPTERS: usize = 6;
 
-#[derive(Clone, Debug, Default)]
-enum Storage {
-    #[default]
-    Memory,
-    #[cfg(not(target_arch = "wasm32"))]
-    File(std::path::PathBuf),
-    #[cfg(target_arch = "wasm32")]
-    Browser,
-}
 #[derive(Resource, Clone, Debug)]
 pub struct CampaignProgress {
     /// Number of available chapters, indexed from zero by the campaign runner.
@@ -57,19 +49,14 @@ impl CampaignProgress {
         true
     }
     pub fn save(&self) -> Result<(), String> {
-        match &self.storage {
-            Storage::Memory => self.last_error.clone().map_or(Ok(()), Err),
-            #[cfg(not(target_arch = "wasm32"))]
-            Storage::File(path) => save_file(path, &self.encode()),
-            #[cfg(target_arch = "wasm32")]
-            Storage::Browser => browser_storage()?
-                .set_item("rogue_commander_campaign_v1", &self.encode())
-                .map_err(|_| "Could not save campaign progress in browser storage".into()),
+        if self.storage.is_memory() {
+            return self.last_error.clone().map_or(Ok(()), Err);
         }
+        self.storage.write(&self.encode())
     }
     /// Loading errors keep storage detached, so retry cannot overwrite an unread save.
     pub fn can_retry_save(&self) -> bool {
-        self.last_error.is_some() && !matches!(self.storage, Storage::Memory)
+        self.last_error.is_some() && !self.storage.is_memory()
     }
     pub fn persist(&mut self) -> Result<(), String> {
         let result = self.save();
@@ -97,7 +84,7 @@ impl CampaignProgress {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        format!("{body}{:016x}\n", checksum(body.as_bytes()))
+        format!("{body}{:016x}\n", checksum(&body))
     }
     fn decode(text: &str) -> Result<Self, String> {
         let lines = text.lines().collect::<Vec<_>>();
@@ -106,7 +93,7 @@ impl CampaignProgress {
             return Err(invalid());
         }
         let body = format!("{}\n", lines[..5].join("\n"));
-        if u64::from_str_radix(lines[5], 16).ok() != Some(checksum(body.as_bytes())) {
+        if u64::from_str_radix(lines[5], 16).ok() != Some(checksum(&body)) {
             return Err(invalid());
         }
         let unlocked = lines[1].parse::<u8>().map_err(|_| invalid())?;
@@ -141,22 +128,18 @@ impl CampaignProgress {
             ..default()
         })
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn load_from_path(path: impl Into<std::path::PathBuf>) -> Result<Self, String> {
-        let path = path.into();
-        let mut progress = match std::fs::read_to_string(&path) {
-            Ok(text) => Self::decode(&text)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(error) => return Err(format!("Could not read campaign save: {error}")),
+    fn load_from(storage: Storage) -> Result<Self, String> {
+        let mut progress = match storage.read()? {
+            Some(text) => Self::decode(&text)?,
+            None => Self::default(),
         };
-        progress.storage = Storage::File(path);
+        progress.storage = storage;
         Ok(progress)
     }
-}
-fn checksum(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
-    })
+    #[cfg(test)]
+    pub fn load_from_path(path: impl Into<std::path::PathBuf>) -> Result<Self, String> {
+        Self::load_from(Storage::File(path.into()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,8 +211,8 @@ impl CampaignReward {
         Some(result)
     }
 }
-#[derive(Resource, Default)]
-struct AppliedPermanentBonus(bool);
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct AppliedPermanentBonus(bool);
 pub(crate) fn reset_run_progress(world: &mut World) {
     world.insert_resource(CampaignReward::default());
     world.insert_resource(AppliedPermanentBonus::default());
@@ -278,7 +261,7 @@ fn apply_permanent(progress: &CampaignProgress, build: &mut PlayerBuild, vitals:
     vitals.permanent_spell_power += spell_power;
     build.attack_damage += attack;
 }
-fn settle_finished_run(
+pub(super) fn settle_finished_run(
     session: Res<GameSession>,
     archive: Res<ArchiveState>,
     run: Res<super::campaign::CampaignRun>,
@@ -303,94 +286,18 @@ fn settle_finished_run(
         progress.last_error = Some(error);
     }
 }
-fn load(mut progress: ResMut<CampaignProgress>, capture: Option<Res<super::CaptureTarget>>) {
-    #[cfg(not(target_arch = "wasm32"))]
-    let loaded = {
-        let override_path = std::env::var_os("ROGUE_CAMPAIGN_SAVE").map(std::path::PathBuf::from);
-        if capture.is_some() && override_path.is_none() {
-            return;
-        }
-        let path = override_path.or_else(default_path);
-        path.ok_or_else(|| "No writable configuration directory for campaign progress".to_owned())
-            .and_then(CampaignProgress::load_from_path)
-    };
-    #[cfg(target_arch = "wasm32")]
-    let loaded = {
-        if capture.is_some() {
-            return;
-        }
-        browser_storage()
-            .and_then(|storage| {
-                storage
-                    .get_item("rogue_commander_campaign_v1")
-                    .map_err(|_| "Could not read campaign progress".into())
-            })
-            .and_then(|text| {
-                text.map_or_else(
-                    || Ok(CampaignProgress::default()),
-                    |text| CampaignProgress::decode(&text),
-                )
-            })
-            .map(|mut progress| {
-                progress.storage = Storage::Browser;
-                progress
-            })
-    };
-    match loaded {
+pub(super) fn load(
+    mut progress: ResMut<CampaignProgress>,
+    capture: Option<Res<super::CaptureTarget>>,
+) {
+    match Storage::campaign(capture.is_some()).and_then(CampaignProgress::load_from) {
+        Ok(loaded) if loaded.storage.is_memory() => {}
         Ok(loaded) => *progress = loaded,
         Err(error) => {
             warn!("{error}");
             progress.last_error = Some(error);
         }
     }
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn default_path() -> Option<std::path::PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("APPDATA").map(std::path::PathBuf::from))
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
-        })
-        .map(|root| root.join("rogue-commander").join("campaign-v1.save"))
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn save_file(path: &std::path::Path, text: &str) -> Result<(), String> {
-    use std::io::Write;
-    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(std::path::Path::new("."));
-    std::fs::create_dir_all(parent)
-        .map_err(|error| format!("Could not create campaign directory: {error}"))?;
-    let temp = parent.join(format!(
-        ".campaign-{}-{}.tmp",
-        std::process::id(),
-        SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let result = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&temp, path)?;
-        Ok::<_, std::io::Error>(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    result.map_err(|error| format!("Could not save campaign progress: {error}"))
-}
-#[cfg(target_arch = "wasm32")]
-fn browser_storage() -> Result<web_sys::Storage, String> {
-    web_sys::window()
-        .ok_or("Browser window unavailable")?
-        .local_storage()
-        .map_err(|_| "Browser storage unavailable")?
-        .ok_or_else(|| "Browser storage disabled".into())
 }
 
 #[cfg(test)]

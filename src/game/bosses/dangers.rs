@@ -2,7 +2,7 @@ use super::COLOURS;
 use crate::game::{
     BossEnemy, Core, Enemy, GameSession, Hero, HeroVitals,
     bonds::DamageElement,
-    fx::{Fx, Mote, Pool, Shape},
+    fx::{Chip, Fx, Mote, Pool, Shape, Solid},
     resources::Foe,
     road_collision::PARAPET,
 };
@@ -314,20 +314,7 @@ pub(super) fn show_dangers(
                         let from = danger.origin + Vec3::new(-0.6, 3.0, 0.0);
                         let high = (filled * std::f32::consts::PI).sin() * 2.2;
                         let at = from.lerp(danger.target, filled) + Vec3::Y * high;
-                        let colour = COLOURS[usize::from(danger.index.min(4))];
-                        fx.show(
-                            Mote::new(Shape::Glow, at, 0.85)
-                                .colour(colour * 1.6)
-                                .cover(0.35)
-                                .front(3.0),
-                        );
-                        fx.show(
-                            Mote::new(Shape::Star, at, 0.7)
-                                .turned(filled * 9.0)
-                                .colour(Vec3::ONE.lerp(colour, 0.4) * 2.0)
-                                .cover(0.8)
-                                .front(3.1),
-                        );
+                        thrown(&mut fx, &danger, at, filled, dt);
                     }
                 }
                 BossDangerShape::Lane { half_width, length } => {
@@ -353,6 +340,45 @@ pub(super) fn show_dangers(
             fx.pool(danger.target, danger.radius, pool, colour, left, dt);
         }
     }
+}
+
+/// A rock out of the fire or out of the wood, and from the others a ball of what they are made of.
+fn thrown(fx: &mut Fx, danger: &BossTelegraph, at: Vec3, filled: f32, dt: f32) {
+    let colour = COLOURS[usize::from(danger.index.min(4))];
+    if matches!(danger.index, 0 | 4) {
+        let burning = danger.index == 0;
+        let mut rock = Chip::new(Solid::Stone, at, 1.5);
+        rock.turn = Quat::from_euler(EulerRot::XYZ, filled * 9.0, 0.4, filled * 6.0);
+        rock.colour = if burning {
+            Vec3::new(0.10, 0.07, 0.06)
+        } else {
+            Vec3::new(0.30, 0.24, 0.12)
+        };
+        rock.glow = if burning { 2.6 } else { 0.0 };
+        fx.show_chip(rock);
+        if fx.unit() < dt * 30.0 {
+            let aside = fx.anywhere() * 0.4;
+            if burning {
+                fx.flame(at + aside - Vec3::Y * 0.4, 1.3, colour, 0.4);
+            } else {
+                fx.leaves(at + aside, 1, colour);
+            }
+        }
+        return;
+    }
+    fx.show(
+        Mote::new(Shape::Glow, at, 0.85)
+            .colour(colour * 1.6)
+            .cover(0.35)
+            .front(3.0),
+    );
+    fx.show(
+        Mote::new(Shape::Star, at, 0.7)
+            .turned(filled * 9.0)
+            .colour(Vec3::ONE.lerp(colour, 0.4) * 2.0)
+            .cover(0.8)
+            .front(3.1),
+    );
 }
 
 fn break_loose(fx: &mut Fx, danger: &BossTelegraph) {

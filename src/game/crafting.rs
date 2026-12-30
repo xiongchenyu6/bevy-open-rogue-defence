@@ -135,7 +135,8 @@ impl Ingredient {
         }
     }
 }
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CraftingState {
     active: u8,
     acquired: u8,

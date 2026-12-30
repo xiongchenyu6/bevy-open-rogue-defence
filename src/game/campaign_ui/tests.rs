@@ -120,6 +120,77 @@ fn the_road_can_be_walked_with_the_keys() {
     assert_eq!(app.world().resource::<RunRequest>().0, Some(1));
 }
 
+/// A battle was broken off at this gate.
+fn left(app: &mut App, stage: usize) {
+    app.world_mut().resource_mut::<CampaignProgress>().unlocked = 3;
+    app.insert_resource(RunRecord::at(stage, 7));
+    app.update();
+}
+
+fn request(app: &App) -> (Option<usize>, bool) {
+    let world = app.world();
+    (
+        world.resource::<RunRequest>().0,
+        world.resource::<RunRecord>().resume,
+    )
+}
+
+#[test]
+fn a_battle_that_waits_is_shown_first_and_goes_on_with_enter() {
+    let mut app = app();
+    left(&mut app, 1);
+    assert!(names(&mut app).contains(&"Campaign continue".to_owned()));
+    let told = texts(&mut app).concat();
+    assert!(told.contains("wave 7: Stone Warden, level 12"), "{told}");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(request(&app), (Some(1), true));
+    // and in the same way with a second look at the gate
+    let mut app = self::app();
+    left(&mut app, 1);
+    tap(&mut app, Do::Look(1));
+    assert_eq!(request(&app), (Some(1), true));
+}
+
+#[test]
+fn nobody_gives_up_a_battle_without_being_asked() {
+    for gate in [0, 1, 2] {
+        let mut app = app();
+        left(&mut app, 1);
+        for way_back in [KeyCode::Enter, KeyCode::Escape] {
+            tap(&mut app, Do::March(gate));
+            assert!(names(&mut app).contains(&"Campaign give up".to_owned()));
+            key(&mut app, way_back);
+            assert!(names(&mut app).contains(&"Campaign continue".to_owned()));
+        }
+        tap(&mut app, Do::March(gate));
+        tap(&mut app, Do::Keep);
+        assert_eq!(request(&app), (None, false));
+        tap(&mut app, Do::March(gate));
+        tap(&mut app, Do::GiveUp);
+        assert_eq!(request(&app), (Some(gate), false));
+    }
+}
+
+#[test]
+fn whoever_goes_on_from_the_start_page_does_not_stop_on_the_road() {
+    let mut app = app();
+    let mut record = RunRecord::at(0, 3);
+    record.at_once = true;
+    app.insert_resource(record);
+    app.update();
+    assert_eq!(request(&app), (Some(0), true));
+    assert!(!app.world().resource::<RunRecord>().at_once);
+}
+
+#[test]
+fn a_lost_battle_is_told_of() {
+    let mut app = app();
+    app.world_mut().resource_mut::<RunRecord>().lost = true;
+    app.update();
+    let told = texts(&mut app).join(" ");
+    assert!(told.contains("could not be read"), "{told}");
+}
+
 #[test]
 fn a_lesson_is_paid_once_for_each_press() {
     let mut app = app();
@@ -160,6 +231,7 @@ fn a_defeat_leads_back_to_the_same_gate_and_a_victory_to_the_next() {
 
 #[test]
 fn every_page_fits_into_every_window_in_both_languages() {
+    let mut faults = Vec::new();
     for window in kit::bench::WINDOWS {
         for language in GameLanguage::ALL {
             let mut app = with_everything(kit::bench::app(window, language));
@@ -173,12 +245,46 @@ fn every_page_fits_into_every_window_in_both_languages() {
             app.world_mut().resource_mut::<CampaignProgress>().cleared[0] = true;
             for stage in 0..CHAPTER_COUNT {
                 app.world_mut().resource_mut::<Map>().stage = Some(stage);
-                kit::bench::check(&mut app, "Campaign march");
+                faults.extend(kit::bench::check(&mut app, "Campaign march"));
                 foreign(&mut app);
             }
+            for stage in 0..3 {
+                app.insert_resource(RunRecord::at(stage, 25));
+                app.world_mut().resource_mut::<Map>().stage = None;
+                faults.extend(kit::bench::check(&mut app, "Campaign continue"));
+                foreign(&mut app);
+                tap(&mut app, Do::March((stage + 1) % 3));
+                faults.extend(kit::bench::check(&mut app, "Campaign give up"));
+                foreign(&mut app);
+                tap(&mut app, Do::Keep);
+            }
+            app.insert_resource(RunRecord::default());
+            app.world_mut().resource_mut::<Map>().stage = None;
+            // whatever can be wrong, and all is well again
+            let nowhere = std::env::temp_dir().join("rogue-no-such-folder/campaign.save");
+            for trouble in 0..4 {
+                let mut progress = if trouble == 0 {
+                    CampaignProgress::load_from_path(&nowhere).unwrap()
+                } else {
+                    CampaignProgress::default()
+                };
+                (progress.unlocked, progress.cleared[0]) = (3, true);
+                progress.last_error = (trouble < 2).then(|| format!("trouble {trouble}"));
+                app.insert_resource(progress);
+                app.world_mut().resource_mut::<RunRecord>().lost = trouble == 2;
+                app.world_mut().resource_mut::<Map>().unreachable = trouble == 3;
+                faults.extend(kit::bench::check(&mut app, "Campaign worry"));
+                foreign(&mut app);
+                let button = names(&mut app).contains(&"Campaign retry save".to_owned());
+                assert_eq!(button, trouble == 0);
+            }
+            app.world_mut().resource_mut::<Map>().unreachable = false;
             app.world_mut().resource_mut::<CampaignProgress>().upgrades = [0, 1, 9, 10, 4, 3];
             tap(&mut app, Do::Turn(Page::Training));
-            kit::bench::check(&mut app, "Campaign upgrade card 5");
+            faults.extend(kit::bench::check(&mut app, "Campaign upgrade card 5"));
+            if Shape::of(window) == Shape::Wide {
+                faults.extend(kit::bench::point_at_everything(&mut app, "Campaign"));
+            }
             foreign(&mut app);
             let mut progress = CampaignProgress::default();
             let mut reward = CampaignReward::default();
@@ -193,11 +299,12 @@ fn every_page_fits_into_every_window_in_both_languages() {
             (ledger.bonds, ledger.equipment) = (44_444.0, 33_333.0);
             for victory in [true, false] {
                 finish(&mut app, victory);
-                kit::bench::check(&mut app, "Campaign reward total");
+                faults.extend(kit::bench::check(&mut app, "Campaign reward total"));
                 foreign(&mut app);
             }
         }
     }
+    kit::bench::none(faults);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

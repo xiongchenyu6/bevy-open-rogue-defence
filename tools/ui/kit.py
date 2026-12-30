@@ -2,7 +2,8 @@
 """Draws the frames of the interface: ink plates with a bronze edge, buttons, slots, bars, ribbon.
 
 kit.py <assets/ui> [preview.jpg]
-Writes kit.webp (everything at twice its size on screen) and kit.json (where each piece lies: x, y, width, height, border to slice at).
+Writes kit.webp (everything at twice its size on screen) and kit.json. For each piece: x, y, width, height, the border to slice at,
+how far the painted edge reaches inwards, and how much of each corner inside it the edge cuts off.
 """
 import json
 import sys
@@ -107,7 +108,8 @@ def stud(layer, x, y, r, colours=BRONZE):
     return layer.put(ramp(shade, colours), cover(d))
 
 
-def panel(w=160, h=160, top=INK, bottom=DEEP, alpha=0.95, studs=True, colours=BRONZE, band=6.0, cut=18):
+def panel(w=160, h=160, top=INK, bottom=DEEP, alpha=0.95, rich=True, colours=BRONZE, band=6.0, cut=18):
+    """a `rich` one has a second line and studs at its corners"""
     layer = Layer(w, h)
     d = plate(w, h, 8, cut)
     layer.put((0, 0, 0), np.clip(1 - (d + 1) / 8, 0, 1) ** 2 * 0.5 * (d > -3))
@@ -115,8 +117,8 @@ def panel(w=160, h=160, top=INK, bottom=DEEP, alpha=0.95, studs=True, colours=BR
     fill(layer, d + band, top, bottom, alpha)
     layer.metal(d, -0.5, -band, colours)
     layer.put((9, 11, 17), cover(np.abs(d + band + 1.2) - 1.0) * 0.85)
-    layer.put(ramp(np.full(d.shape, 0.42), colours), cover(np.abs(d + band + 7) - 0.8) * 0.5)
-    if studs:
+    if rich:
+        layer.put(ramp(np.full(d.shape, 0.42), colours), cover(np.abs(d + band + 7) - 0.8) * 0.5)
         for x in (15, w - 15):
             for y in (15, h - 15):
                 stud(layer, x, y, 4.6, colours)
@@ -127,7 +129,7 @@ def tooltip(w=96, h=96):
     layer = Layer(w, h)
     d = plate(w, h, 6, 12)
     layer.put((0, 0, 0), np.clip(1 - (d + 1) / 6, 0, 1) ** 2 * 0.5 * (d > -3))
-    fill(layer, d, (24, 30, 42), (14, 18, 27), 0.97, 3)
+    fill(layer, d, (24, 30, 42), (14, 18, 27), 1.0, 3)
     layer.metal(d, -0.5, -3.2)
     return layer.picture()
 
@@ -177,6 +179,38 @@ def backing(round_one, w=112, h=112):
     layer = Layer(w, h)
     d = disc(w, h, 9) if round_one else plate(w, h, 9, 14)
     fill(layer, d, (26, 32, 44), (14, 18, 26), 0.92, 4)
+    return layer.picture()
+
+
+def stick(w=232, h=232):
+    """the field in which a thumb steers: an arrow to each side"""
+    layer = Layer(w, h)
+    d = disc(w, h, 8)
+    layer.put((0, 0, 0), np.clip(1 - (d + 1) / 8, 0, 1) ** 2 * 0.45 * (d > -3))
+    fill(layer, d, INK, DEEP, 0.7, 0)
+    layer.metal(d, -0.5, -5.4)
+    layer.put(ramp(np.full(d.shape, 0.42), BRONZE), cover(np.abs(d + 13) - 0.8) * 0.5)
+    x, y = grid(w, h)
+    x, y = x - w / 2, y - h / 2
+    for out, side in ((x, y), (-x, y), (y, x), (-y, x)):
+        arrow = np.maximum(np.abs(out + np.abs(side) - w * 0.37) * 0.7071 - 2.5, np.abs(side) - 12)
+        layer.put((9, 11, 17), cover(arrow - 1.6) * 0.8)
+        layer.put(ramp(np.full(d.shape, 0.7), BRONZE), cover(arrow))
+    return layer.picture()
+
+
+def knob(w=104, h=104):
+    """what the thumb moves in it"""
+    layer = Layer(w, h)
+    d = disc(w, h, 8)
+    layer.put((0, 0, 0), np.clip(1 - (d + 1) / 8, 0, 1) ** 2 * 0.6 * (d > -3))
+    layer.put((9, 11, 17), cover(d - 1.5))
+    fill(layer, d + 5, (58, 71, 94), (24, 31, 44), 1.0, 0)
+    x, y = grid(w, h)
+    shine = np.exp(-((x - w * 0.38) ** 2 + (y - h * 0.3) ** 2) / (w * 0.2) ** 2)
+    layer.put((168, 190, 220), shine * 0.3 * cover(d + 8))
+    layer.metal(d, -0.5, -6.6)
+    layer.metal(d, -17.0, -20.4)
     return layer.picture()
 
 
@@ -250,36 +284,45 @@ RARITY = {
 }
 
 
+def edge(inset, deep, cut):
+    """What a plate with cut corners leaves free when its edge is painted `deep` inwards from `inset`"""
+    return [round(inset + deep, 1), round(cut - (2 - 2 ** 0.5) * deep, 1)]
+
+
 def pieces():
-    yield "panel", panel(), 40
-    yield "panel_plain", panel(studs=False, band=4.0, cut=14), 32
-    yield "tooltip", tooltip(), 24
+    """name, picture, border, edge"""
+    none = [0, 0]
+    yield "panel", panel(), 40, edge(8, 13.8, 18)
+    yield "panel_plain", panel(rich=False, band=4.0, cut=14), 32, edge(8, 4, 14)
+    yield "tooltip", tooltip(), 24, edge(6, 3.2, 12)
     for kind in ("button", "button_over", "button_down", "button_off", "gold", "gold_over", "gold_down"):
-        yield kind, button(kind), 26
+        yield kind, button(kind), 26, edge(6, 7, 14)
     for kind in ("slot", "slot_ready", "round", "round_ready"):
-        yield kind, slot(kind), 0 if kind.startswith("round") else 30
-    yield "slot_back", backing(False), 30
-    yield "round_back", backing(True), 0
-    yield "bar_frame", bar_frame(), 18
-    yield "bar_fill", bar_fill(), 8
-    yield "ribbon", ribbon(), 0
-    yield "divider", divider(), 0
+        yield kind, slot(kind), 0 if kind.startswith("round") else 30, edge(6, 5.6, 0 if kind.startswith("round") else 16)
+    yield "slot_back", backing(False), 30, none
+    yield "round_back", backing(True), 0, none
+    yield "bar_frame", bar_frame(), 18, edge(5, 4.4, 10)
+    yield "bar_fill", bar_fill(), 8, none
+    yield "ribbon", ribbon(), 0, none
+    yield "divider", divider(), 0, none
     for name, (colours, glow) in RARITY.items():
-        yield name, card(colours, glow), 48
+        yield name, card(colours, glow), 48, edge(10, 13.9, 22)
+    yield "stick", stick(), 0, none
+    yield "knob", knob(), 0, none
     white = np.full((8, 8, 4), 255, np.uint8)
-    yield "white", white, 0
+    yield "white", white, 0, none
 
 
 def main():
     out = Path(sys.argv[1])
     page = np.zeros((1024, 1024, 4), np.uint8)
     table, x, y, tall = {}, 2, 2, 0
-    for name, picture, border in pieces():
+    for name, picture, border, painted in pieces():
         h, w = picture.shape[:2]
         if x + w + 2 > page.shape[1]:
             x, y, tall = 2, y + tall + 4, 0
         page[y:y + h, x:x + w] = picture
-        table[name] = [x, y, w, h, border]
+        table[name] = [x, y, w, h, border, *painted]
         x, tall = x + w + 4, max(tall, h)
     used = y + tall + 2
     page = page[:int(np.ceil(used / 64) * 64)]
