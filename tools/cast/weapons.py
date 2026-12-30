@@ -79,8 +79,7 @@ def grip(b, low, high, radius, colour, wraps=BRONZE, pommel=None):
 def stone_sword():
     b = Weapon(); dice = random.Random(4); grip(b, -0.34, 0.12, 0.028, DARK, WOOD); b.block((0.12, 0.11, 0.11), (0, 0, -0.38), STONE, (0, 45, 0), 0.02); b.block((0.40, 0.12, 0.11), (0, 0, 0.17), STONE, (0, 0, 0), 0.025); b.block((0.17, 0.135, 0.135), (0, 0, 0.17), BRONZE, bevel=0.015)
     rows = [(0.2 + 1.2 * k / 11, 0.135 + dice.uniform(-0.016, 0.018), 0.135 + dice.uniform(-0.016, 0.018)) for k in range(11)] + [(1.44, 0.07, 0.02), (1.5, 0.03, 0.005)]
-    b.blade(straight(rows), 0.085, (0.28, 0.29, 0.31), (0.60, 0.60, 0.56), (0.22, 0.22))
-    for z, high in ((0.46, 0.13), (0.68, 0.10), (0.87, 0.13), (1.08, 0.08)): b.block((0.034, 0.1, high), (0, 0, z), EMBER, (0, 12 if z > 0.6 else -10, 0), 0.006)
+    b.blade(straight(rows), 0.085, (0.40, 0.40, 0.39), (0.62, 0.62, 0.58), (0.22, 0.22))
     for x, y, z in ((0.09, 0.03, 0.26), (-0.1, -0.03, 0.31), (0.1, -0.03, 0.42), (-0.15, 0.02, 0.2)): b.block((0.07, 0.06, 0.06), (x, y, z), MOSS, (20, 30, 40), 0.02)
     return b, STICK
 
