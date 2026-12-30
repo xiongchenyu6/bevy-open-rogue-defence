@@ -9,11 +9,19 @@ const key = (type, id) => new URL('__pwa/' + type + '/' + encodeURIComponent(id)
 const blobKey = file => key('sha256', file.sha256);
 const groupOf = file => file.group || (
   !file.path.startsWith('assets/') || /^assets\/(fonts\/|ui\/(kit|tiles|places)|data\/)/.test(file.path) ? 'core' : 'combat');
-const allGroups = manifest => [...new Set(manifest.files.map(groupOf))];
+// In the order in which the campaign comes to them.
+const placeOf = group => ['core', 'combat', 'gate', 'optional'].indexOf(group.split('-')[0]);
+const allGroups = manifest => [...new Set(manifest.files.map(groupOf))].sort((a, b) => placeOf(a) - placeOf(b) || a.localeCompare(b));
 const selected = (manifest, encoding, groups) => manifest.files.filter(f =>
   (!f.encoding || f.encoding === encoding) && (!groups || groups.includes(groupOf(f))));
 const encodingOf = data => data.wasmEncoding === 'raw' ? 'raw' : 'gzip';
 const send = (port, data) => { try { port.postMessage(data); } catch (_) {} };
+// A download: how many files at once, the pauses before a failed one is asked for again, how long nothing at all may
+// arrive, and when something did the last time.
+const LANES = 8;
+const PAUSES = [400, 1200, 3000];
+const STILL = 20000;
+let arrived = 0;
 let preparation = null;
 let preparationAbort;
 let preparationOwner;
@@ -36,16 +44,30 @@ async function committedManifest() {
   const pointer = await read(META, key('committed', 'current'));
   return pointer ? await read(META, key('version', pointer.version)) || MANIFEST : MANIFEST;
 }
+async function storedBlobs() {
+  return new Set((await (await caches.open(BLOBS)).keys()).map(request => request.url));
+}
+// Every content once, however many paths lead to it.
+function weigh(files, stored) {
+  let totalBytes = 0, downloadBytes = 0;
+  const seen = new Set();
+  for (const file of files) {
+    if (seen.has(file.sha256)) continue;
+    seen.add(file.sha256); totalBytes += file.bytes;
+    if (!stored.has(blobKey(file))) downloadBytes += file.bytes;
+  }
+  return {totalBytes, downloadBytes, ready: downloadBytes === 0};
+}
 async function installedGroups(encoding) {
   const saved = await read(META, key('installed', 'groups'));
   if (saved) return saved;
   // Upgrade a previously complete installation without forgetting its offline content.
   const current = await committedManifest();
-  const cache = await caches.open(BLOBS);
+  const stored = await storedBlobs();
   const groups = ['core'];
   for (const group of allGroups(current).filter(g => g !== 'core')) {
     const files = selected(current, encoding, [group]);
-    if (files.length && (await Promise.all(files.map(f => cache.match(blobKey(f))))).every(Boolean)) groups.push(group);
+    if (files.length && files.every(f => stored.has(blobKey(f)))) groups.push(group);
   }
   await write(META, key('installed', 'groups'), groups);
   return groups;
@@ -59,34 +81,48 @@ async function requestedGroups(manifest, encoding, requested) {
 }
 async function status(encoding, manifest = MANIFEST, requested) {
   if (!manifest) throw new Error('Game manifest missing; rebuild the web release.');
-  const cache = await caches.open(BLOBS);
+  const stored = await storedBlobs();
   const installed = await installedGroups(encoding);
   const required = await requestedGroups(manifest, encoding, requested);
-  const groups = [];
-  for (const id of allGroups(manifest)) {
-    let totalBytes = 0, downloadBytes = 0;
-    const seen = new Set();
-    for (const file of selected(manifest, encoding, [id])) {
-      if (seen.has(file.sha256)) continue;
-      seen.add(file.sha256); totalBytes += file.bytes;
-      if (!(await cache.match(blobKey(file)))) downloadBytes += file.bytes;
-    }
-    groups.push({id, totalBytes, downloadBytes, ready: downloadBytes === 0, installed: installed.includes(id)});
-  }
-  let totalBytes = 0, downloadBytes = 0;
-  const seen = new Set();
-  for (const file of selected(manifest, encoding, required)) {
-    if (seen.has(file.sha256)) continue;
-    seen.add(file.sha256); totalBytes += file.bytes;
-    if (!(await cache.match(blobKey(file)))) downloadBytes += file.bytes;
-  }
+  const groups = allGroups(manifest).map(id =>
+    ({id, ...weigh(selected(manifest, encoding, [id]), stored), installed: installed.includes(id)}));
   return {version: manifest.version, revision: manifest.revision, wasmEncoding: encoding,
     currentVersion: (await committedManifest()).version, groups, installedGroups: installed,
-    ready: downloadBytes === 0, downloadBytes, totalBytes};
+    ...weigh(selected(manifest, encoding, required), stored)};
 }
-async function verifiedFetch(file, progress, signal) {
-  const response = await fetch(new URL(file.url || file.path, SCOPE), {cache: 'no-store', signal});
-  if (!response.ok) throw new Error('Download failed: ' + file.path + ' (' + response.status + ')');
+// A file that fails is asked for again: one lost answer must not end a download of hundreds.
+async function verifiedFetch(file, progress = () => {}, signal) {
+  for (let tries = 0; ; tries++) {
+    signal?.throwIfAborted();
+    let received = 0;
+    try {
+      return await fetchOnce(file, count => { received += count; progress(count); }, signal);
+    } catch (error) {
+      progress(-received);
+      if (signal?.aborted || tries === PAUSES.length) throw error;
+      await new Promise(resolve => setTimeout(resolve, PAUSES[tries]));
+    }
+  }
+}
+async function fetchOnce(file, progress, signal) {
+  const stop = new AbortController();
+  const cancel = () => stop.abort(signal.reason);
+  signal?.addEventListener('abort', cancel);
+  const begun = Date.now();
+  // A file may wait for the others, but not for a line that is dead.
+  const watch = setInterval(() => {
+    if (Date.now() - Math.max(begun, arrived) > STILL) stop.abort(new Error('Nothing arrives: ' + file.path));
+  }, 1000);
+  try {
+    const response = await fetch(new URL(file.url || file.path, SCOPE), {cache: 'no-store', signal: stop.signal});
+    if (!response.ok) throw new Error('Download failed: ' + file.path + ' (' + response.status + ')');
+    return await verified(response, file, count => { arrived = Date.now(); progress(count); });
+  } finally {
+    clearInterval(watch);
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+async function verified(response, file, progress) {
   const reader = response.body && response.body.getReader();
   const chunks = [];
   let size = 0;
@@ -96,12 +132,12 @@ async function verifiedFetch(file, progress, signal) {
       if (done) break;
       chunks.push(value); size += value.byteLength;
       if (size > file.bytes) { await reader.cancel(); throw new Error('Version changed: ' + file.path); }
-      if (progress) progress(value.byteLength);
+      progress(value.byteLength);
     }
   } else {
     const value = new Uint8Array(await response.arrayBuffer());
     chunks.push(value); size = value.length;
-    if (progress) progress(size);
+    progress(size);
   }
   const bytes = new Uint8Array(size);
   let offset = 0;
@@ -122,13 +158,28 @@ async function prepare(encoding, manifest, requested, signal) {
     for (const port of listeners) send(port, {type: 'PROGRESS', received, total: before.downloadBytes});
   };
   report();
-  const cache = await caches.open(BLOBS);
-  for (const file of selected(manifest, encoding, groups)) {
-    signal?.throwIfAborted();
-    if (await cache.match(blobKey(file))) continue;
-    const response = await verifiedFetch(file, count => { received += count; report(); }, signal);
-    await cache.put(blobKey(file), response);
-  }
+  const cache = await caches.open(BLOBS), stored = await storedBlobs();
+  const missing = new Map(selected(manifest, encoding, groups)
+    .filter(file => !stored.has(blobKey(file))).map(file => [file.sha256, file]));
+  const queue = [...missing.values()].sort((a, b) => a.bytes - b.bytes);
+  // Two lanes begin with the largest files and fill the line while the others wait for the answers to the many small
+  // ones. The first file that fails for good ends them all, and what has arrived stays.
+  const stop = new AbortController();
+  const cancel = () => stop.abort(signal.reason);
+  signal.addEventListener('abort', cancel);
+  const lane = async (_, number) => {
+    for (let file; (file = number < 2 ? queue.pop() : queue.shift());) {
+      const response = await verifiedFetch(file, count => { received += count; report(); }, stop.signal);
+      await cache.put(blobKey(file), response);
+    }
+  };
+  try {
+    signal.throwIfAborted();
+    await Promise.all(Array.from({length: LANES}, lane));
+  } catch (error) {
+    stop.abort(error);
+    throw error;
+  } finally { signal.removeEventListener('abort', cancel); }
   const result = await status(encoding, manifest, groups);
   if (!result.ready) throw new Error('The browser could not retain the complete game.');
   const installed = await installedGroups(encoding);

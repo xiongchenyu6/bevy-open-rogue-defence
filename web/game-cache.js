@@ -2,9 +2,7 @@ import { createDownloadUI } from './downloads.js';
 // Startup-only resource preparation and explicit updates. Never reload a live run.
 const card = document.querySelector('#cache-card');
 const label = document.querySelector('#cache-status');
-const meter = document.querySelector('#cache-progress');
 const update = document.querySelector('#cache-update');
-const later = document.querySelector('#cache-later');
 const start = document.querySelector('#start');
 const encoding = typeof DecompressionStream === 'function' ? 'gzip' : 'raw';
 let language = 'en';
@@ -13,7 +11,6 @@ let active;
 let candidate;
 let started = false;
 let busy = false;
-let dismissed = false;
 let state = 'checking';
 let amount = 0;
 let total = 0;
@@ -21,6 +18,9 @@ let checkingUpdate = false;
 let notifiedVersion;
 let currentRevision;
 let availableRevision;
+// The bar of the start page: how many bytes have arrived and how many it will be; nothing when it is over.
+let meter = () => {};
+export function setDownloadMeter(value) { meter = value; }
 const notice = document.createElement('p');
 notice.id = 'update-notice'; notice.hidden = true; notice.setAttribute('role', 'status');
 document.body.append(notice);
@@ -29,27 +29,27 @@ const copy = {
     notice: 'New version available. Open Settings → Downloads & offline play to update after your expedition.',
     checking: 'Checking saved game resources…',
     first: 'Each gate is downloaded the first time you march to it.',
-    ready: 'Game saved. New gates are downloaded on the first march.',
+    ready: 'Game files saved. New gates are downloaded on the first march.',
     available: () => total === 0 ? 'Update saved · Ready to switch versions' : `A new version is available · ${total < 104858 ? "< 0.1" : mb(total)} MB to download`,
     progress: () => `Saving game resources · ${mb(amount)} / ${mb(total)} MB`,
     switching: 'Update ready. Restarting…',
     error: 'Resources could not be saved. Check your connection and available storage, then retry.',
     updateError: 'Update failed. Your current version is still available. Try again when connected.',
     unsupported: 'Local caching is unavailable in this browser. An internet connection is required.',
-    update: 'Download & update', cachedUpdate: 'Use new version', later: 'Later', retry: 'Retry update',
+    update: 'Download & update', cachedUpdate: 'Use new version', retry: 'Retry update',
   },
   'zh-CN': {
     notice: '发现新版本。远征结束后，可在设置 → 下载与离线游玩中更新。',
     checking: '正在检查已保存的游戏资源…',
     first: '每座城关在首次出征时下载。',
-    ready: '游戏已保存，新的城关在首次出征时下载。',
+    ready: '游戏文件已保存，新的城关在首次出征时下载。',
     available: () => total === 0 ? '新版本已保存 · 可直接更新' : `发现新版本 · 需下载 ${total < 104858 ? "小于 0.1" : mb(total)} MB`,
     progress: () => `正在保存游戏资源 · ${mb(amount)} / ${mb(total)} MB`,
     switching: '更新已就绪，正在重新启动…',
     error: '资源保存失败，请检查网络和可用存储空间后重试。',
     updateError: '更新未完成，当前版本仍可使用。联网后可重试。',
     unsupported: '当前浏览器无法保存离线资源，本次需要联网游玩。',
-    update: '下载并更新', cachedUpdate: '使用新版', later: '稍后', retry: '重试更新',
+    update: '下载并更新', cachedUpdate: '使用新版', retry: '重试更新',
   },
 };
 function mb(bytes) { return (bytes / 1048576).toFixed(1); }
@@ -57,16 +57,9 @@ function render() {
   const text = copy[language];
   const value = text[state];
   label.textContent = typeof value === 'function' ? value() : value;
-  card.hidden = started;
-  const offer = !dismissed && !busy && candidate && ['available', 'updateError'].includes(state);
-  update.hidden = !offer;
-  later.hidden = !offer;
+  card.hidden = started || state === 'progress';
+  update.hidden = busy || !candidate || !['available', 'updateError'].includes(state);
   update.textContent = text[state === 'updateError' ? 'retry' : total === 0 ? 'cachedUpdate' : 'update'];
-  later.textContent = text.later;
-  meter.hidden = state !== 'progress';
-  meter.max = Math.max(1, total);
-  meter.value = amount;
-  meter.setAttribute('aria-label', label.textContent);
   notice.textContent = text.notice;
   downloads?.render();
 }
@@ -114,7 +107,7 @@ async function discover() {
       notifiedVersion = next.version; notice.hidden = false;
       setTimeout(() => { notice.hidden = true; }, 10000);
     }
-    if (!dismissed || started) { total = next.downloadBytes; state = 'available'; }
+    total = next.downloadBytes; state = 'available';
   } else {
     candidate = null; availableRevision = null;
     state = currentStatus?.ready ? 'ready' : 'first';
@@ -171,12 +164,13 @@ async function installedWorker() {
   throw new Error('Resource worker is not ready');
 }
 function progress(data) {
-  state = 'progress'; amount = data.received; total = data.total; render();
+  state = 'progress'; amount = data.received; total = data.total;
+  meter(amount, total); render();
 }
 async function prepare(worker, target = 'current', groups) {
   const status = await request(worker, 'STATUS', null, 15000, target, groups);
   if (!status.ready) {
-    amount = 0; total = status.downloadBytes; state = 'progress'; render();
+    progress({received: 0, total: status.downloadBytes});
     await request(worker, 'PREPARE', progress, 120000, target, groups);
   }
   // Best effort: the browser ultimately decides whether persistent storage is granted.
@@ -201,20 +195,12 @@ async function switchVersion(worker, resumeStart) {
   // Prevent the current page from starting old JS while navigation is pending.
   await new Promise(() => {});
 }
+// Whether the files of the start are saved. It is always the version that is there: a new one waits until it is asked for.
 export async function prepareGameCache() {
   busy = true; render();
   try {
     const worker = await installedWorker();
     if (!worker) return false;
-    // A quick Start click can race updatefound. Offer an already-installed new
-    // release before initializing the old engine; Later remains an explicit opt-out.
-    const nextWorker = registration.waiting || worker;
-    const [current, next] = await Promise.all([inspect(worker, 'current'), inspect(nextWorker)]);
-    if (!dismissed && state !== 'updateError' && next && current && next.version !== current.version) {
-      candidate = nextWorker; currentRevision = current.revision; availableRevision = next.revision;
-      total = next.downloadBytes; state = 'available';
-      return 'update-available';
-    }
     await prepare(worker, 'current', ['core']);
     if (worker === registration.waiting) await switchVersion(worker, true);
     active = worker; state = 'ready'; return true;
@@ -234,10 +220,7 @@ update.addEventListener('click', async () => {
   busy = true; start.disabled = true; render();
   try { await prepare(candidate, 'latest'); await switchVersion(candidate, false); }
   catch (error) { console.warn('Game update not activated', error); state = 'updateError'; }
-  finally { busy = false; start.disabled = false; render(); }
-});
-later.addEventListener('click', async () => {
-  dismissed = true; state = (await inspect(active, 'current'))?.ready ? 'ready' : 'first'; render();
+  finally { busy = false; start.disabled = false; meter(); render(); }
 });
 async function checkForUpdates() {
   if (checkingUpdate || busy) return;

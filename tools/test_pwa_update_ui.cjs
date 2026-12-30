@@ -100,7 +100,8 @@ async function main() {
     assert.equal(await page.evaluate(() => localStorage.getItem('rogue-commander-language')), 'en');
     await page.setViewportSize({width: 844, height: 390});
     await page.locator('[data-language="zh-CN"]').click();
-    assert.match(await page.locator('#cache-status').innerText(), /正在/);
+    assert.match(await page.locator('#status').innerText(), /正在/);
+    assert.equal(await page.locator('#cache-card').isHidden(), true, 'one bar and one line tell of the download');
     await page.screenshot({path: path.join(OUTPUT, 'language-during-loading-mobile.png')});
     await page.locator('[data-language="en"]').click();
     await page.setViewportSize({width: 1280, height: 720});
@@ -112,11 +113,15 @@ async function main() {
     assert.equal(requests.filter(r => r.path === 'rogue_commander_bg.wasm').length, 0);
     pass('actual Start button prepares resources before engine initialization');
 
+    assert.equal(await page.evaluate(() => new URL(location).searchParams.has('seed')), false, 'a reload is a new deal');
+
     requests.length = 0;
-    await page.reload();
-    await page.locator('#cache-status').filter({hasText: 'Game saved'}).waitFor();
+    await page.goto(base + '&seed=0x7');
+    await page.locator('#cache-status').filter({hasText: 'Game files saved'}).waitFor();
+    assert.equal(await page.evaluate(() => new URL(location).searchParams.get('seed')), '0x7');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
+    assert.equal(await page.evaluate(() => location.search), '?lang=en', 'the seed of a shared address deals one expedition');
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v1');
     assert.equal(requests.filter(r => r.path !== 'sw.js').length, 0, JSON.stringify(requests));
     pass('actual second Start initializes from saved resources with zero asset downloads');
@@ -195,6 +200,9 @@ async function main() {
     await page.locator('#downloads-confirm').click();
     await page.waitForFunction(() => document.querySelector('#downloads-confirm').hidden);
     assert.equal(requests.filter(r => r.path === 'assets/fonts/OFL.txt').length, 1);
+    assert.deepEqual((await page.locator('#downloads-groups p').allInnerTexts()).map(row => row.split(' · ')[0]), ['Launcher & shared interface',
+      'Commanders, enemies and skills', 'The Dawn Pass', 'The Tidal Causeway', 'The Ember Foundry', 'The Frozen Bridge', 'The Green Cloister',
+      'The Rift Citadel', 'Credits & supporting files'], 'the packs lie in the order of the campaign');
     await page.screenshot({path: path.join(OUTPUT, 'offline-manager-mobile.png')});
     await page.locator('#downloads-remove').click();
     await page.locator('#downloads-summary').filter({hasText: 'Resources in an open expedition cannot be removed'}).waitFor();
@@ -255,19 +263,19 @@ async function main() {
     await page.locator('#cache-update').waitFor({state: 'visible'});
     for (const [width, height] of [[1280,720], [844,390], [393,852]]) {
       await page.setViewportSize({width, height});
-      for (const selector of ['#start', '#cache-update', '#cache-later']) {
+      for (const selector of ['#start', '#cache-update']) {
         const box = await page.locator(selector).boundingBox();
         assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width + 1 && box.y + box.height <= height + 1, `${selector} clipped at ${width}x${height}: ${JSON.stringify(box)}`);
       }
       await page.screenshot({path: path.join(OUTPUT, `update-offer-${width}x${height}.png`)});
     }
-    pass('update offer and both actions fit desktop, landscape phone and portrait viewports');
-    await page.locator('#cache-later').click();
-    await page.locator('#cache-update').waitFor({state: 'hidden'});
+    pass('update offer and Start fit desktop, landscape phone and portrait viewports');
     await page.locator('#start').click();
     await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v1');
-    pass('Later starts the old engine instead of silently upgrading');
+    await page.evaluate(() => window.rogueOpenDownloads());
+    await page.locator('#downloads-update-apply').waitFor({state: 'visible'});
+    pass('Start plays the version that is there while an update is offered, and the settings go on offering it');
 
     await context.close();
     context = await launch();
@@ -277,7 +285,7 @@ async function main() {
     assert.match(await page.locator('#cache-status').textContent(), /new version/);
     pass('update offer survives a full browser restart and natural worker activation');
     await page.locator('#cache-update').click();
-    await page.waitForFunction(() => document.querySelector('#cache-status').textContent.includes('Game saved'));
+    await page.waitForFunction(() => document.querySelector('#cache-status').textContent.includes('Game files saved'));
     await page.locator('#start').click();
     await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v2');
@@ -386,7 +394,7 @@ async function main() {
     await page.screenshot({path:path.join(OUTPUT,'live-update-ready-after-expedition.png')});
     await page.locator('#downloads-update-apply').click();
     await page.locator('#start').waitFor({state:'visible'});
-    await page.locator('#cache-status').filter({hasText:'Game saved'}).waitFor();
+    await page.locator('#cache-status').filter({hasText:'Game files saved'}).waitFor();
     await page.locator('#start').click();
     await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v2');
@@ -406,14 +414,9 @@ async function main() {
     });
     await page.reload();
     await page.locator('#start').click();
-    await page.locator('#cache-update').waitFor({state:'visible'});
-    assert.equal(await page.evaluate(() => window.fixtureEngineVersion), undefined);
-    assert.equal(await page.locator('#start').isEnabled(), true);
-    await page.locator('#cache-later').click();
-    await page.locator('#start').click();
     await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v2');
-    pass('quick Start racing delayed initial STATUS offers waiting update before loading engine; explicit Later starts installed version');
+    pass('a quick Start before the first STATUS has answered plays the installed version too');
     assert.deepEqual(errors, []);
     await fs.writeFile(path.join(OUTPUT, 'results.json'), JSON.stringify({passed: results, pageErrors: errors, engine: 'stub only; production HTML/CSS/PWA/SW and real CacheStorage'}, null, 2));
     console.log(`\n${results.length} real startup-UI scenarios passed; evidence: ${OUTPUT}`);

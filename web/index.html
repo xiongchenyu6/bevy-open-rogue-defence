@@ -42,8 +42,7 @@
         <p id="status" role="status"></p>
         <section id="cache-card" aria-live="polite">
           <p id="cache-status"></p>
-          <progress id="cache-progress" hidden max="1" value="0"></progress>
-          <div id="cache-actions"><button id="cache-update" type="button" hidden></button><button id="cache-later" type="button" hidden></button></div>
+          <button id="cache-update" type="button" hidden></button>
         </section>
         <section id="install-card" hidden>
           <p id="install-summary"></p>
@@ -65,7 +64,7 @@
     </dialog>
     <script type="module">
       import { setInstallLanguage } from "./pwa.js";
-      import { setCacheLanguage, prepareGameCache, markGameStarted, consumeCacheResume } from "./game-cache.js";
+      import { setCacheLanguage, setDownloadMeter, prepareGameCache, markGameStarted, consumeCacheResume } from "./game-cache.js";
       const loading = document.querySelector("#loading");
       const progress = document.querySelector("#progress-fill");
       const start = document.querySelector("#start");
@@ -85,7 +84,6 @@
           start: "Play",
           loading: "Loading",
           download: (received, total) => `Loading ${received} of ${total} MB`,
-          downloadUnknown: (received) => `Loading ${received} MB`,
           opening: "Opening the gate",
           ready: "The gate is open",
           loadError: "The game could not be loaded. Check the connection or update the browser, then try again.",
@@ -102,7 +100,6 @@
           start: "开始游戏",
           loading: "加载中",
           download: (received, total) => `正在加载 ${received} / ${total} MB`,
-          downloadUnknown: (received) => `正在加载 ${received} MB`,
           opening: "正在开启城门",
           ready: "城门已开",
           loadError: "游戏加载失败。请检查网络或更新浏览器后重试。",
@@ -209,54 +206,7 @@
       // Called by the running game settings; preserve the current run and canvas.
       window.rogueCommanderLanguage = (value) => setLanguage(value);
 
-      function normalizeRunSeed(value) {
-        const raw = value?.trim() ?? "";
-        if (!/^(?:0[xX][0-9a-fA-F]+|[0-9]+)$/.test(raw)) return null;
-        try {
-          const parsed = BigInt(raw);
-          if (parsed < 0n || parsed > 0xffffffffffffffffn) return null;
-          return `0x${parsed.toString(16).padStart(16, "0")}`;
-        } catch {
-          return null;
-        }
-      }
-
-      function ensureRunSeedInUrl() {
-        try {
-          const url = new URL(window.location.href);
-          const supplied = normalizeRunSeed(url.searchParams.get("seed"));
-          if (supplied) {
-            url.searchParams.set("seed", supplied);
-            history.replaceState(history.state, "", url);
-            return;
-          }
-
-          let seed;
-          if (globalThis.crypto?.getRandomValues) {
-            const words = new Uint32Array(2);
-            do {
-              globalThis.crypto.getRandomValues(words);
-            } while (words[0] === 0 && words[1] === 0);
-            seed = `0x${words[0].toString(16).padStart(8, "0")}${words[1]
-              .toString(16)
-              .padStart(8, "0")}`;
-          } else {
-            const fallback =
-              (BigInt(Date.now()) << 20n) ^
-              BigInt(Math.floor(Math.random() * 0x100000000));
-            seed = `0x${BigInt.asUintN(64, fallback)
-              .toString(16)
-              .padStart(16, "0")}`;
-          }
-          url.searchParams.set("seed", seed);
-          history.replaceState(history.state, "", url);
-        } catch (error) {
-          console.warn("Run seed URL setup failed; using engine entropy.", error);
-        }
-      }
-
       setLanguage(resolveInitialLanguage());
-      ensureRunSeedInUrl();
 
       for (const button of languageButtons) {
         button.addEventListener("click", () => {
@@ -286,30 +236,43 @@
         }
       }
 
-      async function downloadCompressedWasm() {
+      // One bar from the click to the first picture: what is downloaded, the engine unpacked, the engine begun.
+      let reached = 0;
+      function advance(share) {
+        reached = Math.max(reached, share);
+        progress.style.width = `${(reached * 100).toFixed(1)}%`;
+      }
+      function rewind() {
+        reached = 0;
+        progress.style.width = "0";
+      }
+      const megabytes = (bytes) => (bytes / 1048576).toFixed(1);
+      setDownloadMeter((received, total) => {
+        if (total) {
+          advance((received / total) * 0.88);
+          setStatus("download", megabytes(received), megabytes(total));
+        } else {
+          rewind();
+          setStatus("idle");
+        }
+      });
+
+      // It comes from the network only where nothing can be saved, and only then is there something to count.
+      async function unpackEngine(saved) {
         if (typeof DecompressionStream !== "function") return undefined;
 
         const response = await fetch("./rogue_commander_bg.wasm.gz");
         if (!response.ok || !response.body) return undefined;
 
         const total = Number(response.headers.get("content-length") || 0);
+        const from = reached;
         let received = 0;
         const meter = new TransformStream({
           transform(chunk, controller) {
             received += chunk.byteLength;
             if (total) {
-              const percent = Math.min(92, 8 + (received / total) * 84);
-              progress.style.width = `${percent}%`;
-              setStatus(
-                "download",
-                (received / 1048576).toFixed(1),
-                (total / 1048576).toFixed(1),
-              );
-            } else {
-              setStatus(
-                "downloadUnknown",
-                (received / 1048576).toFixed(1),
-              );
+              advance(from + (received / total) * (0.95 - from));
+              if (!saved) setStatus("download", megabytes(received), megabytes(total));
             }
             controller.enqueue(chunk);
           },
@@ -334,42 +297,46 @@
         if (Math.abs(ratio - devicePixelRatio) > 0.1) delete ResizeObserverEntry.prototype[answer];
       }
 
+      function begun() {
+        markGameStarted();
+        loading.classList.add("hidden");
+        // A seed in the address deals one expedition; after a reload the cards are dealt anew.
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("seed")) {
+          url.searchParams.delete("seed");
+          history.replaceState(history.state, "", url);
+        }
+      }
+
       start.addEventListener("click", async () => {
         start.disabled = true;
         setStartLabel("loading");
         setStatus("opening");
-        progress.style.width = "8%";
+        rewind();
         void fillTheScreen();
 
         try {
-          if (await prepareGameCache() === 'update-available') {
-            setStatus("idle"); progress.style.width = "0";
-            start.disabled = false; setStartLabel("start");
-            return;
-          }
-          const { default: init } = await import("./rogue_commander.js");
-          const wasm = await downloadCompressedWasm();
+          const saved = await prepareGameCache();
           setStatus("opening");
-          progress.style.width = "96%";
+          const { default: init } = await import("./rogue_commander.js");
+          const wasm = await unpackEngine(saved);
+          setStatus("opening");
+          advance(0.96);
           await checkDevicePixels();
           await init(wasm ? { module_or_path: wasm } : undefined);
           setStatus("ready");
-          progress.style.width = "100%";
+          advance(1);
           document.querySelector("#bevy-canvas")?.focus();
           void keepScreenAwake();
-          window.setTimeout(() => {
-            markGameStarted();
-            loading.classList.add("hidden");
-          }, 250);
+          window.setTimeout(begun, 250);
         } catch (error) {
           console.error(error);
           const message = String(error);
           if (message.includes("Using exceptions for control flow")) {
-            markGameStarted();
-            loading.classList.add("hidden");
+            begun();
           } else {
             setStatus("loadError");
-            progress.style.width = "0";
+            rewind();
             start.disabled = false;
             setStartLabel("retry");
           }

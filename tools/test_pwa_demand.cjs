@@ -47,6 +47,8 @@ async function main() {
     await fs.writeFile(path.join(directory, 'assets/models/shared.glb'), 'shared-model');
     await fs.writeFile(path.join(directory, 'assets/data/campaign.json'), JSON.stringify({damage: revision === 'v1' || revision === 'v2' ? 1 : 2}));
     await fs.writeFile(path.join(directory, 'assets/fonts/OFL.txt'), 'optional-license-' + revision);
+    await fs.mkdir(path.join(directory, 'assets/places/dawn_pass'), {recursive: true});
+    for (let number = 0; number < 24; number++) await fs.writeFile(path.join(directory, `assets/places/dawn_pass/${number}.webp`), `stone ${number}`);
     const engine = Buffer.from('same-engine-for-data-only-update');
     await fs.writeFile(path.join(directory, 'rogue_commander_bg.wasm'), engine);
     await fs.writeFile(path.join(directory, 'rogue_commander_bg.wasm.gz'), gzipSync(engine));
@@ -57,6 +59,9 @@ async function main() {
   const allFiles = Object.values(fixtures).flatMap(f => f.manifest.files.map(file => ({file, directory: f.directory})));
   let current = 'v1', corrupt = false, holdCombat = false, heldCombat = false, releaseCombat;
   let combatGate;
+  // A far server: how long every answer takes, how many wait for theirs, and which file fails how many times.
+  let far = 0, waitingNow = 0, waitingMost = 0;
+  const failing = new Map();
   const requests = [];
   const server = http.createServer(async (request, response) => {
     const pathname = decodeURIComponent(new URL(request.url, 'http://fixture').pathname);
@@ -67,6 +72,10 @@ async function main() {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Service-Worker-Allowed', '/game/');
     if (!pathname.startsWith('/game/') || transport.includes('..')) { response.writeHead(404).end(); return; }
+    waitingMost = Math.max(waitingMost, ++waitingNow);
+    await new Promise(resolve => setTimeout(resolve, far));
+    waitingNow--;
+    if (failing.get(relative) > 0) { failing.set(relative, failing.get(relative) - 1); response.writeHead(503).end(); return; }
     try {
       let bytes = await fs.readFile(path.join(immutable?.directory || fixtures[current].directory, relative));
       if (corrupt && immutable?.file.path === 'assets/models/enemy.glb' && immutable.directory === fixtures.v4.directory) bytes = Buffer.alloc(bytes.length, 88);
@@ -174,6 +183,30 @@ async function main() {
     assert.equal(await read(page, 'assets/models/enemy.glb'), 'enemy-v4');
     assert.ok(cleaned.groups.find(g => g.id === 'core').ready);
     pass('storage cleanup can remove optional bytes but refuses core and active battle resources');
+
+    await context.setOffline(false);
+    assert.deepEqual(cleaned.groups.map(g => g.id), ['core', 'combat', 'gate-1', 'optional']);
+    const stone = 'assets/places/dawn_pass/7.webp';
+    const fetchGate = async () => {
+      assert.equal((await rpc(page, 'controller', 'REMOVE_GROUPS', {groups: ['gate-1']})).type, 'DONE');
+      requests.length = 0;
+      return rpc(page, 'controller', 'PREPARE', {target: 'current', groups: ['gate-1']});
+    };
+    failing.set(stone, 3);
+    const healed = await fetchGate();
+    assert.equal(healed.type, 'DONE', JSON.stringify(healed));
+    assert.equal(requests.filter(r => r.path === stone).length, 4);
+    assert.equal(healed.progress.at(-1).received, healed.progress.at(-1).total, 'bytes of a failed try do not count');
+    failing.set(stone, 4);
+    assert.equal((await fetchGate()).type, 'ERROR');
+    assert.equal(requests.filter(r => r.path !== stone).length, 23, 'what else was asked for has arrived once');
+    pass('a file that fails is asked for three times more before the player is');
+    failing.clear(); far = 150; waitingMost = 0;
+    const begun = Date.now();
+    assert.equal((await fetchGate()).type, 'DONE');
+    const seconds = (Date.now() - begun) / 1000;
+    assert.ok(waitingMost >= 4 && seconds < 24 * 0.15 / 2, `${waitingMost} at once, ${seconds} s`);
+    far = 0; save('far-server'); pass('files are fetched several at once: 24 answers of 150 ms take ' + seconds.toFixed(1) + ' s');
     assert.deepEqual(errors, []);
     await page.screenshot({path: path.join(OUTPUT, 'offline-after-demand-update.png')});
     await fs.writeFile(path.join(OUTPUT, 'results.json'), JSON.stringify({passed, requests: receipts, errors}, null, 2));
