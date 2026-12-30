@@ -1,5 +1,5 @@
 """pics.py <jobs.json> [--turn 6] [--sheet out.jpg] [--cols 6] [--cell 420x520]
-Runs on gz-pc inside `far.sh gpu`, so it already owns the card: paints the next --turn missing pictures of the list, then makes a contact sheet of what is there.
+Expects to own the graphics card: paints the next --turn missing pictures of the list, then makes a contact sheet of what is there.
 jobs: [{"out": "rogue/cast/sheets/x.0.png", "size": "1024x1280", "seed": 1, "prompt": "...", "refs": ["rogue/..png"], "model": "klein", "steps": 4, "label": "x 0"}]; paths relative to $GAMES_ART"""
 import argparse, json, os, subprocess, time
 G = os.environ.get("GAMES_ART", os.path.expanduser("~/games-art"))
