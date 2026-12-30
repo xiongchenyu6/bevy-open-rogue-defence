@@ -79,7 +79,18 @@ impl Plugin for HeroPlugin {
                     .before(super::progression::ProgressionSet)
                     .before(SurvivalSet),
             )
-            .add_systems(PostUpdate, draft::lay.before(kit::Look));
+            .add_systems(PostUpdate, (draft::lay.before(kit::Look), appear));
+    }
+}
+
+/// Nobody stands before the gate until somebody has been given the command.
+fn appear(chosen: Res<SelectedHero>, mut heroes: Query<&mut Visibility, With<Hero>>) {
+    for mut seen in &mut heroes {
+        seen.set_if_neq(if chosen.locked {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 
@@ -568,6 +579,20 @@ mod tests {
             .ready = true;
         take(&mut app);
         assert_ne!(app.world().resource::<SelectedHero>().kind, old);
+    }
+
+    #[test]
+    fn nobody_stands_at_the_gate_before_somebody_is_chosen() {
+        let mut app = App::new();
+        app.init_resource::<SelectedHero>()
+            .add_systems(Update, appear);
+        let hero = app.world_mut().spawn((Hero, Visibility::Inherited)).id();
+        app.update();
+        let seen = |app: &App| *app.world().get::<Visibility>(hero).unwrap();
+        assert_eq!(seen(&app), Visibility::Hidden);
+        app.world_mut().resource_mut::<SelectedHero>().locked = true;
+        app.update();
+        assert_eq!(seen(&app), Visibility::Inherited);
     }
 
     #[test]
