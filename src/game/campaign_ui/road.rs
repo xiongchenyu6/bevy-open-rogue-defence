@@ -2,10 +2,10 @@
 use super::*;
 use crate::game::{
     campaign::{Chapter, ChapterCatalog},
-    content::{BOSSES, ENEMIES},
+    content::{BOSSES, ENEMIES, HEROES},
     controller_input::ControllerDisabled,
     kit::{Frame, Lit, Rim},
-    localization::{chapter_name, title_case},
+    localization::{chapter_name, hero_name, title_case},
     waves::BESIEGERS,
 };
 use bevy::ecs::system::SystemParam;
@@ -151,19 +151,26 @@ pub(super) fn lay(
             kit::lifted(),
             Name::new("Campaign gate"),
         ));
-        let story = kit::prose(
-            block,
-            story(language, stage),
-            shape.pick(19.0, 14.5, 16.0),
-            kit::PAPER,
-        );
-        block.commands().entity(story).insert(kit::lifted());
+        // what is wrong is told where the gate would tell its story
+        if !worry(block, face, progress) {
+            let story = kit::prose(
+                block,
+                story(language, stage),
+                shape.pick(19.0, 14.5, 16.0),
+                kit::PAPER,
+            );
+            block.commands().entity(story).insert(kit::lifted());
+        }
         if let Some(catalog) = &sources.catalog {
             numbers(block, face, catalog.chapter(stage));
         }
-        besiegers(block, face);
-        reward(block, face, progress);
-        worry(block, face, progress);
+        let waiting = face.waiting.as_ref().filter(|battle| battle.stage == stage);
+        if let Some(battle) = waiting {
+            left_standing(block, face, battle);
+        } else {
+            besiegers(block, face);
+            reward(block, face, progress);
+        }
         block
             .spawn(Node {
                 width: if shape == Shape::Tall {
@@ -172,9 +179,45 @@ pub(super) fn lay(
                     auto()
                 },
                 margin: UiRect::top(px(shape.pick(10, 3, 4))),
-                ..kit::row(12.0)
+                flex_wrap: if shape == Shape::Tall {
+                    FlexWrap::Wrap
+                } else {
+                    FlexWrap::NoWrap
+                },
+                row_gap: px(10),
+                ..kit::row(shape.pick(12.0, 8.0, 12.0))
             })
             .with_children(|ways| {
+                // three of them stand side by side on a phone that lies
+                let padding = UiRect::axes(px(shape.pick(18, 12, 18)), px(8));
+                if let Some(battle) = waiting {
+                    let label = if shape == Shape::Low {
+                        language.pick("Continue", "继续").to_owned()
+                    } else if language.is_chinese() {
+                        format!("继续第 {} 波", battle.wave)
+                    } else {
+                        format!("Continue wave {}", battle.wave)
+                    };
+                    kit::button(
+                        ways,
+                        Press::Gold,
+                        &label,
+                        None,
+                        Node {
+                            min_width: px(shape.pick(220, 126, 200)),
+                            min_height: px(shape.pick(58, 42, 54)),
+                            padding,
+                            flex_grow: if shape == Shape::Tall { 1.0 } else { 0.0 },
+                            flex_basis: if shape == Shape::Tall {
+                                percent(100)
+                            } else {
+                                auto()
+                            },
+                            ..default()
+                        },
+                        (Do::Continue, Name::new("Campaign continue")),
+                    );
+                }
                 let before = gate_number(language, stage.saturating_sub(1));
                 let first = if language.is_chinese() {
                     format!("先守住{before}")
@@ -183,16 +226,27 @@ pub(super) fn lay(
                 };
                 let march = kit::button(
                     ways,
-                    if open { Press::Gold } else { Press::Plain },
-                    if open {
+                    if open && waiting.is_none() {
+                        Press::Gold
+                    } else {
+                        Press::Plain
+                    },
+                    if waiting.is_some() {
+                        language.pick("Start over", "重新出征")
+                    } else if open {
                         language.pick("March out", "出征")
                     } else {
                         first.as_str()
                     },
                     None,
                     Node {
-                        min_width: px(shape.pick(220, 170, 200)),
+                        min_width: if waiting.is_some() {
+                            auto()
+                        } else {
+                            px(shape.pick(220, 170, 200))
+                        },
                         min_height: px(shape.pick(58, 42, 54)),
+                        padding,
                         flex_grow: if shape == Shape::Tall { 1.0 } else { 0.0 },
                         ..default()
                     },
@@ -210,6 +264,7 @@ pub(super) fn lay(
                     None,
                     Node {
                         min_height: px(shape.pick(58, 42, 54)),
+                        padding,
                         ..default()
                     },
                     (Do::Turn(Page::Training), Name::new("Campaign training")),
@@ -217,6 +272,85 @@ pub(super) fn lay(
             });
     });
     strip(page, face, sources, progress);
+}
+
+/// The battle that was broken off here.
+fn left_standing(block: &mut ChildSpawnerCommands, face: &Face, battle: &Head) {
+    let (language, size) = (face.language, face.shape.pick(17.0, 14.0, 15.5));
+    let who = hero_name(language, battle.hero);
+    let text = if language.is_chinese() {
+        format!(
+            "你的战斗停在第 {} 波：{who}，等级 {}。它从这一波开始时接着打。",
+            battle.wave, battle.level
+        )
+    } else {
+        format!(
+            "Your battle waits in wave {}: {who}, level {}. It goes on at the start of that wave.",
+            battle.wave, battle.level
+        )
+    };
+    block
+        .spawn(Node {
+            width: percent(100),
+            ..kit::row(10.0)
+        })
+        .with_children(|line| {
+            let face = format!("hero_{}", HEROES[battle.hero.index()].id);
+            kit::medal(line, size * 2.6, face, Pickable::IGNORE);
+            line.spawn(Node {
+                flex_basis: px(0),
+                flex_grow: 1.0,
+                ..kit::column(0.0)
+            })
+            .with_children(|words| {
+                let text = kit::prose(words, &text, size, kit::PAPER);
+                words.commands().entity(text).insert(kit::lifted());
+            });
+        });
+}
+
+/// Another expedition would be the end of the battle that waits.
+pub(super) fn ask(page: &mut ChildSpawnerCommands, face: &Face) {
+    let (Some(battle), Some(gate)) = (&face.waiting, face.asked) else {
+        return;
+    };
+    let language = face.language;
+    let (here, there) = (
+        chapter_name(language, battle.stage),
+        chapter_name(language, gate),
+    );
+    let who = hero_name(language, battle.hero);
+    let (wave, level) = (battle.wave, battle.level);
+    let text = match (language.is_chinese(), battle.stage == gate) {
+        (true, true) => format!(
+            "{here}还有一场没打完的战斗：第 {wave} 波，{who}，等级 {level}。重新出征，它就没有了。"
+        ),
+        (true, false) => format!(
+            "{here}还有一场没打完的战斗：第 {wave} 波，{who}，等级 {level}。向{there}出征，它就没有了。"
+        ),
+        (false, true) => format!(
+            "At {here} a battle waits for you: wave {wave}, {who}, level {level}. If you start over, it is lost."
+        ),
+        (false, false) => format!(
+            "At {here} a battle waits for you: wave {wave}, {who}, level {level}. If you march to {there}, it is lost."
+        ),
+    };
+    crate::game::settings::question(
+        page,
+        face.shape,
+        [
+            language.pick("Give up the battle?", "放弃那场战斗？"),
+            &text,
+        ],
+        (
+            language.pick("Keep it", "留着"),
+            (Do::Keep, Name::new("Campaign keep")),
+        ),
+        (
+            language.pick("Give it up", "放弃"),
+            (Do::GiveUp, Name::new("Campaign give up")),
+        ),
+    );
 }
 
 /// How hard it is here, in four numbers.

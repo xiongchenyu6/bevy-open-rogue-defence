@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The built game in a real browser: from the start page into a battle, once more without a network, and
-// with a finger on a phone as Chrome imitates it.
+// The built game in a real browser: from the start page into a battle, on with it after the browser was closed and
+// without a network, and a new one with a finger on a phone as Chrome imitates it.
 // PWA_GAME_URL is where dist/ is served, PWA_GAME_OUTPUT where the pictures go: look at them.
 const {chromium} = require('playwright');
 const fs = require('node:fs/promises');
@@ -82,6 +82,8 @@ const drawing = (process.env.CHROMIUM_ARGS || '--use-gl=angle --use-angle=swifts
     // the bronze button that marches out
     await until(name + '-road', data => count(data, [30, 380, 420, 220], [110, 55, 10], [215, 135, 70]).then(found => found > 3000));
   }
+  // The red life of the commander at the lower edge: no page lies over the battle.
+  const fights = name => until(name + '-battle', data => count(data, [448, 640, 168, 14], [105, 0, 0], [255, 80, 80]).then(found => found > 600));
   async function battle(name) {
     await page.waitForTimeout(4000);
     await picture(name + '-commanders');
@@ -90,7 +92,7 @@ const drawing = (process.env.CHROMIUM_ARGS || '--use-gl=angle --use-angle=swifts
     // and the battle goes on until the next ones come after twenty seconds.
     await until(name + '-cards', data => count(data, [800, 440, 205, 28], [5, 10, 18], [45, 55, 75]).then(found => found > 3000));
     await page.keyboard.press('1');
-    await until(name + '-battle', data => count(data, [448, 640, 168, 14], [105, 0, 0], [255, 80, 80]).then(found => found > 600));
+    await fights(name);
     await page.waitForTimeout(8000);
     await picture(name + '-fight');
     return page.evaluate(() => new Promise(resolve => {
@@ -119,11 +121,14 @@ const drawing = (process.env.CHROMIUM_ARGS || '--use-gl=angle --use-angle=swifts
     await context.close();
 
     await open(true);
-    await road('2');
-    await page.keyboard.press('Enter');
-    const offline = await battle('2');
+    assert.match(await page.locator('#start').innerText(), /^Continue\nThe Dawn Pass · wave 1 · /);
+    await start('2');
+    // it stands still, and the bronze button in the middle leads back into it
+    await until('2-paused', data => count(data, [440, 160, 400, 30], [110, 55, 10], [215, 135, 70]).then(found => found > 6000));
+    await page.keyboard.press('Escape');
+    await fights('2');
     assert.equal(await page.locator('#downloads-dialog').isVisible(), false);
-    console.log('PASS the same without a network,', offline.toFixed(1), 'frames a second');
+    console.log('PASS the battle goes on after the browser was closed, and without a network');
     await context.close();
 
     const dots = 3;

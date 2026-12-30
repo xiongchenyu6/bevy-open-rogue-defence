@@ -32,7 +32,8 @@ pub(crate) fn rank_cooldown(index: usize, rank: u8) -> f32 {
     };
     skill_cooldown(index) * multiplier
 }
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(super) struct Cadence {
     pub(super) ranks: [u8; SkillId::COUNT],
     last_attacks: [u64; SkillId::COUNT],

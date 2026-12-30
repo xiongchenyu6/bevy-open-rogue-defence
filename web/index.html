@@ -37,7 +37,8 @@
       <div class="panel">
         <h1>Rogue Commander</h1>
         <p id="subtitle"></p>
-        <button id="start" type="button"></button>
+        <button id="start" type="button"><span id="start-label"></span><small id="start-battle" hidden></small></button>
+        <button id="start-road" type="button" hidden></button>
         <div class="progress" aria-hidden="true"><span id="progress-fill"></span></div>
         <p id="status" role="status"></p>
         <section id="cache-card" aria-live="polite">
@@ -68,6 +69,9 @@
       const loading = document.querySelector("#loading");
       const progress = document.querySelector("#progress-fill");
       const start = document.querySelector("#start");
+      const startLabel = document.querySelector("#start-label");
+      const startBattle = document.querySelector("#start-battle");
+      const startRoad = document.querySelector("#start-road");
       const status = document.querySelector("#status");
       const subtitle = document.querySelector("#subtitle");
       const languageSwitch = document.querySelector("#language-switch");
@@ -82,6 +86,8 @@
           subtitle: "Six gates on one long road. Hold them.",
           idle: "",
           start: "Play",
+          goOn: "Continue",
+          road: "To the other gates",
           loading: "Loading",
           download: (received, total) => `Loading ${received} of ${total} MB`,
           opening: "Opening the gate",
@@ -89,7 +95,8 @@
           loadError: "The game could not be loaded. Check the connection or update the browser, then try again.",
           retry: "Try again",
           lost: "The picture is gone",
-          lostCopy: "The browser has taken it away, as it does with pages that wait in the background. Open the game again: the gates you have won are kept, this battle starts over.",
+          lostCopy: "The browser has taken it away, as it does with pages that wait in the background. Open the game again: the gates you have won are kept.",
+          lostBattle: "The browser has taken it away, as it does with pages that wait in the background. Open the game again: the battle goes on at the start of this wave.",
           lostAgain: "Open again",
         },
         "zh-CN": {
@@ -98,6 +105,8 @@
           subtitle: "一条漫长大道，六座城关。守住它们。",
           idle: "",
           start: "开始游戏",
+          goOn: "继续",
+          road: "前往其他城关",
           loading: "加载中",
           download: (received, total) => `正在加载 ${received} / ${total} MB`,
           opening: "正在开启城门",
@@ -105,7 +114,8 @@
           loadError: "游戏加载失败。请检查网络或更新浏览器后重试。",
           retry: "重试",
           lost: "画面中断了",
-          lostCopy: "浏览器收回了画面，页面在后台放久了就会这样。重新打开就能接着玩：守住的城关都记着，这一战要重新打。",
+          lostCopy: "浏览器收回了画面，页面在后台放久了就会这样。重新打开就能接着玩：守住的城关都记着。",
+          lostBattle: "浏览器收回了画面，页面在后台放久了就会这样。重新打开就能接着玩：战斗从这一波开始时继续。",
           lostAgain: "重新打开",
         },
       };
@@ -152,9 +162,19 @@
         return typeof value === "function" ? value(...args) : value;
       }
 
+      // The battle that was broken off. The second line of what the game has written down tells of it in every language.
+      function waitingBattle() {
+        try {
+          return JSON.parse(localStorage.getItem("rogue_commander_run_v1").split("\n")[1]).told;
+        } catch (_) {
+          return null;
+        }
+      }
+      const battle = waitingBattle();
+
       let statusKey = "idle";
       let statusArgs = [];
-      let startKey = "start";
+      let startKey = battle ? "goOn" : "start";
       function setStatus(key, ...args) {
         statusKey = key;
         statusArgs = args;
@@ -162,7 +182,11 @@
       }
       function setStartLabel(key) {
         startKey = key;
-        start.textContent = copy(key);
+        startLabel.textContent = copy(key);
+        startBattle.hidden = !battle;
+        startBattle.textContent = battle?.[currentLanguage] ?? "";
+        startRoad.hidden = !battle || start.disabled;
+        startRoad.textContent = copy("road");
       }
 
       function setLanguage(value, { persist = false, updateUrl = true } = {}) {
@@ -176,7 +200,7 @@
         setStatus(statusKey, ...statusArgs);
         setStartLabel(startKey);
         document.querySelector("#lost-title").textContent = copy("lost");
-        document.querySelector("#lost-copy").textContent = copy("lostCopy");
+        document.querySelector("#lost-copy").textContent = copy(waitingBattle() ? "lostBattle" : "lostCopy");
         document.querySelector("#lost-again").textContent = copy("lostAgain");
         for (const button of languageButtons) {
           button.setAttribute(
@@ -308,7 +332,9 @@
         }
       }
 
-      start.addEventListener("click", async () => {
+      async function open(goesOn) {
+        // the engine reads it when it begins
+        window.rogueContinue = goesOn;
         start.disabled = true;
         setStartLabel("loading");
         setStatus("opening");
@@ -341,13 +367,16 @@
             setStartLabel("retry");
           }
         }
-      });
+      }
+      start.addEventListener("click", () => open(battle !== null));
+      startRoad.addEventListener("click", () => open(false));
 
       // Now and then a browser takes the graphics away from a page, above all from one that waited in the background of
       // a phone. The game cannot draw after that.
       const lost = document.querySelector("#lost");
       document.querySelector("#bevy-canvas").addEventListener("webglcontextlost", (event) => {
         event.target.style.visibility = "hidden";
+        setLanguage(currentLanguage);
         lost.showModal();
       });
       lost.addEventListener("cancel", (event) => event.preventDefault());

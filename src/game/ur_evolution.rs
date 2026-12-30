@@ -1,6 +1,6 @@
 //! One irreversible specialisation per mastered UR skill, retained by hero absorption.
 use super::{GameLanguage, SkillId};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UrEvolutionPath {
     Surge,
     Control,

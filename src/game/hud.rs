@@ -94,6 +94,7 @@ pub(super) fn plugin(app: &mut App) {
 
 pub(super) fn reset_run(world: &mut World) {
     world.insert_resource(BattleSpeed::default());
+    world.insert_resource(PauseWish::default());
     world.insert_resource(Herald::default());
 }
 

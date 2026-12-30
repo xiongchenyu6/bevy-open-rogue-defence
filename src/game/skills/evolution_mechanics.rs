@@ -1,8 +1,8 @@
 //! What a mastered skill throws out by itself every few seconds.
 use super::super::{bonds::DamageElement, skill_evolution::SkillEvolution};
 use super::*;
-#[derive(Resource)]
-struct EvolutionClock([f32; SkillId::COUNT]);
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct EvolutionClock([f32; SkillId::COUNT]);
 impl Default for EvolutionClock {
     fn default() -> Self {
         Self([0.0; SkillId::COUNT])

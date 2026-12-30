@@ -8,7 +8,8 @@ use super::missiles;
 use super::{Enemy, GameSession, Hero, HeroKind, HeroVitals};
 use bevy::prelude::*;
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct HeroFusion {
     absorbed: [bool; HeroKind::COUNT],
     starting_skills: [Option<super::SkillId>; HeroKind::COUNT],

@@ -15,7 +15,7 @@ cargo run
 
 ## 操作
 
-WASD 或方向键走动，空格或 Shift 闪避，G 技能牌，F 羁绊牌，数字键选牌，T 倍速，Esc 暂停，F11 全屏。触屏和手柄也能完成一局，完整表格见[输入](docs/controller-input.md)。
+WASD 或方向键走动，空格或 Shift 闪避，G 技能牌，F 羁绊牌，数字键选牌，T 倍速，Esc 暂停，F11 全屏。触屏和手柄也能完成一局，完整表格见[输入](docs/controller-input.md)。每一波开始时自动记录，关掉以后可以从那里继续。
 
 ## 构建与检查
 

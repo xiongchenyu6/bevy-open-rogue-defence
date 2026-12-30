@@ -83,14 +83,16 @@ impl Plugin for HeroPlugin {
     }
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(super) struct HeroState {
-    selected: HeroKind,
     /// who offers themselves
+    #[serde(skip)]
     offers: Vec<HeroOffer>,
     /// the one who is looked at
+    #[serde(skip)]
     preview: Option<HeroOffer>,
-    locked: bool,
+    #[serde(skip)]
     root: Option<Entity>,
     offer_generation: u32,
 }
@@ -109,19 +111,6 @@ impl HeroState {
                 .spawn((Name::new("Commander recruitment"), kit::veil(100)))
                 .id(),
         );
-    }
-}
-
-impl Default for HeroState {
-    fn default() -> Self {
-        Self {
-            selected: HeroKind::StormSavant,
-            offers: Vec::new(),
-            preview: None,
-            locked: false,
-            root: None,
-            offer_generation: 0,
-        }
     }
 }
 
@@ -145,7 +134,6 @@ fn open_hero_selector(
 ) {
     if campaign_menu.is_some_and(|menu| menu.0)
         || selected_hero.locked
-        || state.locked
         || state.root.is_some()
         || session.paused
         || session.finished
@@ -250,8 +238,6 @@ fn handle_hero_choice(
             .starting_skill_rank()
             .min(SKILLS[index].max_rank),
     );
-    state.selected = offer.kind;
-    state.locked = true;
     selected_hero.kind = offer.kind;
     selected_hero.locked = true;
     for mut identity in &mut identities {
@@ -413,7 +399,7 @@ pub fn lead_with(world: &mut World, kind: HeroKind) {
         .position(|skill| skill.id == HEROES[kind.index()].starting_skill)
         .expect("valid starting skill");
     let mut state = world.resource_mut::<HeroState>();
-    (state.selected, state.locked, state.preview) = (kind, true, None);
+    state.preview = None;
     if let Some(root) = state.root.take() {
         world.entity_mut(root).despawn();
     }
@@ -429,6 +415,12 @@ pub fn lead_with(world: &mut World, kind: HeroKind) {
         apply_hero_stats(kind, SKILLS[skill].id, level, &mut build, &mut vitals);
         build.skills[skill] = build.skills[skill].max(1);
     });
+    take_shape(world);
+}
+
+/// Whoever has the command is seen on the field.
+pub(super) fn take_shape(world: &mut World) {
+    let kind = world.resource::<SelectedHero>().kind;
     let mut heroes = world.query_filtered::<(&mut HeroIdentity, &mut Figure), With<Hero>>();
     for (mut identity, mut figure) in heroes.iter_mut(world) {
         identity.0 = kind;

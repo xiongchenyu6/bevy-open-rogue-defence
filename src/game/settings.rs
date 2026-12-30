@@ -8,6 +8,7 @@ use super::{
     campaign_ui::CampaignMenu,
     hud::PauseWish,
     kit::{self, Frame, Gauge, Hint, Press, Shape, Tap, words},
+    run_record::RunRecord,
 };
 use bevy::{
     ecs::system::SystemParam,
@@ -138,6 +139,8 @@ fn input(
     mut keyboard: ResMut<ButtonInput<KeyCode>>,
     opens: Query<&Tap, With<Open>>,
     buttons: Query<(&Tap, &Do)>,
+    menu: Res<CampaignMenu>,
+    readiness: Option<Res<super::AssetReadiness>>,
     mut wish: Option<ResMut<PauseWish>>,
     mut state: ResMut<SettingsState>,
     mut guide: Option<ResMut<OnboardingState>>,
@@ -151,10 +154,14 @@ fn input(
         keyboard.clear();
         return;
     }
+    // while the files of the gate come in, nothing stands there that could be paused
+    if readiness.is_some_and(|gate| !gate.ready) && !menu.0 {
+        return;
+    }
+    let wished = wish
+        .as_deref_mut()
+        .is_some_and(|wish| std::mem::take(&mut wish.0));
     if !state.open {
-        let wished = wish
-            .as_deref_mut()
-            .is_some_and(|wish| std::mem::take(&mut wish.0));
         let blocked = guide.as_ref().is_some_and(|guide| guide.guide);
         if !blocked && (wished || opens.iter().any(|tap| tap.0)) {
             state.begin(&mut session);
@@ -248,6 +255,8 @@ struct Page;
 struct Face {
     asked: Option<Way>,
     battle: bool,
+    /// the wave at which a battle goes on that is quit
+    kept: Option<u32>,
     language: GameLanguage,
     shape: Shape,
     guide: bool,
@@ -267,6 +276,7 @@ struct Around<'w> {
     audio: Res<'w, AudioPreferences>,
     audio_saved: Option<Res<'w, AudioSaveStatus>>,
     guide: Option<Res<'w, OnboardingState>>,
+    record: Option<Res<'w, RunRecord>>,
     #[cfg(not(target_arch = "wasm32"))]
     fullscreen: Option<Res<'w, window::Fullscreen>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -287,6 +297,7 @@ impl Around<'_> {
         Face {
             asked: self.state.asked,
             battle: !self.menu.0 && !self.session.finished,
+            kept: self.record.as_ref().and_then(|record| record.wave()),
             language: *self.language,
             shape: *self.shape,
             guide: self.guide.is_some(),
@@ -316,7 +327,7 @@ fn lay(
     commands
         .spawn((Page, Name::new("Settings"), kit::veil(500)))
         .with_children(|page| match face.asked {
-            Some(way) => question(page, face, way),
+            Some(way) => leaving(page, face, way),
             None => everything(page, face, keys),
         });
 }
@@ -576,9 +587,55 @@ fn show(audio: Res<AudioPreferences>, mut gauges: Query<(&Channel, &mut Gauge)>)
     }
 }
 
-fn question(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
-    let shape = face.shape;
-    let pick = |en: &'static str, zh: &'static str| face.language.pick(en, zh);
+fn leaving(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
+    let (language, chinese) = (face.language, face.language.is_chinese());
+    let title = match way {
+        Way::Chapters => language.pick("Leave the expedition?", "离开远征？"),
+        #[cfg(not(target_arch = "wasm32"))]
+        Way::Desktop => language.pick("Quit the game?", "退出游戏？"),
+    };
+    let text = match (way, face.kept) {
+        #[cfg(not(target_arch = "wasm32"))]
+        (Way::Desktop, Some(wave)) if face.battle && chinese => {
+            format!("这场战斗已经记下。下次打开游戏，可以从第 {wave} 波开始时继续。")
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        (Way::Desktop, Some(wave)) if face.battle => {
+            format!("This battle is written down. Next time it goes on at the start of wave {wave}.")
+        }
+        _ if face.battle => language
+            .pick(
+                "This expedition ends here. Skills, bonds and purses are lost; what the campaign has saved stays.",
+                "本次远征将就此结束，技能、羁绊与资源全部失去；已保存的战役进度会保留。",
+            )
+            .to_owned(),
+        _ => language
+            .pick("What the campaign has saved stays.", "已保存的战役进度会保留。")
+            .to_owned(),
+    };
+    question(
+        page,
+        face.shape,
+        [title, &text],
+        (
+            language.pick("Stay", "留下"),
+            (Do::Stay, Name::new("Settings stay")),
+        ),
+        (
+            language.pick("Leave", "离开"),
+            (Do::Go, Name::new("Settings go")),
+        ),
+    );
+}
+
+/// Asks before something is lost: one button leads back, the other goes on.
+pub(super) fn question(
+    page: &mut ChildSpawnerCommands,
+    shape: Shape,
+    [title, text]: [&str; 2],
+    (back, stays): (&str, impl Bundle),
+    (on, goes): (&str, impl Bundle),
+) {
     page.spawn((
         Frame::Panel,
         Node {
@@ -589,31 +646,9 @@ fn question(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
         },
     ))
     .with_children(|panel| {
-        panel.spawn(kit::title(
-            match way {
-                Way::Chapters => pick("Leave the expedition?", "离开远征？"),
-                #[cfg(not(target_arch = "wasm32"))]
-                Way::Desktop => pick("Quit the game?", "退出游戏？"),
-            },
-            26.0,
-            kit::GOLD,
-        ));
+        panel.spawn(kit::title(title, 26.0, kit::GOLD));
         panel.spawn((
-            words(
-                if face.battle {
-                    pick(
-                        "This expedition ends here. Skills, bonds and purses are lost; what the campaign has saved stays.",
-                        "本次远征将就此结束，技能、羁绊与资源全部失去；已保存的战役进度会保留。",
-                    )
-                } else {
-                    pick(
-                        "What the campaign has saved stays.",
-                        "已保存的战役进度会保留。",
-                    )
-                },
-                17.0,
-                kit::PAPER,
-            ),
+            words(text, 17.0, kit::PAPER),
             TextLayout::justify(Justify::Center),
         ));
         panel
@@ -627,22 +662,8 @@ fn question(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
                     flex_basis: px(0),
                     ..default()
                 };
-                kit::button(
-                    row,
-                    Press::Plain,
-                    pick("Stay", "留下"),
-                    None,
-                    half(),
-                    (Do::Stay, kit::Back, Name::new("Settings stay")),
-                );
-                kit::button(
-                    row,
-                    Press::Gold,
-                    pick("Leave", "离开"),
-                    None,
-                    half(),
-                    (Do::Go, Name::new("Settings go")),
-                );
+                kit::button(row, Press::Gold, back, None, half(), (stays, kit::Back));
+                kit::button(row, Press::Plain, on, None, half(), goes);
             });
     });
 }
@@ -655,6 +676,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<SettingsState>()
+            .init_resource::<CampaignMenu>()
             .init_resource::<PauseWish>()
             .init_resource::<GameSession>()
             .insert_resource(GameLanguage::English)

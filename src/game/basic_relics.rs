@@ -12,7 +12,8 @@ impl Plugin for BasicRelicsPlugin {
             .add_systems(Update, resolve.before(CombatSet));
     }
 }
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct BasicRelics {
     owned: [bool; 3],
     counts: [u8; 3],

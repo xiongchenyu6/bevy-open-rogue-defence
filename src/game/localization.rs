@@ -260,6 +260,7 @@ mod tests {
         include_str!("campaign/config.rs"),
         include_str!("finale.rs"),
         include_str!("resources.rs"),
+        include_str!("run_record.rs"),
         include_str!("../../web/index.html"),
         include_str!("../../web/downloads.js"),
         include_str!("../../web/game-cache.js"),

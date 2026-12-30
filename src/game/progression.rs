@@ -77,13 +77,14 @@ const FREE_SKILL_LEVELS: [u32; 5] = [5, 10, 15, 20, 25];
 #[cfg(test)]
 const SKILL_SLOT_LIMIT: usize = 6;
 const BOND_SLOT_LIMIT: usize = 7;
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum SkillDrawPayment {
     Free,
     Gold(u32),
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SkillEconomy {
     pub paid_draws: u32,
     pub first_free_granted: bool,
@@ -92,13 +93,14 @@ pub struct SkillEconomy {
 }
 
 /// Continues only the draw category the player explicitly entered.
-#[derive(Resource, Default)]
-struct DraftContinuation {
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct DraftContinuation {
     queued: Option<DraftKind>,
     enabled: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum BondDrawPayment {
     Free,
     Wood(u32),
@@ -106,7 +108,8 @@ enum BondDrawPayment {
 
 /// Owns the banked grant of the beginning and the in-flight F payment. `GameSession::bond_draws`
 /// remains the paid-draw counter because the existing HUD reads it for the next price.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct BondEconomy {
     pub(crate) first_free_granted: bool,
     free_draw_available: bool,
@@ -120,8 +123,9 @@ impl BondEconomy {
     }
 }
 
-#[derive(Resource, Debug, Default)]
-struct DraftAntiDrought {
+#[derive(Resource, Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct DraftAntiDrought {
     skill_missed_preference: bool,
     bond_missed_preference: bool,
 }

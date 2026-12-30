@@ -688,10 +688,14 @@ fn advance_arrivals(
 }
 #[derive(Message, Debug, Clone, Copy)]
 pub struct AdventureCampRequest(pub u8);
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AdventureBossState {
+    #[serde(skip)]
     pub pending: Option<u8>,
+    #[serde(skip)]
     pub active: Option<Entity>,
+    #[serde(skip)]
     pub remaining_secs: f32,
     pub revision: u64,
     pub completed: u8,
@@ -699,8 +703,22 @@ pub struct AdventureBossState {
     pub resolved: u8,
     /// Whose leaders left their lair to fight, whatever came of it.
     pub(crate) fought: u8,
+    #[serde(skip)]
     boss_defeated: bool,
     pub active_index: u8,
+}
+
+impl AdventureBossState {
+    /// As the lairs are when the wave begins again: a leader who is out fighting is back in its own.
+    pub(crate) fn rested(&self) -> Self {
+        let mut rested = self.clone();
+        if self.active.is_some() {
+            let others = !(1 << self.active_index);
+            rested.resolved &= others;
+            rested.fought &= others;
+        }
+        rested
+    }
 }
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdventureBossChoice {

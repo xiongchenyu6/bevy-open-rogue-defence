@@ -78,7 +78,8 @@ pub fn whole_game_with(window: Vec2, more: impl FnOnce(&mut App)) -> App {
     loop {
         app.update();
         let gate = app.world().resource::<super::AssetReadiness>();
-        if gate.ready {
+        // the numbers of the gates come by themselves
+        if gate.ready && app.world().contains_resource::<super::ChapterCatalog>() {
             break;
         }
         assert!(
@@ -90,9 +91,6 @@ pub fn whole_game_with(window: Vec2, more: impl FnOnce(&mut App)) -> App {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    // nothing a test does is saved
-    app.insert_resource(super::CampaignProgress::default());
-    app.insert_resource(super::CampaignReward::default());
     app
 }
 
@@ -113,7 +111,7 @@ pub fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
 }
 
 /// A key goes down and up again.
-fn press(app: &mut App, key_code: KeyCode) {
+pub fn press(app: &mut App, key_code: KeyCode) {
     for state in [ButtonState::Pressed, ButtonState::Released] {
         key(app, key_code, state);
         app.update();

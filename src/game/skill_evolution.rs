@@ -2,7 +2,8 @@
 pub use super::ur_evolution::UrEvolutionPath;
 use super::{BondId, GameLanguage, GameSession, PlayerBuild, SkillId, TrialState};
 use bevy::prelude::*;
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SkillEvolution {
     pub tiers: [u8; SkillId::COUNT],
     pub paths: [Option<UrEvolutionPath>; SkillId::COUNT],

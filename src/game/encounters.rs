@@ -32,7 +32,7 @@ pub const ARMORY_DONATION_COST: u32 = 1_500;
 pub const ARMORY_DONATION_COOLDOWN_MULTIPLIER: f32 = 0.94;
 pub const FATE_REROLL_REFRESHES: u32 = 3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EncounterId {
     BloodOath,
     IronBulwark,
@@ -208,7 +208,8 @@ fn scale(value: u32, multiplier: f32) -> u32 {
 }
 
 /// Per-run encounter state: the bank, taken events and every live trade-off.
-#[derive(Resource, Debug, Clone, PartialEq)]
+#[derive(Resource, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct EncounterState {
     pub banked: u8,
     credited_bosses: u8,

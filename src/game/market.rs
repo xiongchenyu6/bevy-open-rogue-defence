@@ -165,7 +165,7 @@ impl MarketQuality {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum MarketItem {
     CorePatch,
     SkillTuner,
@@ -522,7 +522,7 @@ fn roll_chaos_multiplier(rng: &mut RunRng) -> f32 {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct MarketOffer {
     item: MarketItem,
 }
@@ -533,7 +533,8 @@ impl MarketOffer {
     };
 }
 
-#[derive(Resource)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct MarketState {
     offers: [MarketOffer; OFFER_COUNT],
     marked: [Option<MarketItem>; OFFER_COUNT],
@@ -541,10 +542,14 @@ pub(crate) struct MarketState {
     manual_refreshes: u32,
     next_stock_at: f32,
     stock_generation: u32,
+    #[serde(skip)]
     open: bool,
+    #[serde(skip)]
     paused_by_market: bool,
     /// what has just happened at the stall
+    #[serde(skip)]
     notice: String,
+    #[serde(skip)]
     notice_timer: f32,
 }
 
@@ -638,7 +643,8 @@ fn market_level(bosses_defeated: u8) -> u8 {
         .clamp(1, MARKET_LEVEL_COUNT)
 }
 
-#[derive(Resource, Clone)]
+#[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct MarketEffects {
     owned_equipment: u32,
     consumed_equipment: u32,

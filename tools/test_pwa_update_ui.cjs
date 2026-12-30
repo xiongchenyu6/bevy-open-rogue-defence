@@ -417,6 +417,50 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v2');
     pass('a quick Start before the first STATUS has answered plays the installed version too');
+
+    // What src/game/run_record.rs writes: a sum, the head, and the parts that only the engine reads.
+    const record = 'ROGUE-RUN-1 0123456789abcdef\n' + JSON.stringify({stage: 0, wave: 7, hero: 'StoneWarden', level: 12,
+      told: {en: 'The Dawn Pass · wave 7 · Stone Warden', 'zh-CN': '曙光山口 · 第 7 波 · 山铠守卫'}}) + '\nsession\t{}\n';
+    const reopen = async text => {
+      await page.evaluate(text => localStorage.setItem('rogue_commander_run_v1', text), text);
+      await page.reload();
+      await page.locator('#start').waitFor({state: 'visible'});
+    };
+    const goesOn = async button => {
+      await page.locator(button).click();
+      await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
+      return page.evaluate(() => window.rogueContinue);
+    };
+    await reopen(record);
+    assert.equal(await page.locator('#start').innerText(), 'Continue\nThe Dawn Pass · wave 7 · Stone Warden');
+    await page.screenshot({path: path.join(OUTPUT, 'continue.png')});
+    await page.locator('[data-language="zh-CN"]').click();
+    assert.equal(await page.locator('#start').innerText(), '继续\n曙光山口 · 第 7 波 · 山铠守卫');
+    await page.setViewportSize({width: 390, height: 844});
+    await page.screenshot({path: path.join(OUTPUT, 'continue-upright.png')});
+    await page.setViewportSize({width: 844, height: 390});
+    await page.screenshot({path: path.join(OUTPUT, 'continue-low.png')});
+    for (const button of ['#start', '#start-road']) {
+      const box = await page.locator(button).boundingBox();
+      assert(box.y >= 0 && box.y + box.height <= 390, `${button} is in the window: ${JSON.stringify(box)}`);
+    }
+    await page.setViewportSize({width: 1280, height: 720});
+    await page.locator('[data-language="en"]').click();
+    assert.equal(await goesOn('#start'), true);
+    await reopen(record);
+    assert.equal(await goesOn('#start-road'), false);
+    await page.evaluate(() => document.querySelector('#bevy-canvas').dispatchEvent(new Event('webglcontextlost')));
+    assert.match(await page.locator('#lost-copy').innerText(), /the battle goes on at the start of this wave/);
+    pass('a battle that was broken off goes on from the start page, and the other gates stay open');
+    for (const broken of ['', 'ROGUE-RUN-1 0123456789abcdef', 'ROGUE-RUN-1 0\n{"stage":']) {
+      await reopen(broken);
+      assert.equal(await page.locator('#start').innerText(), 'Play');
+      assert.equal(await page.locator('#start-road').isHidden(), true);
+    }
+    assert.equal(await goesOn('#start'), false);
+    await page.evaluate(() => document.querySelector('#bevy-canvas').dispatchEvent(new Event('webglcontextlost')));
+    assert.match(await page.locator('#lost-copy').innerText(), /the gates you have won are kept/);
+    pass('without a battle that can be read the start page offers a new game');
     assert.deepEqual(errors, []);
     await fs.writeFile(path.join(OUTPUT, 'results.json'), JSON.stringify({passed: results, pageErrors: errors, engine: 'stub only; production HTML/CSS/PWA/SW and real CacheStorage'}, null, 2));
     console.log(`\n${results.length} real startup-UI scenarios passed; evidence: ${OUTPUT}`);

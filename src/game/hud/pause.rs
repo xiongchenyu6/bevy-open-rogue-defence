@@ -35,7 +35,7 @@ pub(super) struct SpeedButton;
 #[derive(Component)]
 pub(super) struct PauseButton;
 
-/// Somebody wants the battle to stand still: the settings page opens and holds it.
+/// Somebody wants the battle to stand still: the settings page opens and holds it, as soon as there is a battle.
 #[derive(Resource, Default)]
 pub(crate) struct PauseWish(pub(crate) bool);
 
@@ -51,7 +51,7 @@ fn ask(
     let looks = windows.single().is_ok_and(|window| window.focused);
     let turned_away = *looked && !looks;
     *looked = looks;
-    wish.0 = !session.paused
+    wish.0 |= !session.paused
         && !session.finished
         && (turned_away
             || keyboard.any_just_pressed([KeyCode::KeyP, KeyCode::Escape])
@@ -105,6 +105,7 @@ mod tests {
             .add_systems(Update, ask);
         app.update();
         assert!(app.world().resource::<PauseWish>().0);
+        app.insert_resource(PauseWish(false));
         app.world_mut().resource_mut::<GameSession>().paused = true;
         app.update();
         assert!(!app.world().resource::<PauseWish>().0);

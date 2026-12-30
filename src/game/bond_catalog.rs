@@ -110,7 +110,7 @@ pub struct BondFamilyDef {
     pub favored_tags: &'static [Tag],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum BondCardId {
     JourneyStrength,
     JourneyAgility,

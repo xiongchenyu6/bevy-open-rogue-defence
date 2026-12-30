@@ -1,5 +1,5 @@
 //! Between the battles: the road with its six gates, what is trained for good, and how a battle
-//! ended. A press of the gold button or Enter always goes on.
+//! ended. A press of the gold button or Enter always goes on. A battle that was broken off waits at its gate.
 #[cfg(not(target_arch = "wasm32"))]
 use super::campaign::RunRequest;
 use super::{
@@ -7,6 +7,7 @@ use super::{
     campaign::{CampaignRun, still},
     campaign_progress::{CampaignProgress, CampaignReward},
     kit::{self, Cover, Press, Shape, Tap, words},
+    run_record::{Head, RunRecord},
 };
 use bevy::prelude::*;
 
@@ -34,8 +35,10 @@ enum Page {
 #[derive(Resource, Default)]
 struct Map {
     page: Page,
-    /// the gate he looks at; until he looks for another one, the farthest that is open
+    /// the gate he looks at; until he looks for another one, the farthest that is open, or the one where a battle waits
     stage: Option<usize>,
+    /// the gate he wants to march to although a battle waits
+    asked: Option<usize>,
     /// seconds since the battle was over
     over: f32,
     /// the page could not fetch the chapter
@@ -43,8 +46,9 @@ struct Map {
 }
 
 impl Map {
-    fn stage(&self, progress: &CampaignProgress) -> usize {
+    fn stage(&self, progress: &CampaignProgress, waiting: Option<&Head>) -> usize {
         self.stage
+            .or(waiting.map(|battle| battle.stage))
             .unwrap_or(usize::from(progress.unlocked) - 1)
             .min(CHAPTER_COUNT - 1)
     }
@@ -55,7 +59,14 @@ impl Map {
 enum Do {
     /// Looks at a gate, and marches there when he already does.
     Look(usize),
+    /// Begins an expedition; asks first if a battle waits.
     March(usize),
+    /// Goes on with the battle that waits,
+    Continue,
+    /// or gives it up for the expedition he was asked about,
+    GiveUp,
+    /// or does neither.
+    Keep,
     Turn(Page),
     Train(usize),
     SaveAgain,
@@ -66,6 +77,7 @@ const PAUSE: f32 = 2.6;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<CampaignMenu>()
+        .init_resource::<RunRecord>()
         .init_resource::<Map>()
         .add_systems(
             PreUpdate,
@@ -137,6 +149,7 @@ pub(crate) fn open_chapters(world: &mut World) {
     super::demand_assets::release_chapter();
     let stage = world.resource::<CampaignRun>().stage;
     super::run_reset::reset_run(world, stage);
+    super::run_record::forget(world);
     world.insert_resource(Map::default());
     world.resource_mut::<CampaignMenu>().0 = true;
     world.resource_mut::<GameSession>().paused = true;
@@ -169,6 +182,7 @@ fn listen(
     #[cfg(not(target_arch = "wasm32"))] mut request: ResMut<RunRequest>,
     mut session: ResMut<GameSession>,
     mut progress: ResMut<CampaignProgress>,
+    mut record: ResMut<RunRecord>,
 ) {
     let over = if session.finished {
         map.over + time.delta_secs()
@@ -184,14 +198,26 @@ fn listen(
     if !session.paused {
         session.paused = true;
     }
-    let stage = map.stage(&progress);
+    let waiting = record.head().map(|battle| battle.stage);
+    let stage = map.stage(&progress, record.head());
+    let at_once = record.at_once && std::mem::take(&mut record.at_once);
     let next = keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]);
     let last = keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]);
     let tapped = buttons.iter().find(|(tap, _)| tap.0).map(|(_, what)| *what);
     let wanted = tapped.or(match page {
+        _ if at_once => Some(Do::Continue),
+        _ if map.asked.is_some() => keys
+            .any_just_pressed([KeyCode::Escape, KeyCode::Enter])
+            .then_some(Do::Keep),
         Shown::Page(Page::Road) if next => Some(Do::Look((stage + 1).min(CHAPTER_COUNT - 1))),
         Shown::Page(Page::Road) if last => Some(Do::Look(stage.saturating_sub(1))),
-        Shown::Page(Page::Road) if keys.just_pressed(KeyCode::Enter) => Some(Do::March(stage)),
+        Shown::Page(Page::Road) if keys.just_pressed(KeyCode::Enter) => {
+            Some(if waiting == Some(stage) {
+                Do::Continue
+            } else {
+                Do::March(stage)
+            })
+        }
         Shown::Page(Page::Training) if keys.just_pressed(KeyCode::Escape) => {
             Some(Do::Turn(Page::Road))
         }
@@ -202,22 +228,36 @@ fn listen(
     });
     // nothing behind the page hears a key
     keys.clear();
+    // looking twice at a gate goes there
+    let wanted = match wanted {
+        Some(Do::Look(gate)) if gate == stage && waiting == Some(gate) => Some(Do::Continue),
+        Some(Do::Look(gate)) if gate == stage && progress.can_play(gate) => Some(Do::March(gate)),
+        other => other,
+    };
+    let goal = match wanted {
+        Some(Do::March(gate)) if waiting.is_none() => Some(gate),
+        Some(Do::GiveUp) => map.asked,
+        Some(Do::Continue) => waiting,
+        _ => None,
+    };
+    if let Some(gate) = goal.filter(|gate| progress.can_play(*gate)) {
+        record.resume = wanted == Some(Do::Continue);
+        #[cfg(target_arch = "wasm32")]
+        {
+            map.unreachable = !super::demand_assets::request_chapter(gate);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            request.0 = Some(gate);
+            menu.0 = false;
+        }
+        (map.page, map.stage, map.asked) = (Page::Road, None, None);
+        return;
+    }
     match wanted {
-        Some(Do::Look(gate)) if gate != stage || !progress.can_play(gate) => {
-            map.stage = Some(gate);
-        }
-        Some(Do::Look(gate) | Do::March(gate)) if progress.can_play(gate) => {
-            #[cfg(target_arch = "wasm32")]
-            {
-                map.unreachable = !super::demand_assets::request_chapter(gate);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                request.0 = Some(gate);
-                menu.0 = false;
-            }
-            (map.page, map.stage) = (Page::Road, None);
-        }
+        Some(Do::Look(gate)) => map.stage = Some(gate),
+        Some(Do::March(gate)) if progress.can_play(gate) => map.asked = Some(gate),
+        Some(Do::Keep) => (map.stage, map.asked) = (None, None),
         Some(Do::Turn(page)) => {
             #[cfg(target_arch = "wasm32")]
             super::demand_assets::release_chapter();
@@ -262,6 +302,11 @@ struct Content;
 struct Face {
     shown: Shown,
     stage: usize,
+    /// the battle that waits, and the gate for which it would be given up
+    waiting: Option<Head>,
+    asked: Option<usize>,
+    /// a battle could not be read
+    lost: bool,
     shape: Shape,
     language: GameLanguage,
     keys: bool,
@@ -280,9 +325,8 @@ fn lay(
     map: Res<Map>,
     session: Res<GameSession>,
     progress: Res<CampaignProgress>,
-    shape: Res<Shape>,
-    scheme: Res<ControlScheme>,
-    language: Res<GameLanguage>,
+    record: Res<RunRecord>,
+    (shape, scheme, language): (Res<Shape>, Res<ControlScheme>, Res<GameLanguage>),
     road: road::Sources,
     report: report::Sources,
     screens: Query<(Entity, &Screen)>,
@@ -292,7 +336,10 @@ fn lay(
 ) {
     let face = shown(&menu, &map, &session).map(|shown| Face {
         shown,
-        stage: map.stage(&progress),
+        stage: map.stage(&progress, record.head()),
+        waiting: record.head().cloned(),
+        asked: map.asked,
+        lost: record.lost,
         shape: *shape,
         language: *language,
         keys: !scheme.touch() && !scheme.controller(),
@@ -380,6 +427,7 @@ fn lay(
                 ZIndex(1),
             ))
             .with_children(|content| match face.shown {
+                Shown::Page(Page::Road) if face.asked.is_some() => road::ask(content, &face),
                 Shown::Page(Page::Road) => road::lay(content, &face, &road, &progress),
                 Shown::Page(Page::Training) => training::lay(content, &face, &progress),
                 Shown::Report => report::lay(content, &face, &report, &session, &progress),
@@ -468,8 +516,8 @@ fn shards(parent: &mut ChildSpawnerCommands, language: GameLanguage, count: u32,
         });
 }
 
-/// Says so if the progress is not safe, and what can be done.
-fn worry(page: &mut ChildSpawnerCommands, face: &Face, progress: &CampaignProgress) {
+/// Says so if something is wrong, and what can be done; `false` if all is well.
+fn worry(page: &mut ChildSpawnerCommands, face: &Face, progress: &CampaignProgress) -> bool {
     let language = face.language;
     let text = if progress.can_retry_save() {
         language.pick(
@@ -481,17 +529,29 @@ fn worry(page: &mut ChildSpawnerCommands, face: &Face, progress: &CampaignProgre
             "The saved progress could not be read. It is left as it is, and nothing of this session is saved.",
             "无法读取已保存的进度。原存档保持不变，本次游戏不会保存。",
         )
+    } else if face.lost {
+        language.pick(
+            "The battle you left could not be read. It is gone; what the campaign has saved is not.",
+            "上次未打完的战斗无法读取，已经清除；战役进度不受影响。",
+        )
     } else if face.unreachable {
         language.pick(
             "The chapter could not be fetched. Load the page again.",
             "无法下载章节，请重新载入页面。",
         )
     } else {
-        return;
+        return false;
     };
-    page.spawn((kit::row(12.0), Name::new("Campaign worry")))
+    let line = Node {
+        width: percent(100),
+        ..kit::row(12.0)
+    };
+    page.spawn((line, Name::new("Campaign worry")))
         .with_children(|line| {
-            line.spawn((words(text, 15.0, kit::RED), kit::lifted()));
+            line.spawn((
+                words(text, face.shape.pick(15.0, 14.0, 15.0), kit::RED),
+                kit::lifted(),
+            ));
             if progress.can_retry_save() {
                 kit::button(
                     line,
@@ -503,6 +563,7 @@ fn worry(page: &mut ChildSpawnerCommands, face: &Face, progress: &CampaignProgre
                 );
             }
         });
+    true
 }
 
 #[cfg(test)]

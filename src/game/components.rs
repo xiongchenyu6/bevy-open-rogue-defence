@@ -7,7 +7,7 @@ pub struct Hero;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerSummon;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum HeroKind {
     StormSavant,
