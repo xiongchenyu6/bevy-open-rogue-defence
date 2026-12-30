@@ -408,7 +408,7 @@ fn cry(
     let below_boss = boss.iter().any(|seen| *seen != Visibility::Hidden);
     let lower = if below_boss { 46.0 } else { 0.0 } + (notice.size - 1.0) * 24.0;
     let top = px(shape.pick(86.0, 54.0, 66.0) + lower);
-    let great = 1.0 + (notice.size - 1.0) * shape.pick(1.0, 0.45, 0.35);
+    let great = 1.0 + (notice.size - 1.0) * shape.pick(1.0, 0.45, 0.2);
     // the rules of its picture lie at a seventh of its height: the words stay between them
     let tall = 30.0 * great + if notice.text.is_empty() { 0.0 } else { 19.0 };
     let padding = UiRect::axes(px(70), px((tall * 0.2 + 5.0).round()));
@@ -631,6 +631,29 @@ mod tests {
             .map(|notice| notice.title.as_str())
             .collect();
         assert_eq!(titles, ["a", "b", "d"]);
+    }
+
+    #[test]
+    fn the_largest_words_fit_into_every_window() {
+        for window in kit::bench::WINDOWS {
+            let mut app = kit::bench::app(window, GameLanguage::English);
+            app.init_resource::<GameSession>()
+                .init_resource::<Herald>()
+                .add_systems(Startup, set_up)
+                .add_systems(Update, cry);
+            kit::bench::settle(&mut app);
+            app.world_mut().resource_mut::<Herald>().last(
+                "The expedition is over",
+                "The last life is spent",
+                kit::RED,
+            );
+            kit::bench::check(&mut app, "Herald");
+            let world = app.world_mut();
+            let mut lines = world.query_filtered::<&ComputedNode, With<Line>>();
+            for line in lines.iter(world) {
+                assert!(line.size.x < window.x * 0.92, "{window}: {}", line.size);
+            }
+        }
     }
 
     fn field() -> App {

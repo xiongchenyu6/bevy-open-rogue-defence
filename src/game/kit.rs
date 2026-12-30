@@ -782,19 +782,31 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Fingers>()
         .init_resource::<Pressing>()
         .add_systems(Startup, |mut commands: Commands| {
-            commands.spawn((
-                Card::default(),
-                Name::new("Card of words"),
-                Frame::Tooltip,
-                Node {
-                    position_type: PositionType::Absolute,
-                    padding: UiRect::axes(px(16), px(13)),
-                    ..column(5.0)
-                },
-                Visibility::Hidden,
-                GlobalZIndex(2000),
-                Pickable::IGNORE,
-            ));
+            // a node of its own says how wide the card may be: only so its lines are broken before
+            // its height is measured
+            commands
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        align_items: AlignItems::FlexStart,
+                        width: px(320),
+                        max_width: percent(94),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_child((
+                    Card::default(),
+                    Name::new("Card of words"),
+                    Frame::Tooltip,
+                    Node {
+                        padding: UiRect::axes(px(16), px(13)),
+                        ..column(5.0)
+                    },
+                    Visibility::Hidden,
+                    GlobalZIndex(2000),
+                    Pickable::IGNORE,
+                ));
         })
         .add_systems(
             PreUpdate,
@@ -1453,7 +1465,6 @@ fn explain(
         (
             Entity,
             &mut Card,
-            &mut Node,
             &mut UiTransform,
             &mut Visibility,
             &ComputedNode,
@@ -1461,9 +1472,8 @@ fn explain(
         Without<Hint>,
     >,
     windows: Query<&Window, With<PrimaryWindow>>,
-    scale: Res<UiScale>,
 ) {
-    let (Ok((card_entity, mut card, mut node, mut transform, mut visibility, size)), Ok(window)) =
+    let (Ok((card_entity, mut card, mut transform, mut visibility, size)), Ok(window)) =
         (cards.single_mut(), windows.single())
     else {
         return;
@@ -1491,8 +1501,6 @@ fn explain(
         if card.on.replace(on) != Some(on) {
             card.frames = 0;
         }
-        let wide = (window.width() / scale.0 - 24.0).min(320.0);
-        node.max_width = px(wide);
         commands
             .entity(card_entity)
             .despawn_children()

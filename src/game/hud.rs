@@ -100,6 +100,11 @@ pub(super) fn reset_run(world: &mut World) {
 #[derive(Component)]
 struct Hud;
 
+/// What lies under the hands on an upright phone. It stays when the HUD steps aside: the
+/// battlefield does not reach down there.
+#[derive(Component)]
+struct Deck;
+
 /// The gauges.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 enum Meter {
@@ -195,7 +200,15 @@ fn step_aside(
     session: Res<GameSession>,
     pages: Query<Has<DraftRoot>, With<kit::Veil>>,
     mut huds: Query<&mut Visibility, With<Hud>>,
+    mut decks: Query<&mut Visibility, (With<Deck>, Without<Hud>)>,
 ) {
+    for mut visibility in &mut decks {
+        visibility.set_if_neq(if session.finished {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        });
+    }
     let covered = pages.iter().any(|draft| !draft || *shape != Shape::Wide);
     for mut visibility in &mut huds {
         visibility.set_if_neq(if covered || session.finished {
@@ -345,18 +358,18 @@ fn tall(hud: &mut ChildSpawnerCommands, capacity: usize) {
         offer(row, Offer::Recruit, 48.0, false);
         offer(row, Offer::Encounter, 48.0, false);
     });
-    hud.spawn((
-        Frame::Panel,
-        FocusPolicy::Block,
-        Node {
-            height: percent(40),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(9),
-            padding: UiRect::axes(px(12), px(12)),
-            ..at(px(0), px(0), auto(), px(0))
-        },
-    ))
+    let hands = Node {
+        height: percent(40),
+        ..at(px(0), px(0), auto(), px(0))
+    };
+    hud.spawn((Deck, Frame::Panel, FocusPolicy::Block, hands.clone()));
+    hud.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        row_gap: px(9),
+        padding: UiRect::axes(px(12), px(12)),
+        ..hands
+    })
     .with_children(|deck| {
         deck.spawn(Node {
             width: percent(100),

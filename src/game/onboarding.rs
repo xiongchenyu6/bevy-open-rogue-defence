@@ -661,6 +661,7 @@ fn open_guide(
         return;
     }
     let (shape, language, way) = face;
+    let rules = rules(language);
     let page = commands
         .spawn((Name::new("Guide"), kit::veil(900)))
         .with_children(|page| {
@@ -677,7 +678,7 @@ fn open_guide(
                 kit::Scroll::default(),
                 Node {
                     width: shape.pick(px(980), percent(96), percent(95)),
-                    max_height: percent(shape.pick(78, 68, 80)),
+                    max_height: percent(shape.pick(78, 72, 80)),
                     margin: UiRect::vertical(px(shape.pick(14, 6, 10))),
                     padding: UiRect::axes(px(shape.pick(34, 20, 18)), px(shape.pick(26, 14, 18))),
                     column_gap: px(shape.pick(40, 24, 0)),
@@ -694,6 +695,8 @@ fn open_guide(
             .with_children(|panel| {
                 let size = shape.pick(16.5, 13.0, 15.0);
                 let left = shape.pick(px(330), px(270), percent(100));
+                // both columns are equally long where the first one has pictures too
+                let (hands, rest) = rules.split_at(usize::from(way == Way::Fingers));
                 panel
                     .spawn(Node {
                         width: left,
@@ -708,6 +711,9 @@ fn open_guide(
                                 key(list, what, does, size);
                             }
                         }
+                        for (picture, text) in hands {
+                            rule(list, picture, text, size);
+                        }
                     });
                 panel
                     .spawn(Node {
@@ -716,7 +722,7 @@ fn open_guide(
                         ..kit::column(shape.pick(12.0, 7.0, 10.0))
                     })
                     .with_children(|list| {
-                        for (picture, text) in rules(language) {
+                        for (picture, text) in rest {
                             rule(list, picture, text, size);
                         }
                     });

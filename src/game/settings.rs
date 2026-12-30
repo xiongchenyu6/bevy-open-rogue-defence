@@ -35,7 +35,7 @@ pub(super) fn medal(parent: &mut ChildSpawnerCommands, language: GameLanguage, s
                 language.pick("Settings", "设置"),
                 language.pick(
                     "Sound, language, display and how to play.",
-                    "声音、语言、显示与玩法指引。",
+                    "声音、语言、显示与玩法说明。",
                 ),
             ),
             Name::new("Settings open"),
@@ -403,7 +403,7 @@ fn everything(page: &mut ChildSpawnerCommands, face: Face, keys: bool) {
                 if face.guide {
                     way(
                         Press::Plain,
-                        pick("How to play", "玩法指引"),
+                        pick("How to play", "玩法说明"),
                         "Settings guide",
                         Do::Guide,
                     );
@@ -516,6 +516,7 @@ fn choice(line: &mut ChildSpawnerCommands, label: &str, chosen: bool, what: Do) 
         Node {
             flex_grow: 1.0,
             flex_basis: px(0),
+            padding: UiRect::axes(px(6), px(8)),
             ..default()
         },
         (what, Name::new(format!("{what:?}"))),

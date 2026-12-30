@@ -298,6 +298,20 @@
         return new Response(decompressed).arrayBuffer();
       }
 
+      // Asked for its size in device pixels, a canvas in Chrome's device mode answers in CSS pixels, and every touch
+      // lands two or three times too far out. Where the answer is wrong it goes, and the engine multiplies for itself.
+      async function checkDevicePixels() {
+        const answer = "devicePixelContentBoxSize";
+        if (!(answer in (window.ResizeObserverEntry?.prototype ?? {}))) return;
+        const ratio = await new Promise((resolve) => {
+          new ResizeObserver(([entry], observer) => {
+            observer.disconnect();
+            resolve(entry[answer][0].inlineSize / entry.contentRect.width);
+          }).observe(start, { box: "device-pixel-content-box" });
+        });
+        if (Math.abs(ratio - devicePixelRatio) > 0.1) delete ResizeObserverEntry.prototype[answer];
+      }
+
       start.addEventListener("click", async () => {
         start.disabled = true;
         setStartLabel("loading");
@@ -315,6 +329,7 @@
           const wasm = await downloadCompressedWasm();
           setStatus("opening");
           progress.style.width = "96%";
+          await checkDevicePixels();
           await init(wasm ? { module_or_path: wasm } : undefined);
           setStatus("ready");
           progress.style.width = "100%";

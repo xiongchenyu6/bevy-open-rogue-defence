@@ -329,6 +329,7 @@ pub fn point_at_everything(app: &mut App, page: &str) {
                 "the words of \"{title}\" at {at:.0} lie at {rect:.0?}"
             ));
         }
+        faults.extend(self::faults(app));
     }
     crate::game::testing::point(app, None);
     assert!(faults.is_empty(), "{scene} {page}:\n{}", faults.join("\n"));
