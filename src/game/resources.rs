@@ -730,6 +730,13 @@ impl PlayerBuild {
     pub fn skill_rank(&self, id: SkillId) -> u8 {
         self.skills[id.0 as usize]
     }
+
+    /// The skills he has, with their ranks.
+    pub fn learned(&self) -> impl Iterator<Item = (SkillId, u8)> {
+        (0..SkillId::COUNT as u8)
+            .map(|index| (SkillId(index), self.skills[usize::from(index)]))
+            .filter(|(_, rank)| *rank > 0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

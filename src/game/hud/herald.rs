@@ -127,7 +127,16 @@ fn set_up(mut commands: Commands) {
             Pickable::IGNORE,
         ))
         .with_children(|bar| {
-            bar.spawn((BossName, kit::title("", 17.0, kit::PAPER), kit::lifted()));
+            bar.spawn((
+                BossName,
+                kit::title("", 17.0, kit::PAPER),
+                Node {
+                    padding: UiRect::horizontal(px(9)),
+                    border_radius: BorderRadius::all(px(4)),
+                    ..default()
+                },
+                BackgroundColor(kit::STRIP),
+            ));
             kit::gauge(
                 bar,
                 Vec2::new(400.0, 16.0),

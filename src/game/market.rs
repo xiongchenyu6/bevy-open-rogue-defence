@@ -350,7 +350,7 @@ impl MarketItem {
             ),
             Self::StormCoil => (
                 "Every 5th basic attack sends out chain lightning.",
-                "每第 5 次普通攻击释放连锁闪电。",
+                "每 5 次普通攻击释放连锁闪电。",
             ),
             Self::FrostMirror => (
                 "Enemies that die frozen burst into ice.",

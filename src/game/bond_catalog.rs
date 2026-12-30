@@ -815,13 +815,13 @@ const BASE_FAMILIES: [BondFamilyDef; 10] = [
             BondBonus {
                 required: 2,
                 effects: &[AgilityPerArrow(15.)],
-                description: "每次同时射出的每支箭使敏捷 +15。",
+                description: "每次齐射每有 1 支箭，敏捷 +15。",
                 description_en: "+15 Agility for every arrow you shoot at a time.",
             },
             BondBonus {
                 required: 4,
                 effects: &[AgilityAmplificationPerArrow(0.03), JobFruit(1)],
-                description: "每次同时射出的每支箭使敏捷提高 3%，获得 1 枚黄金果实（可招募一位指挥官）。",
+                description: "每次齐射每有 1 支箭，敏捷再提高 3%。获得 1 枚黄金果实（可招募一位指挥官）。",
                 description_en: "+3% Agility for every arrow you shoot at a time, and a golden fruit, which calls another commander.",
             },
         ],

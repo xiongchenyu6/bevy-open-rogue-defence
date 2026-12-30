@@ -57,16 +57,8 @@ struct State<'w> {
 }
 
 impl State<'_> {
-    /// The skills he has learned, in the order of the slots.
-    fn learned(&self) -> impl Iterator<Item = (SkillId, u8)> {
-        (0..SkillId::COUNT as u8)
-            .map(SkillId)
-            .map(|skill| (skill, self.build.skill_rank(skill)))
-            .filter(|(_, rank)| *rank > 0)
-    }
-
     fn skill(&self, slot: usize) -> Option<(SkillId, u8)> {
-        self.learned().nth(slot)
+        self.build.learned().nth(slot)
     }
 }
 
@@ -171,7 +163,10 @@ fn lay_out(
     mut slots: Local<usize>,
 ) {
     // what he brought along or was given may be more than he can learn
-    let places = state.fusion.skill_capacity().max(state.learned().count());
+    let places = state
+        .fusion
+        .skill_capacity()
+        .max(state.build.learned().count());
     if !old.is_empty() && !shape.is_changed() && !state.scheme.is_changed() && *slots == places {
         return;
     }
@@ -560,7 +555,7 @@ fn cap(tile: &mut ChildSpawnerCommands, key: &str, shown: bool) {
                 border_radius: BorderRadius::all(px(3)),
                 ..at(px(-3), auto(), px(-4), auto())
             },
-            BackgroundColor(Color::srgba(0.03, 0.04, 0.06, 0.92)),
+            BackgroundColor(kit::STRIP),
             Pickable::IGNORE,
         ))
         .with_child(words(key, 11.0, kit::SOFT));
@@ -583,7 +578,7 @@ fn label(tile: &mut ChildSpawnerCommands, reading: Reading, size: f32) {
                 border_radius: BorderRadius::all(px(4)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.03, 0.04, 0.06, 0.92)),
+            BackgroundColor(kit::STRIP),
             Pickable::IGNORE,
         ))
         .with_child((reading, kit::title("", size, kit::PAPER)));

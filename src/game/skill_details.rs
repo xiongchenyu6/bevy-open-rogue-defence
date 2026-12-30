@@ -339,10 +339,7 @@ impl Book<'_> {
         let numbers: Vec<String> = self
             .facts(skill, rank, &self.build)
             .into_iter()
-            .map(|fact| {
-                let gap = self.language.pick(" ", " ");
-                format!("{}{gap}{}", fact.name, fact.now.unwrap_or(fact.then))
-            })
+            .map(|fact| format!("{} {}", fact.name, fact.now.unwrap_or(fact.then)))
             .collect();
         format!(
             "{}\n{}\n{}",

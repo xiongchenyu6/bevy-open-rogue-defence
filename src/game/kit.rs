@@ -27,7 +27,9 @@ pub const SOFT: Color = Color::srgb(0.69, 0.67, 0.62);
 pub const GOLD: Color = Color::srgb(1.0, 0.84, 0.53);
 pub const RED: Color = Color::srgb(0.98, 0.43, 0.34);
 pub const GREEN: Color = Color::srgb(0.56, 0.86, 0.46);
-const NIGHT: Color = Color::srgba(0.02, 0.03, 0.05, 0.72);
+pub const NIGHT: Color = Color::srgba(0.02, 0.03, 0.05, 0.72);
+/// Behind small words on the battlefield.
+pub const STRIP: Color = Color::srgba(0.03, 0.04, 0.06, 0.92);
 /// Fine lines between the parts of a plate.
 pub const LINE: Color = Color::srgba(0.8, 0.7, 0.5, 0.22);
 
@@ -574,7 +576,7 @@ pub const TIE: char = '\u{202f}';
 fn held(text: &str) -> String {
     const JOINER: char = '\u{2060}';
     /// letters of a short word, with the stop behind it
-    const WORD: usize = 6;
+    const WORD: usize = 7;
     /// signs of a Chinese sentence that share its last line
     const TAIL: usize = 5;
     let chinese = |letter: char| letter > '\u{2e7f}';
@@ -632,6 +634,15 @@ fn numbers_apart(text: &str) -> Vec<(String, bool)> {
         }
     }
     parts
+}
+
+/// A number in the lower right corner of a tile of `size`.
+pub fn corner_number(number: u8, size: f32) -> impl Bundle {
+    (
+        title(number.to_string(), size * 0.34, GOLD),
+        lifted(),
+        at(auto(), px(size * 0.13), auto(), px(size * 0.06)),
+    )
 }
 
 /// A painted picture in a bronze slot of `size`; `extra` says what it is.

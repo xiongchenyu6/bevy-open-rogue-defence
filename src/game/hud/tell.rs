@@ -201,9 +201,9 @@ impl State<'_> {
                 ),
                 kit::GOLD,
             ),
-            Reading::Gold => (session.gold.to_string(), kit::PAPER),
-            Reading::Wood => (session.wood.to_string(), kit::PAPER),
-            Reading::Skulls => (session.kills.to_string(), kit::PAPER),
+            Reading::Gold => (kit::whole(session.gold as f32), kit::PAPER),
+            Reading::Wood => (kit::whole(session.wood as f32), kit::PAPER),
+            Reading::Skulls => (kit::whole(session.kills as f32), kit::PAPER),
             Reading::SkillPrice if self.draft.waits(DraftKind::Skill) => self.put_off(),
             Reading::SkillPrice if session.skill_points > 0 => (self.free(), kit::GREEN),
             Reading::SkillPrice => (

@@ -415,6 +415,22 @@ pub(super) fn deal(
                     ..kit::column(shape.pick(6.0, 2.0, 4.0))
                 })
                 .with_children(|head| {
+                    if *shape == Shape::Tall {
+                        // the commander may stand where the heading is: from here on it is dark
+                        head.spawn((
+                            Node {
+                                width: vw(100),
+                                height: vh(100),
+                                margin: UiRect::left(vw(-50)),
+                                ..kit::at(percent(50), auto(), px(-48), auto())
+                            },
+                            BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                                ColorStop::px(kit::NIGHT.with_alpha(0.0), 0.0),
+                                ColorStop::px(kit::NIGHT.with_alpha(0.86), 72.0),
+                            ])),
+                            Pickable::IGNORE,
+                        ));
+                    }
                     head.spawn((
                         kit::title(teller.heading(), size, kit::GOLD),
                         kit::lifted(),

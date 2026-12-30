@@ -391,11 +391,7 @@ fn blows(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources) {
                     cell.commands()
                         .entity(tile)
                         .insert(Worth(rarity))
-                        .with_child((
-                            kit::title(rank.to_string(), size * 0.34, kit::GOLD),
-                            kit::lifted(),
-                            kit::at(auto(), px(size * 0.13), auto(), px(size * 0.06)),
-                        ));
+                        .with_child(kit::corner_number(rank, size));
                 }
                 cell.spawn(words(
                     if part >= 0.5 {

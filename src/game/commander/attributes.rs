@@ -1,4 +1,4 @@
-//! What he is worth: the numbers of a fight, his basic attack, and what he has taken over from others.
+//! What he is worth: how he attacks, the numbers of a fight, and what he has taken over from others.
 use super::*;
 use crate::game::{
     HeroKind,
@@ -13,7 +13,7 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
     let stats = &sources.stats;
     let pick = |en, zh| language.pick(en, zh);
     parent
-        .spawn(sheet(shape.pick(18.0, 10.0, 16.0)))
+        .spawn(sheet(shape.pick(15.0, 10.0, 16.0)))
         .with_children(|page| {
             if shape == Shape::Tall {
                 page.spawn(kit::column(10.0))
@@ -67,6 +67,7 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                         kit::prose(text, &words, shape.pick(15.0, 12.5, 14.5), kit::SOFT);
                     });
             });
+            skills(page, sources, shape);
             page.spawn(Node {
                 flex_direction: if shape == Shape::Tall {
                     FlexDirection::Column
@@ -75,6 +76,9 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                 },
                 column_gap: px(shape.pick(26, 14, 0)),
                 row_gap: px(14),
+                // the lines take the room there is on a large screen
+                flex_grow: shape.pick(1.0, 0.0, 0.0),
+                max_height: shape.pick(px(200), auto(), auto()),
                 flex_shrink: 0.0,
                 ..default()
             })
@@ -84,6 +88,7 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                         .spawn(Node {
                             flex_basis: if shape == Shape::Tall { auto() } else { px(0) },
                             flex_grow: 1.0,
+                            justify_content: JustifyContent::SpaceBetween,
                             ..kit::column(0.0)
                         })
                         .with_children(|group| {
@@ -156,6 +161,32 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                 });
             }
         });
+}
+
+/// All skills he has, also those that find no place under his hands.
+fn skills(page: &mut ChildSpawnerCommands, sources: &Sources, shape: Shape) {
+    let language = *sources.language;
+    let mut skills = sources.build.learned().peekable();
+    if skills.peek().is_none() {
+        return;
+    }
+    heading(page, language.pick("Skills", "技能"), shape);
+    shelf(page, |shelf| {
+        let size = shape.pick(50.0, 42.0, 46.0);
+        for (skill, rank) in skills {
+            let def = skill.definition();
+            let hint = Hint::new(
+                skill_name(language, skill),
+                sources.book.telling(skill, rank),
+            );
+            let tile = kit::tile(shelf, size, def.id, (Interaction::default(), hint));
+            shelf
+                .commands()
+                .entity(tile)
+                .insert(Worth(def.rarity))
+                .with_child(kit::corner_number(rank, size));
+        }
+    });
 }
 
 /// Pictures beside each other, in as many rows as they need.

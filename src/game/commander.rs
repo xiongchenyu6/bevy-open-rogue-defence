@@ -8,9 +8,10 @@ use super::{
     hero_abilities::{
         effective_ultimate_cooldown, passive_effect, passive_name, ultimate_effect, ultimate_name,
     },
-    kit::{self, Frame, Hint, Press, Shape, Tap, words},
-    localization::hero_name,
+    kit::{self, Frame, Hint, Press, Shape, Tap, Worth, words},
+    localization::{hero_name, skill_name},
     market::MarketEffects,
+    skill_details::Book,
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 
@@ -61,6 +62,7 @@ struct Sources<'w> {
     relics: Res<'w, BasicRelics>,
     effects: Res<'w, MarketEffects>,
     forge: Res<'w, CraftingState>,
+    book: Book<'w>,
 }
 
 pub(super) fn plugin(app: &mut App) {
