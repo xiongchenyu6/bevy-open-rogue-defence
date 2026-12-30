@@ -142,7 +142,7 @@ def crown(frames, pixels, across, middle):
     far = np.hypot(ground[..., 0], ground[..., 2])
     # where to, how fast up and outwards, how broad, where on its way it begins
     strokes = []
-    for count, up, out, broad, tail in ((17, (3.3, 5.3), (0.7, 1.7), (0.10, 0.17), 0.0), (9, (4.4, 5.9), (0.0, 0.5), (0.10, 0.15), 0.0), (13, (1.6, 2.7), (1.5, 2.6), (0.06, 0.10), 0.0), (54, (2.4, 6.0), (0.5, 2.6), (0.016, 0.040), 0.97)):
+    for count, up, out, broad, tail in ((13, (2.9, 4.4), (0.9, 1.8), (0.15, 0.23), 0.0), (5, (3.6, 4.6), (0.1, 0.5), (0.16, 0.22), 0.0), (8, (1.5, 2.3), (1.7, 2.7), (0.10, 0.15), 0.0), (60, (2.4, 5.6), (0.5, 2.8), (0.022, 0.055), 0.97)):
         for i in range(count):
             strokes.append(((i + rng.uniform(-0.35, 0.35)) / count * 2 * np.pi, rng.uniform(*up), rng.uniform(*out), rng.uniform(*broad), tail, rng.uniform(0, 30)))
     strokes.sort(key=lambda k: -(np.cos(k[0]) * LOOK[0] + np.sin(k[0]) * LOOK[2]))
@@ -174,7 +174,7 @@ def crown(frames, pixels, across, middle):
             wide = broad * np.minimum(s / 0.10, 1) * (1 - 0.35 * t)
             if tail == 0:
                 # broad at its foot and round at its end, and in the air it falls apart into drops
-                whole = (1 - at) ** 0.42 * (0.72 + 0.5 * at) + 0.10
+                whole = 1.20 - 0.72 * ease(0.0, 0.80, at) + 0.22 * np.exp(-(((at - 0.91) / 0.09) ** 2))
                 drop = np.sqrt(np.clip(np.sin(np.pi * (at * 4.3 + own)) ** 2 - 0.30, 0, 1))
                 wide = wide * (whole + (drop * (0.55 + 0.7 * at) - whole) * late) * (1 - ease(0.72, 1.02, t))
             else:
@@ -208,8 +208,9 @@ def crown(frames, pixels, across, middle):
             cover = np.clip(deep / (across / n) + 0.5, 0, 1)
             streak = noise(np.stack([across_ * 0.5 + own, place * 0.8, np.full_like(place, own)], -1), 2.6)
             edge = ease(0.62, 0.92, np.abs(across_))
-            foam = np.clip(edge * (0.15 + 0.75 * place) + ease(0.80, 1.05, place) * 0.8 + ease(0.18, 0.36, streak) * 0.6, 0, 1)
-            light = 0.10 + 0.42 * place + 0.20 * (1 - across_**2)
+            head = ease(0.35, 0.80, place)
+            foam = np.clip(edge * 0.62 * head + ease(0.88, 1.05, place) * 0.45 + ease(0.20, 0.36, streak) * 0.35 * head, 0, 1)
+            light = 0.10 + 0.40 * place + 0.24 * (1 - across_**2) * head
             full = [np.zeros((n, n), np.float32) for _ in range(4)]
             for whole, part in zip(full, (light, 0.35 + 0.55 * place, foam, cover)):
                 whole[cut] = part
