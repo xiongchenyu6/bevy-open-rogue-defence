@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// The built game in a real browser: from the start page into a battle, and once more without a network.
+// The built game in a real browser: from the start page into a battle, once more without a network, and
+// with a finger on a phone as Chrome imitates it.
 // PWA_GAME_URL is where dist/ is served, PWA_GAME_OUTPUT where the pictures go: look at them.
 const {chromium} = require('playwright');
 const fs = require('node:fs/promises');
@@ -20,9 +21,9 @@ const drawing = (process.env.CHROMIUM_ARGS || '--use-gl=angle --use-angle=swifts
   const asked = [], errors = [], messages = [];
   let context, page;
 
-  async function open(offline) {
+  async function open(offline, screen = {viewport: {width: 1280, height: 720}}) {
     context = await chromium.launchPersistentContext(profile, {
-      executablePath: process.env.CHROMIUM_EXECUTABLE_PATH, headless: true, viewport: {width: 1280, height: 720},
+      executablePath: process.env.CHROMIUM_EXECUTABLE_PATH, headless: true, ...screen,
       args: ['--no-sandbox', '--disable-dev-shm-usage', ...drawing],
     });
     await context.setOffline(offline);
@@ -71,20 +72,26 @@ const drawing = (process.env.CHROMIUM_ARGS || '--use-gl=angle --use-angle=swifts
       worker.postMessage({type: 'STATUS', target: 'client', groups: ['all'], wasmEncoding: 'gzip'}, [channel.port2]);
     });
   });
-  async function road(name) {
+  async function start(name) {
     await picture(name + '-start');
     await page.locator('#start').click();
     await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'), null, {timeout: 240000});
+  }
+  async function road(name) {
+    await start(name);
     // the bronze button that marches out
     await until(name + '-road', data => count(data, [30, 380, 420, 220], [110, 55, 10], [215, 135, 70]).then(found => found > 3000));
   }
   async function battle(name) {
-    // the golden and coloured frames of the three commanders, then the red bar of the chosen one's life
     await page.waitForTimeout(4000);
     await picture(name + '-commanders');
     await page.keyboard.press('1');
-    await until(name + '-battle', data => count(data, [350, 640, 200, 50], [100, 0, 0], [255, 75, 75]).then(found => found > 900));
-    await page.waitForTimeout(12000);
+    // After four seconds the first cards open by themselves: dark blue plates over the bright road. One is taken,
+    // and the battle goes on until the next ones come after twenty seconds.
+    await until(name + '-cards', data => count(data, [800, 440, 205, 28], [5, 10, 18], [45, 55, 75]).then(found => found > 3000));
+    await page.keyboard.press('1');
+    await until(name + '-battle', data => count(data, [448, 640, 168, 14], [105, 0, 0], [255, 80, 80]).then(found => found > 600));
+    await page.waitForTimeout(8000);
     await picture(name + '-fight');
     return page.evaluate(() => new Promise(resolve => {
       let frames = 0; const start = performance.now();
@@ -117,6 +124,21 @@ const drawing = (process.env.CHROMIUM_ARGS || '--use-gl=angle --use-angle=swifts
     const offline = await battle('2');
     assert.equal(await page.locator('#downloads-dialog').isVisible(), false);
     console.log('PASS the same without a network,', offline.toFixed(1), 'frames a second');
+    await context.close();
+
+    const dots = 3;
+    await open(false, {viewport: {width: 844, height: 390}, deviceScaleFactor: dots, isMobile: true, hasTouch: true});
+    // most of a part of the screen has the colour
+    const filled = ([x, y, w, h], low, high) => data =>
+      count(data, [x, y, w, h].map(part => part * dots), low, high).then(found => found > w * h * dots * dots * 0.4);
+    const bronze = [[110, 55, 10], [215, 135, 70]];
+    await start('3');
+    await until('3-road', filled([35, 262, 155, 28], ...bronze));
+    await page.touchscreen.tap(113, 276);
+    await until('3-commanders', filled([300, 310, 505, 26], ...bronze), 60);
+    await page.touchscreen.tap(552, 322);
+    await until('3-battle', async data => !(await filled([300, 310, 505, 26], ...bronze)(data)), 60);
+    console.log('PASS a finger marches out and chooses a commander on a phone');
     assert.deepEqual(errors, []);
   } finally {
     await fs.writeFile(path.join(output, 'console.log'), messages.join('\n'));
