@@ -75,6 +75,17 @@ struct WaveSpawnRuntime {
 const LULL: usize = 8;
 /// ...but come after this much of a breather. The first two minutes stay as calm as they are.
 const BREATHER: f32 = 2.5;
+/// Whoever beats all that a minute has to send meets veterans until the next one begins: several
+/// times as strong, more so every minute, a head taller, and with a small purse. They keep the road
+/// full for a strong commander, neither harder for a weak one nor a gold mine for the strong.
+const VETERAN_SIZE: f32 = 1.12;
+const VETERAN_PURSE: u32 = 4;
+
+/// How many times the life and the blows of their kind veterans of this minute have.
+fn veterans(minute: u32) -> (f32, f32) {
+    let minute = minute as f32;
+    (1.5 + minute / 4.0, 1.5 + minute / 10.0)
+}
 
 #[derive(Debug, Clone, Copy)]
 struct SpawnBudget {
@@ -83,6 +94,8 @@ struct SpawnBudget {
     elite: bool,
     /// Elite Hunt encounter: tougher, pays extra wood.
     hunted: bool,
+    /// Of which minute, if he is a veteran.
+    veteran: Option<u32>,
     affix: Option<EliteAffixKind>,
     spawn_x: f32,
     spawn_z: f32,
@@ -384,11 +397,11 @@ fn tick_gate_rebuild(time: Res<Time>, mut session: ResMut<GameSession>) {
     if session.gate_revive_remaining > 0.0 {
         session.gate_revive_remaining =
             (session.gate_revive_remaining - time.delta_secs()).max(0.0);
-        session.core_hp = if session.gate_revive_remaining == 0.0 {
-            session.core_max_hp
-        } else {
-            0.0
-        };
+        session.core_hp = 0.0;
+        if session.gate_revive_remaining == 0.0 {
+            session.core_max_hp = (session.core_max_hp * super::resources::MASONRY).round();
+            session.core_hp = session.core_max_hp;
+        }
     } else if session.core_hp <= 0.0 {
         session.gate_revive_remaining = super::resources::GATE_REBUILD_SECONDS;
         session.plundered = (session.gold as f32 * super::resources::PLUNDER) as u32;
@@ -552,7 +565,7 @@ fn spawn_wave(
                 &mut encounters,
                 &mut rng,
             );
-            // when the minute has sent everybody, there are always more behind them
+            budget.veteran = (wave_runtime.spawned >= wave.count).then_some(session.wave);
             promote_pressure_elite(&mut budget, session.wave, wave_runtime.spawned, &mut rng);
             wave_runtime.backlog.push_back(budget);
             wave_runtime.spawned = wave.count.min(wave_runtime.spawned + 1);
@@ -667,6 +680,7 @@ fn next_spawn_budget(
         archetype,
         elite,
         hunted,
+        veteran: None,
         affix,
         spawn_x: rng.range(ARRIVALS.0, ARRIVALS.1),
         spawn_z: rng.range(-4.25, 4.25),
@@ -710,25 +724,24 @@ fn spawn_budget_totals(budgets: &[SpawnBudget]) -> SpawnBudgetTotals {
             } else {
                 1.0
             };
+            let veteran_life = budget.veteran.map_or(1.0, |minute| veterans(minute).0);
             let elite_damage = if budget.elite { 1.8 } else { 1.0 };
             let elite_reward = if budget.elite { 8 } else { 1 };
-            total.hp += def.hp * budget.wave.health * elite_health * hunted_health;
+            let shared = budget.veteran.map_or(1, |_| VETERAN_PURSE);
+            let reward = |whole: u32| whole.saturating_mul(elite_reward).div_ceil(shared);
+            total.hp += def.hp * budget.wave.health * elite_health * hunted_health * veteran_life;
             total.breach_damage += def.breach_damage * elite_damage;
-            total.xp = total
-                .xp
-                .saturating_add(u32::from(def.xp).saturating_mul(elite_reward));
+            total.xp = total.xp.saturating_add(reward(def.xp.into()));
             total.wood = total.wood.saturating_add(if budget.elite { 16 } else { 0 });
             if budget.hunted {
                 total.wood = total
                     .wood
                     .saturating_add(super::encounters::ELITE_HUNT_WOOD);
             }
-            total.gold = total
-                .gold
-                .saturating_add(u32::from(def.gold_bounty).saturating_mul(elite_reward));
+            total.gold = total.gold.saturating_add(reward(def.gold_bounty.into()));
             total.kill_credit = total
                 .kill_credit
-                .saturating_add(u32::from(def.kill_credit).saturating_mul(elite_reward));
+                .saturating_add(u32::from(def.kill_credit) * elite_reward / shared);
             total
         })
 }
@@ -758,7 +771,10 @@ fn spawn_enemy_group(
     } else {
         1.0
     };
-    let scale = base_scale * merge_scale;
+    let (blows, size) = representative
+        .veteran
+        .map_or((1.0, 1.0), |minute| (veterans(minute).1, VETERAN_SIZE));
+    let scale = base_scale * merge_scale * size;
     let display_name = match (budgets.len(), affix) {
         (1, Some(kind)) => format!("{} · {}", def.name, kind.label()),
         (1, None) => def.name.to_owned(),
@@ -781,7 +797,7 @@ fn spawn_enemy_group(
                 } else {
                     representative.speed_jitter
                 },
-            damage: def.damage * if elite { 1.8 } else { 1.0 },
+            damage: def.damage * blows * if elite { 1.8 } else { 1.0 },
             xp: totals.xp,
             wood: totals.wood,
             gold: totals.gold,

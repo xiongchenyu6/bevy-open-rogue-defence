@@ -33,7 +33,7 @@ fn prepare_decision_phase(app: &mut App, level: u32) {
         let mut session = app.world_mut().resource_mut::<GameSession>();
         session.level = level;
         session.xp = 0;
-        session.xp_next = 60 + 18 * (level - 1);
+        session.xp_next = super::super::progression::experience_to_rise(level);
         session.elapsed = 100.;
         session.gold = 80;
         session.skill_points = 0;

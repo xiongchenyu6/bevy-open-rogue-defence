@@ -259,7 +259,8 @@ mod tests {
             .init_asset_loader::<ChapterLoader>();
         let handle: Handle<ChapterCatalog> =
             app.world().resource::<AssetServer>().load("campaign.json");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // only against waiting for ever: on a crowded machine reading takes its time
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while !app
             .world()
             .resource::<AssetServer>()

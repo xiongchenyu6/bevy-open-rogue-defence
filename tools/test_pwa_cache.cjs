@@ -36,9 +36,17 @@ async function rpc(page, target, type, extra = {}) {
     });
   }, {target, type, extra, timeout});
 }
+// waitForFunction takes the promise of an async question for a yes, so ask until the answer is one.
+async function until(page, ask) {
+  const end = Date.now() + timeout;
+  while (!(await page.evaluate(ask))) {
+    if (Date.now() > end) throw new Error(`Never true: ${ask}`);
+    await page.waitForTimeout(100);
+  }
+}
 async function waiting(page) {
   await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration()).update(); });
-  await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration())?.waiting), null, {timeout});
+  await until(page, async () => Boolean((await navigator.serviceWorker.getRegistration())?.waiting));
 }
 async function install(page) {
   await page.evaluate(async () => {
@@ -181,7 +189,7 @@ async function main() {
     assert.equal(upgraded.progress.at(-1).received, update.downloadBytes);
     const accepted = await rpc(page, 'candidate', 'ACTIVATE');
     assert.equal(accepted.type, 'DONE', JSON.stringify(accepted));
-    await page.waitForFunction(async () => !(await navigator.serviceWorker.getRegistration()).waiting, null, {timeout});
+    await until(page, async () => !(await navigator.serviceWorker.getRegistration()).waiting);
     await page.reload();
     assert.equal(await version(page), 'v2');
     assert.equal(await readAsset(page), 'model-v2');
@@ -212,7 +220,7 @@ async function main() {
     const retried = await rpc(page, 'waiting', 'PREPARE');
     assert.equal(retried.type, 'DONE', JSON.stringify(retried));
     assert.equal((await rpc(page, 'waiting', 'ACTIVATE')).type, 'DONE');
-    await page.waitForFunction(async () => !(await navigator.serviceWorker.getRegistration()).waiting, null, {timeout});
+    await until(page, async () => !(await navigator.serviceWorker.getRegistration()).waiting);
     await page.reload();
     assert.equal(await readAsset(page), 'model-v3');
     log('retry after integrity failure recovers and activates complete version');
@@ -250,5 +258,5 @@ async function main() {
     await fs.rm(temporary, {recursive: true, force: true});
   }
 }
-module.exports = {rpc, waiting, install};
+module.exports = {rpc, until, waiting, install};
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

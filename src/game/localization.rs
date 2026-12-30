@@ -184,7 +184,9 @@ pub fn foe_name(language: GameLanguage, foe: Foe) -> String {
             if language.is_chinese() {
                 def.name.to_owned()
             } else {
-                format!("a {}", title_case(def.id))
+                let name = title_case(def.id);
+                let vowel = name.starts_with(['A', 'E', 'I', 'O', 'U']);
+                format!("{} {name}", if vowel { "an" } else { "a" })
             }
         }
         Foe::Boss(index) => {

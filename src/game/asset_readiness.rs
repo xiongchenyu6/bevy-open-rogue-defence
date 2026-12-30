@@ -433,8 +433,11 @@ mod tests {
             &["readyfixture"]
         }
     }
+    /// Only against waiting for ever: on a crowded machine reading takes its time.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
     fn wait_for(app: &mut App, id: UntypedAssetId, ready: bool) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + PATIENCE;
         loop {
             app.update();
             let server = app.world().resource::<AssetServer>();
@@ -491,7 +494,7 @@ mod tests {
         io_gate.open.store(false, Ordering::SeqCst);
         let button = app.world_mut().spawn((RetryLoading, Tap(true))).id();
         app.update();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + PATIENCE;
         while io_gate.reads.load(Ordering::SeqCst) < 2 {
             app.update();
             assert!(std::time::Instant::now() < deadline);
@@ -515,7 +518,7 @@ mod tests {
         );
         app.world_mut().entity_mut(button).insert(Tap(false));
         io_gate.release(); // The still-missing file produces a genuinely new failure.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + PATIENCE;
         while app.world().resource::<AssetReadiness>().is_retrying() {
             app.update();
             assert!(

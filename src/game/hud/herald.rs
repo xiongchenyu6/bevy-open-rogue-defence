@@ -287,7 +287,11 @@ fn watch(
             };
             herald.say(pick("The gate is down", "城门已倒塌"), text, kit::RED);
         } else {
-            herald.say(pick("The gate stands again", "城门已重建"), "", kit::GREEN);
+            herald.say(
+                pick("The gate stands again", "城门已重建"),
+                pick("A fifth stronger than before", "耐久提高五分之一"),
+                kit::GREEN,
+            );
         }
     }
     if now.dead && !before.dead {

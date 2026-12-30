@@ -65,6 +65,8 @@ pub const HERO_TOTAL_LIVES: u32 = 3;
 pub const GATE_REBUILD_SECONDS: f32 = 4.0;
 /// Whoever breaks the gate carries off this share of the gold.
 pub const PLUNDER: f32 = 0.2;
+/// It is rebuilt so much stronger each time.
+pub const MASONRY: f32 = 1.2;
 /// Where the wall crosses the road; its front face is here too.
 pub const GATE_POSITION: Vec3 = Vec3::new(-5.2, 1.0, 0.0);
 pub const HERO_RESPAWN_INVULNERABILITY: f32 = 1.2;

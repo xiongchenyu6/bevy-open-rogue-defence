@@ -267,6 +267,8 @@ struct Face {
     keys: bool,
     progress: ([u8; 6], u32, u8, Option<String>),
     unreachable: bool,
+    /// the numbers of the gates have arrived
+    rules: bool,
 }
 
 #[expect(clippy::too_many_arguments, reason = "everything the pages speak of")]
@@ -301,6 +303,7 @@ fn lay(
             progress.last_error.clone(),
         ),
         unreachable: map.unreachable,
+        rules: road.known(),
     });
     let report_shown = |face: &Face| face.shown == Shown::Report;
     let there = screens
@@ -352,12 +355,16 @@ fn lay(
                 age: 0.0,
             },
             Cover {
-                focus: Vec2::new(0.40, 0.5),
+                focus: Vec2::new(0.5, 0.5),
                 drift: 0.05,
             },
             ImageNode::new(assets.load(still(face.stage)))
                 .with_color(Color::srgba(1.0, 1.0, 1.0, 0.0)),
-            kit::filled(),
+            if face.shape == Shape::Tall {
+                kit::at(px(0), px(0), px(0), percent(100.0 - road::PAINTED))
+            } else {
+                kit::filled()
+            },
             Pickable::IGNORE,
         ));
     }

@@ -135,6 +135,12 @@ pub fn skill_cost(economy: &SkillEconomy) -> u32 {
     (80 + steep * 15 + late * late * 20).saturating_add(level.saturating_mul(160))
 }
 
+/// What it takes to get from this level to the next; the last one comes in the last minutes.
+pub fn experience_to_rise(level: u32) -> u32 {
+    let risen = level - 1;
+    60 + 16 * risen + risen * risen / 10
+}
+
 fn check_level_up(mut session: ResMut<GameSession>) {
     if session.finished
         || session.paused
@@ -146,7 +152,7 @@ fn check_level_up(mut session: ResMut<GameSession>) {
     }
     session.xp -= session.xp_next;
     session.level += 1;
-    session.xp_next = 60 + 18 * (session.level - 1);
+    session.xp_next = experience_to_rise(session.level);
 }
 
 fn grant_free_skill_draws(

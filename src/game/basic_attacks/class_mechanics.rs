@@ -37,18 +37,19 @@ pub fn class_basic_stats(kind: HeroKind, level: u32, build: &PlayerBuild) -> Cla
         } else {
             0
         },
+        // every blade goes on through whoever stands beside the one it was meant for
         cleave_targets: if weapon.melee() {
             usize::from(build.multishot.max(1)) * (usize::from(build.pierce) + 1)
                 + if warrior {
-                    2 + usize::from(build.cleave.min(6))
+                    3 + usize::from(build.cleave.min(6))
                 } else {
-                    0
+                    1
                 }
         } else {
             1
         },
         cleave_ratio: if warrior {
-            0.6 + f32::from(tier) * 0.1
+            0.7 + f32::from(tier) * 0.1
         } else {
             1.0
         },
@@ -103,15 +104,15 @@ mod tests {
     fn class_milestones_and_bounded_equipment_feed_real_attack_profiles() {
         let build = PlayerBuild::default();
         for (level, shots, bounces, ratio) in [
-            (1, 1, 0, 0.6),
-            (10, 2, 1, 0.7),
-            (20, 3, 2, 0.8),
-            (40, 4, 3, 0.9),
+            (1, 1, 0, 0.7),
+            (10, 2, 1, 0.8),
+            (20, 3, 2, 0.9),
+            (40, 4, 3, 1.0),
         ] {
             let archer = class_basic_stats(HeroKind::EmberRanger, level, &build);
             assert_eq!((archer.shots, archer.bounces), (shots, bounces));
             let warrior = class_basic_stats(HeroKind::StoneWarden, level, &build);
-            assert_eq!(warrior.cleave_targets, 3);
+            assert_eq!(warrior.cleave_targets, 4);
             assert!((warrior.cleave_ratio - ratio).abs() < 0.001);
         }
         let build = PlayerBuild {
@@ -138,11 +139,11 @@ mod tests {
                 }
             )
             .cleave_targets,
-            9
+            10
         );
         assert_eq!(
             class_basic_stats(HeroKind::TideWalker, 40, &PlayerBuild::default()).cleave_targets,
-            1
+            2
         );
     }
     #[test]

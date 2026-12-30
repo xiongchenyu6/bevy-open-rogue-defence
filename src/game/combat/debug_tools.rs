@@ -52,6 +52,7 @@ pub(crate) fn spawn_debug_request(
                     archetype,
                     elite: affix.is_some(),
                     hunted: false,
+                    veteran: None,
                     affix,
                     spawn_x: ARRIVALS.0,
                     spawn_z: (archetype % 5) as f32 * 1.55 - 3.1,

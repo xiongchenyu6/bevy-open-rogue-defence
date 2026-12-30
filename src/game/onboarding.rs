@@ -118,8 +118,8 @@ impl Lesson {
                 "片刻后你会在城门处归来。第三次倒下，远征就此结束。",
             ),
             Self::Gate => language.pick(
-                "A fifth of your gold is gone, and until it rises again everybody turns on you.",
-                "五分之一的金币已被劫走。在它重建之前，敌人都会扑向你。",
+                "A fifth of your gold is gone. It rises again, a fifth stronger; until then everybody turns on you.",
+                "五分之一的金币已被劫走。重建后耐久提高五分之一；在此之前，敌人都会扑向你。",
             ),
             Self::Walk => way.pick(
                 language.pick(
@@ -520,8 +520,8 @@ pub(super) fn rules(language: GameLanguage) -> [(&'static str, &'static str); 7]
         (
             "iron_bulwark",
             language.pick(
-                "A fallen gate rises again after 4 seconds, as often as it has to. Until then everybody turns on you.",
-                "城门倒塌 4 秒后自行重建，次数不限。在此之前，敌人都会扑向你。",
+                "A fallen gate costs a fifth of your gold. After 4 seconds it rises again, a fifth stronger. Until then everybody turns on you.",
+                "城门倒塌会损失五分之一的金币。4 秒后它自行重建，耐久提高五分之一。在此之前，敌人都会扑向你。",
             ),
         ),
         (

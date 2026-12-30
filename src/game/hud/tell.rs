@@ -252,12 +252,12 @@ impl State<'_> {
                     },
                     if zh {
                         format!(
-                            "骷髅标出五名首领的位置。下一名：{}。",
+                            "骷髅标出五名首领的位置。下一名：{}。\n提前清空道路，老兵就会到来：更强，金币却少。",
                             boss_name(*self.language, next)
                         )
                     } else {
                         format!(
-                            "The skulls mark the five bosses. Next: {}.",
+                            "The skulls mark the five bosses. Next: {}.\nClear the road early and veterans come: stronger, with little gold.",
                             boss_name(*self.language, next)
                         )
                     },
@@ -301,8 +301,8 @@ impl State<'_> {
                     format!("{} lives left", vitals.lives_remaining())
                 },
                 pick(
-                    "Whoever falls returns at the gate after a while and has one life less. The expedition is lost with the last one; a fallen gate only takes time.",
-                    "倒下后会在城门处归来，并失去一条命。最后一条命耗尽则远征失败；城门倒塌只会耽误时间。",
+                    "Whoever falls returns at the gate after a while and has one life less. The expedition is lost with the last one; a fallen gate only costs gold.",
+                    "倒下后会在城门处归来，并失去一条命。最后一条命耗尽则远征失败；城门倒塌只会损失金币。",
                 ),
             ),
             Topic::Skill(slot) => match self.skill(slot) {

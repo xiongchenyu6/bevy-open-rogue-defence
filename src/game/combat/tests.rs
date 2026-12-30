@@ -96,6 +96,36 @@ fn an_empty_road_brings_the_next_ones_early() {
 }
 
 #[test]
+fn veterans_come_when_the_minute_has_nobody_left_to_send() {
+    let strongest = |sent: u16| {
+        let mut app = wave_test_app(420.0 + 50.0, 8);
+        app.world_mut()
+            .resource_mut::<SpawnDirector>()
+            .boss_spawned
+            .fill(true);
+        app.world_mut()
+            .resource_mut::<SpawnDirector>()
+            .next_elite_at = 999.0;
+        let mut runtime = app.world_mut().resource_mut::<WaveSpawnRuntime>();
+        (runtime.wave, runtime.spawned, runtime.lull) = (8, sent, BREATHER);
+        let system = app.world_mut().register_system(spawn_wave);
+        app.world_mut().run_system(system).unwrap();
+        let mut foes = app.world_mut().query::<(&Enemy, &EnemyArchetype)>();
+        foes.iter(app.world())
+            .filter(|(enemy, _)| !enemy.elite)
+            .map(|(enemy, kind)| {
+                let def = ENEMIES[kind.0 as usize];
+                let health = def.hp * minute_of(8).health;
+                (enemy.max_hp / health, enemy.damage / def.damage)
+            })
+            .fold((0.0_f32, 0.0_f32), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+    };
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01;
+    assert!(near(strongest(minute_of(8).count), (3.5, 2.3)));
+    assert!(near(strongest(0), (1.0, 1.0)));
+}
+
+#[test]
 fn every_fall_of_the_gate_costs_a_fifth_of_the_gold() {
     let mut app = App::new();
     app.init_resource::<Time>().init_resource::<GameSession>();
@@ -203,12 +233,12 @@ fn move_towards_radius_clamps_at_threshold_and_reports_leftover_time() {
 }
 
 #[test]
-fn gate_rebuilds_repeatedly_without_losing_and_pause_preserves_timer() {
+fn gate_is_rebuilt_stronger_each_time_without_losing_and_pause_preserves_timer() {
     let mut app = App::new();
     app.init_resource::<Time>().init_resource::<GameSession>();
     app.world_mut().spawn(Core);
     let system = app.world_mut().register_system(tick_gate_rebuild);
-    for _ in 0..5 {
+    for stronger in [1200.0, 1440.0, 1728.0, 2074.0, 2489.0] {
         app.world_mut().resource_mut::<GameSession>().core_hp = 0.0;
         app.world_mut().run_system(system).unwrap();
         assert_eq!(
@@ -226,7 +256,7 @@ fn gate_rebuilds_repeatedly_without_losing_and_pause_preserves_timer() {
         );
         app.world_mut().resource_mut::<GameSession>().paused = false;
         app.world_mut().run_system(system).unwrap();
-        assert_eq!(app.world().resource::<GameSession>().core_hp, 1000.0);
+        assert_eq!(app.world().resource::<GameSession>().core_hp, stronger);
         assert!(!app.world().resource::<GameSession>().finished);
     }
 }
@@ -612,7 +642,7 @@ fn mage_inherits_genuine_archer_volley_bounces_and_warrior_cleave_after_absorpti
         .world_mut()
         .query_filtered::<&PendingSwing, With<super::super::hero_fusion::FusionAttack>>();
     let swing = swings.single(app.world()).unwrap();
-    assert_eq!(swing.hit_limit, 3);
+    assert_eq!(swing.hit_limit, 4);
     assert!((swing.damage - base * 0.45).abs() < 0.001);
     assert_eq!(app.world().resource::<BasicAttackCounter>().0, 8);
 }
@@ -783,7 +813,7 @@ fn weapon_contact_uses_shared_damage_resolution_and_cannot_hit_behind() {
     app.world_mut().run_system_once(move_projectiles).unwrap();
     app.world_mut().run_system_once(projectile_hits).unwrap();
     assert_eq!(app.world().get::<Enemy>(primary).unwrap().hp, 95.0);
-    assert_eq!(app.world().get::<Enemy>(nearby).unwrap().hp, 97.0);
+    assert_eq!(app.world().get::<Enemy>(nearby).unwrap().hp, 96.5);
     assert_eq!(app.world().get::<Enemy>(behind).unwrap().hp, 100.0);
     assert_eq!(
         app.world_mut()
@@ -1729,6 +1759,7 @@ fn test_budget(archetype: usize, elite: bool) -> SpawnBudget {
         archetype,
         elite,
         hunted: false,
+        veteran: None,
         affix: elite.then_some(EliteAffixKind::Frenzy),
         spawn_x: 16.0,
         spawn_z: 0.0,

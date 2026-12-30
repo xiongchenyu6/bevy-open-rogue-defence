@@ -203,10 +203,11 @@ fn rim(strength: f32) -> BackgroundGradient {
     let red = |alpha: f32| Color::srgba(0.72, 0.02, 0.03, alpha * strength);
     RadialGradient::new(
         UiPosition::CENTER,
-        RadialGradientShape::FarthestCorner,
+        // through the four corners: the middle of every side stays nearly clear
+        RadialGradientShape::Ellipse(percent(71), percent(71)),
         vec![
-            ColorStop::new(red(0.0), percent(70)),
-            ColorStop::new(red(0.3), percent(87)),
+            ColorStop::new(red(0.0), percent(62)),
+            ColorStop::new(red(0.3), percent(84)),
             ColorStop::new(red(1.0), percent(100)),
         ],
     )

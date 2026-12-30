@@ -13,10 +13,19 @@ use bevy::ecs::system::SystemParam;
 /// Waves of an expedition; every fifth one ends with a boss.
 const WAVES: usize = 25;
 
+/// So much of an upright screen the painting takes, in percent; the words stand below.
+pub(super) const PAINTED: f32 = 62.0;
+
 #[derive(SystemParam)]
 pub(super) struct Sources<'w> {
     assets: Res<'w, AssetServer>,
     catalog: Option<Res<'w, ChapterCatalog>>,
+}
+
+impl Sources<'_> {
+    pub(super) fn known(&self) -> bool {
+        self.catalog.is_some()
+    }
 }
 
 /// "Gate II", as it is carved into the stone.
@@ -73,19 +82,20 @@ pub(super) fn lay(
             vec![
                 LinearGradient::to_bottom(vec![
                     ColorStop::percent(dark(0.62), 0.0),
-                    ColorStop::percent(dark(0.0), 16.0),
-                    ColorStop::percent(dark(0.0), 40.0),
-                    ColorStop::percent(dark(0.9), 66.0),
-                    ColorStop::percent(dark(0.96), 100.0),
+                    ColorStop::percent(dark(0.0), 14.0),
+                    ColorStop::percent(dark(0.0), 30.0),
+                    ColorStop::percent(dark(0.76), 47.0),
+                    ColorStop::percent(dark(1.0), PAINTED - 2.0),
                 ])
                 .into(),
             ]
         } else {
             vec![
                 LinearGradient::to_right(vec![
-                    ColorStop::percent(dark(0.88), 0.0),
-                    ColorStop::percent(dark(0.62), 30.0),
-                    ColorStop::percent(dark(0.0), 62.0),
+                    ColorStop::percent(dark(0.92), 0.0),
+                    ColorStop::percent(dark(0.8), 32.0),
+                    ColorStop::percent(dark(0.42), 45.0),
+                    ColorStop::percent(dark(0.0), 60.0),
                 ])
                 .into(),
                 LinearGradient::to_bottom(vec![
@@ -112,7 +122,7 @@ pub(super) fn lay(
             ..kit::at(px(64), auto(), percent(19), auto())
         },
         Shape::Low => Node {
-            width: px(430),
+            width: px(345),
             ..kit::at(px(28), auto(), px(54), auto())
         },
         Shape::Tall => kit::at(px(20), px(20), auto(), px(206)),
@@ -165,13 +175,19 @@ pub(super) fn lay(
                 ..kit::row(12.0)
             })
             .with_children(|ways| {
+                let before = gate_number(language, stage.saturating_sub(1));
+                let first = if language.is_chinese() {
+                    format!("先守住{before}")
+                } else {
+                    format!("Hold {before} first")
+                };
                 let march = kit::button(
                     ways,
                     if open { Press::Gold } else { Press::Plain },
                     if open {
                         language.pick("March out", "出征")
                     } else {
-                        language.pick("Hold the gate before it first", "先守住前一道关")
+                        first.as_str()
                     },
                     None,
                     Node {
