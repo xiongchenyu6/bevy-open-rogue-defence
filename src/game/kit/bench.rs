@@ -154,6 +154,17 @@ fn air(inner: Rect, (clear, corner): (Rect, f32)) -> f32 {
     sides.min(corners * std::f32::consts::FRAC_1_SQRT_2)
 }
 
+/// How much wider than high the last line of a text is, if hardly anything stands on it.
+fn alone(layout: &TextLayoutInfo) -> Option<f32> {
+    let last = layout.glyphs.iter().map(|glyph| glyph.line_index).max()?;
+    let line = (layout.glyphs.iter())
+        .filter(|glyph| glyph.line_index == last && !glyph.atlas_info.rect.is_empty())
+        .map(|glyph| Rect::from_center_size(glyph.position, glyph.atlas_info.rect.size()))
+        .reduce(|all, letter| all.union(letter))?;
+    let wide = line.width() / line.height();
+    (last > 0 && wide < 1.7).then_some(wide)
+}
+
 /// Every complaint about what is on the screen now.
 pub fn faults(app: &mut App) -> Vec<String> {
     let world = app.world_mut();
@@ -217,6 +228,11 @@ pub fn faults(app: &mut App) -> Vec<String> {
             });
             if let Some(all) = letters.reduce(|all, letter| all.union(letter)) {
                 ink = Rect::from_corners(corner + all.min, corner + all.max);
+            }
+            if let Some(alone) = alone(layout) {
+                faults.push(format!(
+                    "{what} ends with a line that is {alone:.1} as wide as high"
+                ));
             }
         }
         nodes.push(Seen {

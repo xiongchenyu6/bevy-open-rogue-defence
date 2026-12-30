@@ -74,13 +74,23 @@ impl Plugin for HeroPlugin {
                     handle_hero_choice,
                     synchronize_hero_growth,
                     trigger_recruitment,
-                    leave_the_gate_empty,
                 )
                     .chain()
                     .before(super::progression::ProgressionSet)
                     .before(SurvivalSet),
             )
-            .add_systems(PostUpdate, draft::lay.before(kit::Look));
+            .add_systems(PostUpdate, (draft::lay.before(kit::Look), appear));
+    }
+}
+
+/// Nobody stands before the gate until somebody has been given the command.
+fn appear(chosen: Res<SelectedHero>, mut heroes: Query<&mut Visibility, With<Hero>>) {
+    for mut seen in &mut heroes {
+        seen.set_if_neq(if chosen.locked {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 
@@ -156,21 +166,6 @@ fn open_hero_selector(
     session.paused = true;
     let offers = roll_hero_offers(run_seed.0, state.offer_generation);
     state.open(&mut commands, offers);
-}
-
-/// Nobody stands behind the cards from which the first commander is chosen.
-fn leave_the_gate_empty(
-    state: Res<HeroState>,
-    selected: Res<SelectedHero>,
-    mut heroes: Query<&mut Visibility, With<Hero>>,
-) {
-    for mut visibility in &mut heroes {
-        visibility.set_if_neq(if state.root.is_some() && !selected.locked {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
-    }
 }
 
 #[derive(SystemParam)]
@@ -584,6 +579,20 @@ mod tests {
             .ready = true;
         take(&mut app);
         assert_ne!(app.world().resource::<SelectedHero>().kind, old);
+    }
+
+    #[test]
+    fn nobody_stands_at_the_gate_before_somebody_is_chosen() {
+        let mut app = App::new();
+        app.init_resource::<SelectedHero>()
+            .add_systems(Update, appear);
+        let hero = app.world_mut().spawn((Hero, Visibility::Inherited)).id();
+        app.update();
+        let seen = |app: &App| *app.world().get::<Visibility>(hero).unwrap();
+        assert_eq!(seen(&app), Visibility::Hidden);
+        app.world_mut().resource_mut::<SelectedHero>().locked = true;
+        app.update();
+        assert_eq!(seen(&app), Visibility::Inherited);
     }
 
     #[test]

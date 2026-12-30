@@ -129,7 +129,7 @@ def tooltip(w=96, h=96):
     layer = Layer(w, h)
     d = plate(w, h, 6, 12)
     layer.put((0, 0, 0), np.clip(1 - (d + 1) / 6, 0, 1) ** 2 * 0.5 * (d > -3))
-    fill(layer, d, (24, 30, 42), (14, 18, 27), 0.97, 3)
+    fill(layer, d, (24, 30, 42), (14, 18, 27), 1.0, 3)
     layer.metal(d, -0.5, -3.2)
     return layer.picture()
 
@@ -179,6 +179,38 @@ def backing(round_one, w=112, h=112):
     layer = Layer(w, h)
     d = disc(w, h, 9) if round_one else plate(w, h, 9, 14)
     fill(layer, d, (26, 32, 44), (14, 18, 26), 0.92, 4)
+    return layer.picture()
+
+
+def stick(w=232, h=232):
+    """the field in which a thumb steers: an arrow to each side"""
+    layer = Layer(w, h)
+    d = disc(w, h, 8)
+    layer.put((0, 0, 0), np.clip(1 - (d + 1) / 8, 0, 1) ** 2 * 0.45 * (d > -3))
+    fill(layer, d, INK, DEEP, 0.7, 0)
+    layer.metal(d, -0.5, -5.4)
+    layer.put(ramp(np.full(d.shape, 0.42), BRONZE), cover(np.abs(d + 13) - 0.8) * 0.5)
+    x, y = grid(w, h)
+    x, y = x - w / 2, y - h / 2
+    for out, side in ((x, y), (-x, y), (y, x), (-y, x)):
+        arrow = np.maximum(np.abs(out + np.abs(side) - w * 0.37) * 0.7071 - 2.5, np.abs(side) - 12)
+        layer.put((9, 11, 17), cover(arrow - 1.6) * 0.8)
+        layer.put(ramp(np.full(d.shape, 0.7), BRONZE), cover(arrow))
+    return layer.picture()
+
+
+def knob(w=104, h=104):
+    """what the thumb moves in it"""
+    layer = Layer(w, h)
+    d = disc(w, h, 8)
+    layer.put((0, 0, 0), np.clip(1 - (d + 1) / 8, 0, 1) ** 2 * 0.6 * (d > -3))
+    layer.put((9, 11, 17), cover(d - 1.5))
+    fill(layer, d + 5, (58, 71, 94), (24, 31, 44), 1.0, 0)
+    x, y = grid(w, h)
+    shine = np.exp(-((x - w * 0.38) ** 2 + (y - h * 0.3) ** 2) / (w * 0.2) ** 2)
+    layer.put((168, 190, 220), shine * 0.3 * cover(d + 8))
+    layer.metal(d, -0.5, -6.6)
+    layer.metal(d, -17.0, -20.4)
     return layer.picture()
 
 
@@ -275,6 +307,8 @@ def pieces():
     yield "divider", divider(), 0, none
     for name, (colours, glow) in RARITY.items():
         yield name, card(colours, glow), 48, edge(10, 13.9, 22)
+    yield "stick", stick(), 0, none
+    yield "knob", knob(), 0, none
     white = np.full((8, 8, 4), 255, np.uint8)
     yield "white", white, 0, none
 

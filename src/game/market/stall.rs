@@ -630,7 +630,7 @@ fn changes(
         ("Critical", "暴击", true),
         ("Lifesteal", "吸血", true),
         ("Echo", "回响", true),
-        ("Summon speed", "召唤物攻速", true),
+        ("Summon speed", "召唤攻速", true),
         ("After effects", "元素余波", true),
         ("Summon power", "召唤强度", false),
         ("More summons", "额外召唤", false),

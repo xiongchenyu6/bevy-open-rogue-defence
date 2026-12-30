@@ -31,7 +31,7 @@ def characters():
     listed = (GAME / "localization.rs").read_text().split("PLAYER_FACING_SOURCES: &[&str] = &[")[1]
     files = re.findall(r'include_str!\("(.+?)"\)', listed.split("];")[0])
     text = "".join((GAME / file).read_text() for file in files)
-    return {ord(c) for c in text if c.isprintable()} | set(range(0x20, 0x7F)) | {0xA0}
+    return {ord(c) for c in text if c.isprintable()} | set(range(0x20, 0x7F))
 
 
 def cut(font, wanted):
@@ -91,6 +91,9 @@ def face(folder, out, latin, latin_weight, scale, chinese, chinese_weight, wante
         b.save(paths[0])
         a.save(paths[1])
         font = merge.Merger().merge(paths)
+    # none of the faces has the space at which no line ends, see `held` in src/game/kit.rs
+    for table in font["cmap"].tables:
+        table.cmap[0x202F] = table.cmap[0x20]
     title = f"Rogue Commander {Path(out).stem.title()}"
     for record in font["name"].names:
         if record.nameID in (1, 3, 4, 16):

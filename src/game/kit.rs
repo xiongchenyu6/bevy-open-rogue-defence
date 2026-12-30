@@ -92,6 +92,8 @@ pub enum Frame {
     RoundReady,
     SlotBack,
     RoundBack,
+    Stick,
+    Knob,
     Bar,
     BarFill,
     Ribbon,
@@ -121,6 +123,8 @@ impl Frame {
             Self::RoundReady => "round_ready",
             Self::SlotBack => "slot_back",
             Self::RoundBack => "round_back",
+            Self::Stick => "stick",
+            Self::Knob => "knob",
             Self::Bar => "bar_frame",
             Self::BarFill => "bar_fill",
             Self::Ribbon => "ribbon",
@@ -139,6 +143,13 @@ impl Frame {
             Rarity::Ssr => Self::CardSsr,
             Rarity::Ur => Self::CardUr,
         }
+    }
+
+    const fn is_card(self) -> bool {
+        matches!(
+            self,
+            Self::CardR | Self::CardSr | Self::CardSsr | Self::CardUr
+        )
     }
 
     fn piece(self) -> &'static Piece {
@@ -406,12 +417,26 @@ pub fn row(gap: f32) -> Node {
     }
 }
 
+/// A whole number. A large one is written in groups of three figures.
+pub fn whole(amount: f32) -> String {
+    let figures = format!("{amount:.0}");
+    let long = figures.len() > 4;
+    let mut written = String::with_capacity(figures.len() + 3);
+    for (i, figure) in figures.chars().enumerate() {
+        if long && i > 0 && (figures.len() - i).is_multiple_of(3) {
+            written.push(',');
+        }
+        written.push(figure);
+    }
+    written
+}
+
 /// Explains something in running words; every number stands out.
 pub fn prose(parent: &mut ChildSpawnerCommands, text: &str, size: f32, colour: Color) -> Entity {
     parent
         .spawn((words("", size, colour), TextLayout::default()))
         .with_children(|line| {
-            for (part, number) in numbers_apart(text) {
+            for (part, number) in numbers_apart(&held(text)) {
                 line.spawn((
                     TextSpan::new(part),
                     TextFont {
@@ -537,6 +562,47 @@ pub fn number_pressed(keys: &ButtonInput<KeyCode>) -> Option<usize> {
     ]
     .iter()
     .position(|key| keys.just_pressed(*key))
+}
+
+/// A space at which no line ends. At U+00A0 the engine ends one all the same, where that is the first
+/// sign without room. Our faces draw it like any other space (tools/ui/font.py).
+pub const TIE: char = '\u{202f}';
+
+/// Holds a sentence together where a line would end badly: between a number and a short word that says
+/// what it counts, and before the last short word or the last signs, which would have a line for
+/// themselves.
+fn held(text: &str) -> String {
+    const JOINER: char = '\u{2060}';
+    /// letters of a short word, with the stop behind it
+    const WORD: usize = 6;
+    /// signs of a Chinese sentence that share its last line
+    const TAIL: usize = 5;
+    let chinese = |letter: char| letter > '\u{2e7f}';
+    let paragraph = |text: &str| {
+        let letters: Vec<char> = text.chars().collect();
+        let last = letters.iter().rposition(|letter| *letter == ' ');
+        let tail = letters.len().saturating_sub(TAIL);
+        let mut held = String::with_capacity(text.len());
+        for (i, &letter) in letters.iter().enumerate() {
+            let before = i.checked_sub(1).map_or(' ', |i| letters[i]);
+            if letter == ' ' {
+                let word = letters[i + 1..]
+                    .iter()
+                    .take_while(|letter| !letter.is_whitespace() && !chinese(**letter));
+                let counted = before.is_ascii_digit() || before == '%';
+                let together = word.count() <= WORD && (counted || last == Some(i));
+                held.push(if together { TIE } else { letter });
+                continue;
+            }
+            if i > tail && before != ' ' && (chinese(before) || chinese(letter)) {
+                held.push(JOINER);
+            }
+            held.push(letter);
+        }
+        held
+    };
+    let paragraphs: Vec<_> = text.split('\n').map(paragraph).collect();
+    paragraphs.join("\n")
 }
 
 /// Splits a text into numbers with their signs and units, and what stands between them.
@@ -1553,7 +1619,8 @@ struct Card {
     laid: Option<(Rect, Vec2)>,
 }
 
-/// What else can be chosen or read on a page.
+/// What else can be chosen or read on a page. A card is a choice even if its button is the only thing
+/// on it to press.
 #[derive(SystemParam)]
 struct Others<'w, 's> {
     nodes: Query<
@@ -1565,9 +1632,11 @@ struct Others<'w, 's> {
             &'static UiGlobalTransform,
             &'static InheritedVisibility,
             Option<&'static CalculatedClip>,
+            Option<&'static Frame>,
             Has<Tap>,
+            Has<Hint>,
         ),
-        Or<(With<Tap>, With<Hint>)>,
+        Or<(With<Tap>, With<Hint>, With<Frame>)>,
     >,
     parents: Query<'w, 's, &'static ChildOf>,
 }
@@ -1586,12 +1655,13 @@ impl Others<'_, '_> {
                     && !holds(*other, on)
                     && !holds(on, *other)
             })
-            .map(|(_, node, place, _, clip, choice)| {
+            .filter_map(|(_, node, place, _, clip, frame, tap, hint)| {
+                let choice = tap || frame.is_some_and(|frame| frame.is_card());
                 let rect = Rect::from_center_size(place.translation, node.size);
                 let rect = clip.map_or(rect, |clip| rect.intersect(clip.clip));
-                (scaled(rect, node.inverse_scale_factor), choice)
+                ((choice || hint) && !rect.is_empty())
+                    .then(|| (scaled(rect, node.inverse_scale_factor), choice))
             })
-            .filter(|(rect, _)| !rect.is_empty())
             .collect()
     }
 }
@@ -1730,7 +1800,7 @@ pub mod bench;
 mod tests {
     use super::*;
 
-    const FRAMES: [Frame; 24] = [
+    const FRAMES: [Frame; 26] = [
         Frame::Panel,
         Frame::Plain,
         Frame::Tooltip,
@@ -1747,6 +1817,8 @@ mod tests {
         Frame::RoundReady,
         Frame::SlotBack,
         Frame::RoundBack,
+        Frame::Stick,
+        Frame::Knob,
         Frame::Bar,
         Frame::BarFill,
         Frame::Ribbon,
@@ -1849,6 +1921,36 @@ mod tests {
             .map(|p| p.0)
             .collect();
         assert_eq!(whole, "a 1.5-2 b");
+    }
+
+    #[test]
+    fn a_large_number_is_written_in_groups() {
+        let written = [0.0, 4540.4, 63_000.0, 1_234_567.0].map(whole);
+        assert_eq!(written, ["0", "4540", "63,000", "1,234,567"]);
+    }
+
+    #[test]
+    fn a_sentence_is_held_together_where_a_line_would_end_badly() {
+        for (text, wanted) in [
+            (
+                "It leaves after 90 s. Get behind it.",
+                "It leaves after 90~s. Get behind~it.",
+            ),
+            (
+                "Mends the gate.\nHolds 5 m for 10 s.",
+                "Mends the~gate.\nHolds 5~m for 10~s.",
+            ),
+            ("+10% resistance pierced.", "+10% resistance pierced."),
+            (
+                "造成 55 点伤害，持续 3 秒。",
+                "造成 55~点伤害，持续 3~秒|。",
+            ),
+            ("移动速度 +0.5 米/秒。", "移动速度 +0.5~米|/|秒|。"),
+            ("用于永久强化。", "用于永|久|强|化|。"),
+        ] {
+            let held = held(text).replace(TIE, "~").replace('\u{2060}', "|");
+            assert_eq!(held, wanted);
+        }
     }
 
     #[test]

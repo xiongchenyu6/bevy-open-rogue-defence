@@ -373,10 +373,11 @@ fn blows(side: &mut ChildSpawnerCommands, face: &Face, sources: &Sources) {
                 (None, _) => String::new(),
             };
             if hand.damage > 0.0 {
+                let done = kit::whole(hand.damage);
                 told += &if language.is_chinese() {
-                    format!("造成 {:.0} 伤害，占全部的 {part:.0}%。", hand.damage)
+                    format!("造成 {done} 伤害，占全部的 {part:.0}%。")
                 } else {
-                    format!("Did {:.0} damage, {part:.0}% of all.", hand.damage)
+                    format!("Did {done} damage, {part:.0}% of all.")
                 };
             }
             row.spawn(Node {

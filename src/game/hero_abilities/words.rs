@@ -200,7 +200,7 @@ pub(crate) fn ultimate_effect(language: GameLanguage, kind: HeroKind) -> &'stati
         ),
         HeroKind::SolarVanguard => (
             "Mends gate and commander, then burns the road five times.",
-            "治疗城门与指挥官，随后灼烧道路 5 次。",
+            "修复城门，治疗指挥官，随后灼烧道路 5 次。",
         ),
         HeroKind::VoidReaper => (
             "An event horizon slows everyone and reaps five times at its heart.",

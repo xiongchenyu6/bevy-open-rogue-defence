@@ -288,10 +288,13 @@ mod screens {
             (KeyCode::KeyF, "Draw a bond"),
         ] {
             press(&mut app, key);
+            let side = "Tower trial";
+            assert!(!bench::shows(&mut app, side), "{button} needs its place");
             faults.extend(unfit(&mut app, "Draft"));
             click(&mut app, "Later");
             app.update();
             assert!(!bench::shows(&mut app, "Draft"), "{button}");
+            assert!(bench::shows(&mut app, side));
         }
         bench::none(faults);
     }

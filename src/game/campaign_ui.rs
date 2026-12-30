@@ -63,6 +63,8 @@ enum Do {
 
 /// How long the field stays in view after the battle is over.
 const PAUSE: f32 = 2.6;
+/// What lies below a painting that does not fill the window.
+const GROUND: Color = Color::srgb(0.02, 0.03, 0.045);
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<CampaignMenu>()
@@ -344,7 +346,7 @@ fn lay(
             kit::veil(400),
         ));
         if !report_shown(&face) {
-            screen.insert(BackgroundColor(Color::srgb(0.02, 0.03, 0.045)));
+            screen.insert(BackgroundColor(GROUND));
         }
         screen.id()
     };
@@ -353,27 +355,41 @@ fn lay(
         && (kept.is_none()
             || newest.is_none_or(|still| (still.stage, still.shape) != (face.stage, face.shape)))
     {
-        commands.entity(screen).with_child((
-            Still {
-                stage: face.stage,
-                shape: face.shape,
-                born: time.elapsed_secs(),
-                age: 0.0,
-            },
-            Cover {
-                // an upright phone shows half of it: the commander and those he waits for
-                focus: Vec2::new(face.shape.pick(0.5, 0.5, 0.64), 0.5),
-                drift: 0.05,
-            },
-            ImageNode::new(assets.load(still(face.stage)))
-                .with_color(Color::srgba(1.0, 1.0, 1.0, 0.0)),
-            if face.shape == Shape::Tall {
-                kit::at(px(0), px(0), px(0), percent(100.0 - road::PAINTED))
-            } else {
-                kit::filled()
-            },
-            Pickable::IGNORE,
-        ));
+        commands.entity(screen).with_children(|screen| {
+            let upright = face.shape == Shape::Tall;
+            let mut painting = screen.spawn((
+                Still {
+                    stage: face.stage,
+                    shape: face.shape,
+                    born: time.elapsed_secs(),
+                    age: 0.0,
+                },
+                Cover {
+                    // an upright phone shows half of it: the commander and those he waits for
+                    focus: Vec2::new(face.shape.pick(0.5, 0.5, 0.64), 0.5),
+                    drift: 0.05,
+                },
+                ImageNode::new(assets.load(still(face.stage)))
+                    .with_color(Color::srgba(1.0, 1.0, 1.0, 0.0)),
+                if upright {
+                    kit::at(px(0), px(0), px(0), percent(100.0 - road::PAINTED))
+                } else {
+                    kit::filled()
+                },
+                Pickable::IGNORE,
+            ));
+            if upright {
+                // it melts into the ground below it
+                painting.with_child((
+                    kit::filled(),
+                    BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                        ColorStop::percent(GROUND.with_alpha(0.0), 62.0),
+                        ColorStop::percent(GROUND, 97.0),
+                    ])),
+                    Pickable::IGNORE,
+                ));
+            }
+        });
     }
     commands.entity(screen).with_children(|screen| {
         screen

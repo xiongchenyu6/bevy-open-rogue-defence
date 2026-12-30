@@ -629,7 +629,7 @@ fn about(plate: &mut ChildSpawnerCommands, face: &Face, outlook: Outlook) {
             Fact {
                 name: pick("Life", "生命"),
                 now: None,
-                then: format!("{:.0}{lasts}", outlook.life),
+                then: format!("{}{lasts}", kit::whole(outlook.life)),
             },
             Fact {
                 name: pick("A blow", "单次攻击"),
@@ -776,7 +776,7 @@ fn terms(plate: &mut ChildSpawnerCommands, face: &Face, lives: u32) {
             way(
                 Press::Plain,
                 if language.is_chinese() {
-                    format!("收下 {gold} 金币与 {wood} 木材，互不侵犯")
+                    format!("和解，得 {gold} 金币与 {wood} 木材")
                 } else {
                     format!("Peace for {gold} gold, {wood} wood")
                 },

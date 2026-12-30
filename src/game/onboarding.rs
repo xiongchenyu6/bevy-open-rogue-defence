@@ -5,7 +5,7 @@ use super::{
     AdventureBossState, CampaignMenu, ControlScheme, DodgeState, GameLanguage, GameSession,
     HeroVitals, MoveIntent, SelectedHero,
     encounters::EncounterState,
-    kit::{self, Arrive, Back, Frame, Press, Shape, Tap, words},
+    kit::{self, Arrive, Back, Frame, Press, Shape, Tap},
     market::{MarketEffects, MarketState},
     progression::{BondEconomy, SkillEconomy, bond_cost, skill_cost},
 };
@@ -491,11 +491,12 @@ fn lay(
                             shape.pick(19.0, 15.0, 17.0),
                             if face.followed { kit::GREEN } else { kit::GOLD },
                         ));
-                        text.spawn(words(
+                        kit::prose(
+                            text,
                             lesson.text(language, face.way),
                             shape.pick(15.5, 13.0, 14.5),
                             kit::PAPER,
-                        ));
+                        );
                     });
             });
         });
@@ -515,7 +516,7 @@ pub(super) fn rules(language: GameLanguage) -> [(&'static str, &'static str); 7]
             "gold",
             language.pick(
                 "Gold teaches skills, wood draws bonds, skulls buy equipment.",
-                "金币学习技能，木材抽取羁绊，骷髅换取装备。",
+                "金币学技能，木材抽羁绊，骷髅换装备。",
             ),
         ),
         (
@@ -535,14 +536,14 @@ pub(super) fn rules(language: GameLanguage) -> [(&'static str, &'static str); 7]
         (
             "elite_hunt",
             language.pick(
-                "The leaders in the lairs beyond the wall wake up one by one. Beat one and its relic is yours.",
+                "The leaders beyond the wall wake up one by one. Beat one and its relic is yours.",
                 "墙外巢穴中的首领会逐一醒来。击败它们，夺取遗物。",
             ),
         ),
         (
             "skull",
             language.pick(
-                "5 bosses come up the road. After the last one hold out for 1 more minute.",
+                "5 bosses come. After the last one hold out for 1 more minute.",
                 "共有 5 名首领来袭。击败最后一名后，再坚守 1 分钟。",
             ),
         ),
@@ -550,7 +551,7 @@ pub(super) fn rules(language: GameLanguage) -> [(&'static str, &'static str); 7]
             "shard",
             language.pick(
                 "Every expedition brings shards. They pay for training that stays.",
-                "每次远征都会带回碎片，用来换取永久强化。",
+                "每次远征都带回碎片，用于永久强化。",
             ),
         ),
     ]
@@ -602,7 +603,7 @@ fn controls(language: GameLanguage, way: Way) -> Vec<(&'static str, &'static str
             (
                 "insight",
                 pick(
-                    "Hold a finger on anything to read what it is.",
+                    "Long-press any icon to read what it is.",
                     "长按任何图标，查看它的说明。",
                 ),
             ),
@@ -705,12 +706,15 @@ fn open_guide(
                     .with_children(|panel| {
                         let size = shape.pick(16.5, 13.0, 15.0);
                         let left = shape.pick(px(330), px(270), percent(100));
-                        // both columns are equally long where the first one has pictures too
+                        // both columns are equally long where the first one has pictures too;
+                        // elsewhere the shorter one stretches
                         let (hands, rest) = rules.split_at(usize::from(way == Way::Fingers));
+                        let justify_content = JustifyContent::SpaceBetween;
                         panel
                             .spawn(Node {
                                 width: left,
                                 flex_shrink: 0.0,
+                                justify_content,
                                 ..kit::column(shape.pick(11.0, 6.0, 9.0))
                             })
                             .with_children(|list| {
@@ -729,6 +733,7 @@ fn open_guide(
                             .spawn(Node {
                                 flex_basis: if shape == Shape::Tall { auto() } else { px(0) },
                                 flex_grow: 1.0,
+                                justify_content,
                                 ..kit::column(shape.pick(12.0, 7.0, 10.0))
                             })
                             .with_children(|list| {
@@ -788,7 +793,7 @@ fn key(list: &mut ChildSpawnerCommands, name: &str, does: &str, size: f32) {
             Pickable::IGNORE,
         ))
         .with_child(kit::title(name, size, kit::GOLD));
-        line.spawn(words(does, size, kit::PAPER));
+        kit::prose(line, does, size, kit::PAPER);
     });
 }
 

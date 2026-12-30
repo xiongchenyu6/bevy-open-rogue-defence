@@ -143,7 +143,7 @@ impl EncounterId {
                 "All skills are ready again 6% sooner.",
                 "所有技能的冷却 −6%。",
             ),
-            Self::FateReroll => language.pick("3 more redeals.", "重新发牌的次数 +3。"),
+            Self::FateReroll => language.pick("3 more redeals.", "换牌次数 +3。"),
         }
     }
 

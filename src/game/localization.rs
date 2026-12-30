@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn both_faces_cover_every_player_facing_character() {
-        let mut required: BTreeSet<char> = (' '..='~').collect();
+        let mut required: BTreeSet<char> = (' '..='~').chain([super::super::kit::TIE]).collect();
         required.extend(
             PLAYER_FACING_SOURCES
                 .iter()

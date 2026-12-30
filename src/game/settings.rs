@@ -598,24 +598,24 @@ fn question(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
             26.0,
             kit::GOLD,
         ));
-        panel.spawn((
-            words(
-                if face.battle {
-                    pick(
-                        "This expedition ends here. Skills, bonds and purses are lost; what the campaign has saved stays.",
-                        "本次远征将就此结束，技能、羁绊与资源全部失去；已保存的战役进度会保留。",
-                    )
-                } else {
-                    pick(
-                        "What the campaign has saved stays.",
-                        "已保存的战役进度会保留。",
-                    )
-                },
-                17.0,
-                kit::PAPER,
-            ),
-            TextLayout::justify(Justify::Center),
-        ));
+        let cost = kit::prose(
+            panel,
+            if face.battle {
+                pick(
+                    "This expedition ends here. Skills, bonds and purses are lost; what the campaign has saved stays.",
+                    "本次远征将就此结束，技能、羁绊与资源全部失去；已保存的战役进度会保留。",
+                )
+            } else {
+                pick(
+                    "What the campaign has saved stays.",
+                    "已保存的战役进度会保留。",
+                )
+            },
+            17.0,
+            kit::PAPER,
+        );
+        let centred = TextLayout::justify(Justify::Center);
+        panel.commands().entity(cost).insert(centred);
         panel
             .spawn(Node {
                 width: percent(100),

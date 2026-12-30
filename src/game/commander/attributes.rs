@@ -291,19 +291,22 @@ fn table(language: GameLanguage, sources: &Sources) -> [(&'static str, Vec<Row>)
     };
     let share = |value: f32| format!("{:.0}%", value * 100.0);
     let hit = if (stats.basic_hit_max - stats.basic_hit_min).abs() > 0.5 {
-        format!("{:.0}–{:.0}", stats.basic_hit_min, stats.basic_hit_max)
+        let [least, most] = [stats.basic_hit_min, stats.basic_hit_max].map(kit::whole);
+        format!("{least}–{most}")
     } else {
-        format!("{:.0}", stats.basic_hit_damage)
+        kit::whole(stats.basic_hit_damage)
     };
     let armor = share(stats.physical_damage_reduction);
     [
         (
-            pick("Life", "生存"),
+            pick("Defense", "生存"),
             vec![
                 row(
                     "Life",
                     "生命",
-                    format!("{:.0} / {:.0}", stats.health, stats.max_health),
+                    [stats.health, stats.max_health]
+                        .map(kit::whole)
+                        .join(" / "),
                     "At 0 the commander falls and comes back at the gate a while later. The third fall ends the battle.".into(),
                     "归零时指挥官倒下，稍后在城门处复活。第 3 次倒下时战斗失败。".into(),
                 ),

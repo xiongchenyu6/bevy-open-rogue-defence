@@ -41,23 +41,23 @@ fn story(language: GameLanguage, stage: usize) -> &'static str {
     let (english, chinese) = [
         (
             "Here the road leaves the mountains. Raiders come up the pass at first light.",
-            "大路从这里走出群山。天刚亮，劫掠者便沿山道而来。",
+            "大路从这里走出群山。天刚亮，劫掠者就来了。",
         ),
         (
             "A road of stone between two tides. What the sea took comes back with it.",
-            "两潮之间的一条石堤。被海带走的，又随潮水归来。",
+            "两潮之间的石堤。海带走的，又随潮水归来。",
         ),
         (
             "The smiths are gone, but the furnaces still burn. The smoke hides whoever comes.",
-            "工匠早已离去，熔炉仍在燃烧。浓烟遮住了来者。",
+            "工匠早已离去，熔炉仍在燃烧。浓烟掩住来者。",
         ),
         (
             "One bridge crosses the gorge of blue ice. Whoever holds it holds the north.",
-            "蓝冰深谷上只有这一座桥。守住它，便守住北方。",
+            "蓝冰深谷上仅此一桥。守住它，便守住北方。",
         ),
         (
             "The monks left, and the garden took their walls. Something in it has begun to walk.",
-            "僧人已去，花园爬满墙垣。园中有什么开始走动。",
+            "僧人已去，花园爬满墙垣。园中有东西在走动。",
         ),
         (
             "The last gate. The sky behind it is torn, and all you have fought came from there.",
@@ -270,7 +270,7 @@ fn besiegers(block: &mut ChildSpawnerCommands, face: &Face) {
     let text = if face.language.is_chinese() {
         format!("来犯者以{first}与{second}居多。")
     } else {
-        format!("Most of the besiegers are {first} and {second}.")
+        format!("Mostly {first} and {second}.")
     };
     let text = kit::prose(block, &text, face.shape.pick(16.0, 13.0, 14.5), kit::PAPER);
     block.commands().entity(text).insert(kit::lifted());

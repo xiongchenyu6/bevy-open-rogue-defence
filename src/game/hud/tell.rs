@@ -170,7 +170,9 @@ impl State<'_> {
             Reading::Clock => (minutes(session.duration - session.elapsed), kit::PAPER),
             Reading::Level => (session.level.to_string(), kit::PAPER),
             Reading::Health if vitals.alive => (
-                format!("{:.0} / {:.0}", vitals.health, vitals.max_health),
+                [vitals.health, vitals.max_health]
+                    .map(kit::whole)
+                    .join(" / "),
                 Color::WHITE,
             ),
             Reading::Health if vitals.lives_remaining() > 0 => (
@@ -302,10 +304,10 @@ impl State<'_> {
             }
             Topic::Gate => Hint::new(
                 format!(
-                    "{} {:.0} / {:.0}",
+                    "{} {} / {}",
                     pick("The gate", "城门"),
-                    session.core_hp.max(0.0).ceil(),
-                    session.core_max_hp
+                    kit::whole(session.core_hp.max(0.0).ceil()),
+                    kit::whole(session.core_max_hp)
                 ),
                 pick(
                     "Whoever comes through to it batters it down. When it falls, a fifth of your gold is carried off; it rises again in a moment, a fifth stronger.",

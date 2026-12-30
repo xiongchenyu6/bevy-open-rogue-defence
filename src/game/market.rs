@@ -313,9 +313,9 @@ impl MarketItem {
     pub(crate) fn effect_text(self, language: GameLanguage) -> &'static str {
         let (english, chinese) = match self {
             Self::CorePatch => ("The gate regains 200 life.", "城门恢复 200 点耐久。"),
-            Self::SkillTuner => ("One more redeal.", "重新发牌的次数 +1。"),
+            Self::SkillTuner => ("One more redeal.", "换牌次数 +1。"),
             Self::BondCompass => (
-                "The next draw of bonds favours the one you have most of.",
+                "The next draw of bonds favors the one you have most of.",
                 "下一次抽取羁绊时，更容易出现进度最高的羁绊。",
             ),
             Self::SlowHourglass => (

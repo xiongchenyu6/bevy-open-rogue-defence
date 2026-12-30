@@ -101,6 +101,10 @@ pub(super) fn reset_run(world: &mut World) {
 #[derive(Component)]
 struct Hud;
 
+/// What stands at the side of a wide window: purses, trials and offers.
+#[derive(Component)]
+struct Side;
+
 /// The gauges.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 enum Meter {
@@ -192,20 +196,23 @@ fn lay_out(
 }
 
 /// Every page has the window to itself, and so has the last moment of a battle. Only the cards of a
-/// draft leave the HUD in view where there is room for both: what he has helps to choose.
+/// draft leave the HUD in view where there is room for both: what he has helps to choose. They need
+/// the place of what stands at the side.
 fn step_aside(
     shape: Res<Shape>,
     session: Res<GameSession>,
     pages: Query<Has<DraftRoot>, With<kit::Veil>>,
-    mut huds: Query<&mut Visibility, With<Hud>>,
+    mut huds: Query<(&mut Visibility, Has<Side>), Or<(With<Hud>, With<Side>)>>,
 ) {
     let covered = pages.iter().any(|draft| !draft || *shape != Shape::Wide);
-    for mut visibility in &mut huds {
-        visibility.set_if_neq(if covered || session.finished {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
+    for (mut visibility, side) in &mut huds {
+        visibility.set_if_neq(
+            if covered || session.finished || side && !pages.is_empty() {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            },
+        );
     }
 }
 
@@ -223,11 +230,14 @@ fn wide(hud: &mut ChildSpawnerCommands, places: usize, keys: bool) {
     })
     .with_children(|corner| corner_buttons(corner, 46.0, keys));
     // the horde comes in from the lower right: nothing stands there
-    hud.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        row_gap: px(7),
-        ..at(px(16), auto(), auto(), px(16))
-    })
+    hud.spawn((
+        Side,
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(7),
+            ..at(px(16), auto(), auto(), px(16))
+        },
+    ))
     .with_children(|side| {
         side.spawn(kit::row(10.0)).with_children(|row| {
             offer(row, Offer::Recruit, 54.0, keys);
@@ -408,9 +418,16 @@ fn tall(hud: &mut ChildSpawnerCommands, places: usize) {
                 ..at(px(152), auto(), px(4), auto())
             })
             .with_children(|middle| {
-                for purse in PURSES {
-                    purse.tile(middle, tile);
-                }
+                let [skills, bonds, market] = PURSES;
+                skills.tile(middle, tile);
+                bonds.tile(middle, tile);
+                middle
+                    .spawn(Node {
+                        width: percent(100),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    })
+                    .with_children(|centre| market.tile(centre, tile));
                 challenges(middle, tile, false);
             });
             row.spawn(at(auto(), px(4), px(24), auto()))
@@ -948,8 +965,7 @@ fn stick_ring(parent: &mut ChildSpawnerCommands, place: Node, size: f32) {
     parent
         .spawn((
             Stick,
-            Frame::RoundBack,
-            ImageNode::default().with_color(Color::WHITE.with_alpha(0.55)),
+            Frame::Stick,
             Node {
                 width: px(size),
                 height: px(size),
@@ -960,7 +976,7 @@ fn stick_ring(parent: &mut ChildSpawnerCommands, place: Node, size: f32) {
         .with_children(|ring| {
             ring.spawn((
                 Knob,
-                Frame::Round,
+                Frame::Knob,
                 Node {
                     width: px(knob),
                     height: px(knob),
@@ -1228,7 +1244,7 @@ fn stick(
         } else {
             Visibility::Hidden
         });
-        let colour = Color::WHITE.with_alpha(if joystick.active() { 0.85 } else { 0.4 });
+        let colour = Color::WHITE.with_alpha(if joystick.active() { 1.0 } else { 0.75 });
         if image.color != colour {
             image.color = colour;
         }

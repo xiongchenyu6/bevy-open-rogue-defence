@@ -386,18 +386,23 @@ pub(super) fn deal(
         Shape::Low | Shape::Tall => Lie::Across,
     };
     // on a monitor the cards lie between the march and the deck, which is highest when it shows
-    // three rows of skills: what he has helps to choose
-    let room = shape.pick(
-        UiRect::vertical(px(0))
-            .with_top(px(52))
-            .with_bottom(px(146)),
-        UiRect::ZERO,
-        UiRect::ZERO,
+    // three rows of skills: what he has helps to choose. On an upright phone they lie where a thumb
+    // reaches them
+    let (justify, room) = shape.pick(
+        (
+            JustifyContent::Center,
+            UiRect::top(px(52)).with_bottom(px(146)),
+        ),
+        (JustifyContent::Center, UiRect::ZERO),
+        (JustifyContent::End, UiRect::bottom(px(26))),
     );
     commands
         .entity(root)
         .entry::<Node>()
-        .and_modify(move |mut node| node.padding = room);
+        .and_modify(move |mut node| {
+            node.justify_content = justify;
+            node.padding = room;
+        });
     commands
         .entity(root)
         .despawn_children()
@@ -425,16 +430,16 @@ pub(super) fn deal(
                         Pickable::IGNORE,
                     ));
                     if let Some(question) = teller.question() {
-                        head.spawn((
-                            words(question, shape.pick(17.0, 14.0, 15.0), kit::PAPER),
-                            TextLayout::justify(Justify::Center),
-                            kit::lifted(),
-                        ));
+                        let size = shape.pick(17.0, 14.0, 15.0);
+                        let line = kit::prose(head, &question, size, kit::PAPER);
+                        head.commands()
+                            .entity(line)
+                            .insert((TextLayout::justify(Justify::Center), kit::lifted()));
                     }
                 });
             table
                 .spawn(Node {
-                    margin: UiRect::vertical(px(shape.pick(12.0, 8.0, 7.0))),
+                    margin: UiRect::vertical(px(shape.pick(12.0, 8.0, 12.0))),
                     // the cards of a phone are parts of this width
                     width: shape.pick(auto(), percent(98), percent(98)),
                     ..kit::row(24.0)
@@ -518,13 +523,13 @@ fn choices(row: &mut ChildSpawnerCommands, teller: &Teller, shape: Shape, touch:
         kind,
         Some(DraftKind::BondReplacement | DraftKind::Encounter)
     ) {
-        let label = teller.pick("Redeal", "换一批");
+        let label = teller.pick("Redeal", "换牌");
         action(
             DraftAction::Refresh,
             format!("{label} ×{left}"),
             label,
             &if zh {
-                format!("重新发牌，还可使用 {left} 次。")
+                format!("换一手新牌，还可使用 {left} 次。")
             } else {
                 format!("Deals a new hand. {left} left.")
             },
@@ -538,7 +543,7 @@ fn choices(row: &mut ChildSpawnerCommands, teller: &Teller, shape: Shape, touch:
             label,
             teller.pick(
                 "The cards go back, and you gain a redeal for another time.",
-                "放弃这手牌，换取一次重新发牌的机会。",
+                "放弃这手牌，换牌次数 +1。",
             ),
         );
     }
