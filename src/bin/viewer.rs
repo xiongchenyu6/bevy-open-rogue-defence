@@ -1,13 +1,14 @@
 //! Shows places, cast and effects without the game around them, offscreen and frame by frame.
 use bevy::{
     camera::{RenderTarget, ScalingMode},
+    math::Vec3Swizzles,
     prelude::*,
     time::TimeUpdateStrategy,
 };
 use rogue_commander::game::{
-    CampaignRun, DamageElement, GameSession, Needed, air, battle_view,
+    CampaignRun, DamageElement, GameSession, Needed, Plight, air, battle_view,
     figures::{self, Figure, cast},
-    fx::{self, Fx},
+    fx::{self, Fx, Painter, Show},
     stage::{self, CAMERA_DISTANCE, Stage},
 };
 use std::{path::PathBuf, time::Duration};
@@ -18,7 +19,9 @@ mod offscreen;
 const HELP: &str = "viewer OUTPUT_DIR SCENE FRAMES EVERY [WIDTHxHEIGHT] [X,Y,METRES] [CHAPTER]
 Saves every EVERY-th of FRAMES thirtieths of a second and prints how long a frame takes.
 X,Y,METRES: middle of the view on the painting and how much of it is seen from top to bottom.
-Scenes: cast:NAME,NAME..  each goes through all of its moves
+Scenes: ours:NAME,NAME..  each goes through all of its moves, facing the way of the defenders
+        foes:NAME,NAME..  the same with those who come up the road
+        moods:NAME  what the rules can do to somebody, another thing every second
         fx                every element: scratch, blow, crushing blow, blast
         warn              warnings on the ground, signs, coins, rubble
         crowd:COUNT:NAME,NAME..  a horde comes up the road
@@ -37,6 +40,10 @@ struct Clock(f32);
 #[derive(Component)]
 struct Extra(usize);
 
+/// Where somebody of the cast stands and where he looks.
+#[derive(Component)]
+struct Post(Vec3, Vec3);
+
 fn names(list: &str) -> Vec<&'static cast::Look> {
     list.split(',').map(cast::look).collect()
 }
@@ -44,16 +51,17 @@ fn names(list: &str) -> Vec<&'static cast::Look> {
 fn set_up(mut commands: Commands, scene: Res<Scene>, mut session: ResMut<GameSession>) {
     let (kind, rest) = scene.0.split_once(':').unwrap_or((&scene.0, ""));
     match kind {
-        "cast" => {
+        "ours" | "foes" | "moods" => {
             let looks = names(rest);
+            let way = if kind == "ours" { Vec3::X } else { Vec3::NEG_X };
             for (i, look) in looks.iter().enumerate() {
-                let x = (i as f32 - (looks.len() - 1) as f32 * 0.5) * 3.2 + 4.0;
+                let z = (i as f32 - (looks.len() - 1) as f32 * 0.5) * 3.0;
+                let post = Vec3::new(4.0, 0.0, z);
                 commands.spawn((
                     Extra(i),
-                    Figure::new(look)
-                        .seeded(i as f32 * 0.37)
-                        .facing(Vec2::NEG_Y),
-                    Transform::from_xyz(x, 0.0, 0.0),
+                    Post(post, way),
+                    Figure::new(look).seeded(i as f32 * 0.37).facing(way.xz()),
+                    Transform::from_translation(post),
                 ));
             }
         }
@@ -115,11 +123,13 @@ fn perform(
     clock: Res<Clock>,
     scene: Res<Scene>,
     mut fx: ResMut<Fx>,
-    mut extras: Query<(&Extra, &mut Figure, &mut Transform)>,
+    mut session: ResMut<GameSession>,
+    mut extras: Query<(&Extra, Option<&Post>, &mut Figure, &mut Transform)>,
 ) {
     let now = clock.0;
+    session.elapsed = now;
     let kind = scene.0.split(':').next().unwrap_or_default();
-    for (extra, mut figure, mut transform) in &mut extras {
+    for (extra, post, mut figure, mut transform) in &mut extras {
         if kind == "crowd" {
             transform.translation.x -= STEP * (0.9 + (extra.0 % 5) as f32 * 0.25);
             if transform.translation.x < -3.6 {
@@ -133,19 +143,28 @@ fn perform(
             }
             continue;
         }
+        let Some(Post(post, way)) = post else {
+            continue;
+        };
         let own = now - extra.0 as f32 * 0.1;
-        match own {
-            0.8..1.8 => transform.translation.z += STEP * 1.1,
-            1.8..2.4 => transform.translation.z -= STEP * 4.5,
-            _ => {}
+        let ahead = match own {
+            _ if kind == "moods" => (now % 2.0 - 1.0).abs() - 0.5,
+            0.8..1.8 => (own - 1.3) * 1.1,
+            1.8..2.4 => (own - 2.1) * 4.5,
+            _ => 0.0,
+        };
+        transform.translation = post + way * ahead;
+        if kind == "moods" {
+            plight(now).wear(&mut figure);
+            continue;
         }
         for blow in 0..figure.look.strikes.len() {
             let start = 2.8 + blow as f32 * 1.2;
             if at(own, start) {
-                figure.strike(blow, 0.4, Vec2::new(0.5, 1.0));
+                figure.strike(blow, 0.4, way.xz());
             }
             if at(own, start + 0.4) {
-                fx.hit(figure.tip, Vec3::Z, DamageElement::Physical, 1.0);
+                fx.hit(figure.tip, *way, DamageElement::Physical, 1.0);
             }
         }
         if at(own, 6.6) {
@@ -153,16 +172,11 @@ fn perform(
             figure.play(cast);
         }
         if at(own, 8.4) || at(own, 9.0) {
-            figure.struck(Vec2::NEG_X, 1.0, Vec3::ONE);
-            fx.hit(
-                transform.translation + Vec3::Y * 1.2,
-                Vec3::NEG_X,
-                DamageElement::Flame,
-                1.0,
-            );
+            figure.struck(-way.xz(), 1.0, Vec3::ONE);
+            fx.hit(post + Vec3::Y * 1.2, -way, DamageElement::Flame, 1.0);
         }
         if at(own, 9.8) {
-            figure.fall(Vec2::NEG_X);
+            figure.fall(-way.xz());
         }
     }
     let elements = [
@@ -239,6 +253,41 @@ fn perform(
     }
 }
 
+/// One thing after the other, and then as much as a late wave has to bear.
+fn plight(now: f32) -> Plight {
+    let held = |change: fn(&mut Plight)| {
+        let mut plight = Plight::default();
+        change(&mut plight);
+        plight
+    };
+    let turns = [
+        Plight::default(),
+        held(|it| it.slowed = true),
+        held(|it| it.frozen = true),
+        held(|it| it.burning = true),
+        held(|it| it.infected = true),
+        held(|it| it.wet = true),
+        held(|it| it.stunned = true),
+        held(|it| it.sealed = true),
+        held(|it| (it.frozen, it.infected) = (true, true)),
+        held(|it| (it.slowed, it.burning, it.infected, it.wet) = (true, true, true, true)),
+    ];
+    turns[(now - 1.5 * STEP).max(0.0) as usize % turns.len()]
+}
+
+fn suffer(
+    clock: Res<Clock>,
+    scene: Res<Scene>,
+    mut painter: Painter,
+    extras: Query<(&Figure, &Transform), With<Post>>,
+) {
+    if scene.0.starts_with("moods") {
+        for (figure, at) in &extras {
+            plight(clock.0).hang(&mut painter, at.translation, figure.tall);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [output, scene, frames, every, ..] = args.as_slice() else {
@@ -278,7 +327,8 @@ fn main() {
         .add_plugins(offscreen::plugins(None))
         .add_plugins((figures::plugin, stage::plugin, fx::plugin, air::plugin))
         .add_systems(Startup, set_up)
-        .add_systems(Update, perform.run_if(|clock: Res<Clock>| clock.0 > 0.0));
+        .add_systems(Update, perform.run_if(|clock: Res<Clock>| clock.0 > 0.0))
+        .add_systems(PostUpdate, suffer.in_set(Show));
 
     let picture = offscreen::picture(&mut app, size);
     app.finish();

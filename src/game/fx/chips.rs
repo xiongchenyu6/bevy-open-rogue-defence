@@ -18,11 +18,11 @@ pub enum Solid {
 /// How many of each kind there can be at once.
 const STOCK: [(Solid, usize); 4] = [
     (Solid::Stone, 256),
-    (Solid::Shard, 96),
+    (Solid::Shard, 352),
     (Solid::Coin, 96),
     (Solid::Arrow, 64),
 ];
-pub const SLOTS: usize = 512;
+pub const SLOTS: usize = 768;
 /// Records are kept a little longer than there are bodies for them.
 pub const MOST: usize = 600;
 

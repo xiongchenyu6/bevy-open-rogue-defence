@@ -20,6 +20,8 @@ pub struct Look {
     pub body: &'static str,
     /// Colour that the skin is dyed in, and how strongly.
     pub dye: [f32; 4],
+    /// How much larger than in its file its head is: from high above a face is small.
+    pub head: f32,
 }
 
 const FALLS: &[&str] = &["fall_a", "fall_b", "fall_c"];
@@ -62,6 +64,7 @@ const fn person(
         agile: 12.0,
         body: name,
         dye: UNDYED,
+        head: 1.22,
     }
 }
 
@@ -79,6 +82,7 @@ const fn beast(name: &'static str, tall: f32, agile: f32) -> Look {
         agile,
         body: name,
         dye: UNDYED,
+        head: 1.0,
     }
 }
 
@@ -97,6 +101,7 @@ const fn prop(name: &'static str, tall: f32, strikes: &'static [&'static str]) -
         agile: 9.0,
         body: name,
         dye: UNDYED,
+        head: 1.0,
     }
 }
 

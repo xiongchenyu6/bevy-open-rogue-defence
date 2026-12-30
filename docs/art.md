@@ -50,7 +50,7 @@ python tools/world/paint.py <关门> <raw> <work> --out <out>         # 在渲�
 ## 看一看
 
 ```sh
-cargo run --bin viewer  -- out/ cast:stone_warden,rift_sapper 120 10            # 人物、效果（fx、warn）、gate:2
+cargo run --bin viewer  -- out/ foes:rift_sapper,gnawling 120 10               # 人物（ours、foes）、状态（moods:名字）、效果（fx、warn）、gate:2
 cargo run --bin capture -- out/ 'size 844x390; touch; auto; wait 60; shot one'  # 真正的游戏，自己玩
 ```
 

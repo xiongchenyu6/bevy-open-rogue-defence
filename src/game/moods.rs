@@ -6,17 +6,16 @@ use super::{
     bonds::DamageElement,
     combat::EliteAffixKind,
     encounter_bosses::EncounterBoss,
-    figures::{Animate, Figure},
+    figures::{Animate, Figure, Marks},
     fx::{Chip, Crest, Mote, Painter, Shape, Show, Solid, colour_of},
     skills::{SkillRuntime, infection::Infection},
-    stage::{RIGHT, UP},
+    stage::{LOOK, RIGHT, UP},
 };
 use bevy::{platform::collections::HashMap, prelude::*};
 use std::f32::consts::TAU;
 
 const ICE: Vec3 = Vec3::new(0.62, 0.86, 1.0);
 const FLAME: Vec3 = Vec3::new(1.0, 0.36, 0.06);
-const WATER: Vec3 = Vec3::new(0.10, 0.42, 0.50);
 const PLAGUE: Vec3 = Vec3::new(0.34, 0.95, 0.12);
 const STEEL: Vec3 = Vec3::new(0.45, 0.66, 1.0);
 const GOLD: Vec3 = Vec3::new(1.0, 0.70, 0.20);
@@ -26,14 +25,14 @@ const LIFE: Vec3 = Vec3::new(0.86, 0.10, 0.06);
 
 /// What holds somebody at the moment.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
-struct Plight {
-    frozen: bool,
-    stunned: bool,
-    slowed: bool,
-    burning: bool,
-    wet: bool,
-    sealed: bool,
-    infected: bool,
+pub struct Plight {
+    pub frozen: bool,
+    pub stunned: bool,
+    pub slowed: bool,
+    pub burning: bool,
+    pub wet: bool,
+    pub sealed: bool,
+    pub infected: bool,
 }
 
 impl Plight {
@@ -49,32 +48,91 @@ impl Plight {
         }
     }
 
-    /// Colour over the skin; the strongest hold wins.
-    fn tint(self) -> Vec4 {
-        if self.frozen {
-            ICE.extend(0.62)
-        } else if self.infected {
-            PLAGUE.extend(0.40)
-        } else if self.slowed {
-            ICE.extend(0.26)
-        } else if self.burning {
-            FLAME.extend(0.16)
-        } else if self.wet {
-            WATER.extend(0.24)
-        } else {
-            Vec4::ZERO
+    /// Whoever is frozen neither burns nor drips.
+    fn marks(self) -> Marks {
+        let on = |held: bool| f32::from(u8::from(held));
+        Marks {
+            frost: if self.frozen {
+                1.0
+            } else {
+                0.45 * on(self.slowed)
+            },
+            heat: on(self.burning && !self.frozen),
+            blight: on(self.infected),
+            wet: on(self.wet && !self.frozen),
         }
     }
 
     /// In both cases the rules have cancelled the blow that was on its way; ice also stops the
     /// body where it is.
-    fn wear(self, figure: &mut Figure) {
-        figure.tint = self.tint();
+    pub fn wear(self, figure: &mut Figure) {
+        figure.marks = self.marks();
         if self.frozen || self.stunned {
             figure.give_up();
         }
         figure.tempo = if self.frozen { 0.0 } else { 1.0 };
         figure.calm = (self.stunned && figure.look.person()).then_some("dizzy");
+    }
+
+    /// The things that hang on somebody who stands at `at`.
+    pub fn hang(self, painter: &mut Painter, at: Vec3, tall: f32) {
+        if self.frozen {
+            // the ice has grown out of the ground around the feet
+            for i in 0..6 {
+                let share = (i as f32 * 1.7 + at.z).sin().abs();
+                let turn = (i as f32 + 0.4 * share) / 6.0 * TAU + at.x;
+                let out = Vec3::new(turn.cos(), 0.0, turn.sin());
+                let long = (0.20 + 0.16 * share) * tall;
+                let foot = at + out * 0.17 * tall + Vec3::Y * long * 0.22;
+                let mut spike = Chip::new(Solid::Shard, foot, 1.0).flying(Vec3::Y + out * 0.7);
+                spike.size = Vec3::new(0.12 * tall, 0.12 * tall, long);
+                spike.colour = ICE;
+                spike.glow = 0.15;
+                painter.fx.show_chip(spike);
+            }
+        }
+        if self.stunned && !self.frozen {
+            stars(painter, at, tall);
+        }
+        if self.burning && painter.now_and_then(6.0) {
+            let up = Vec3::Y * tall * painter.fx.between(0.1, 0.7);
+            let aside = painter.fx.anywhere() * 0.16 * tall;
+            // before the body, not in it
+            let near = LOOK * -0.3 * tall;
+            let size = 0.30 * tall;
+            painter.fx.flame(at + up + aside + near, size, FLAME, 0.42);
+        }
+        if self.infected && painter.now_and_then(5.0) {
+            let up = Vec3::Y * tall * painter.fx.between(0.3, 0.8);
+            let aside = painter.fx.anywhere().with_y(0.0) * 0.2 * tall;
+            painter.fx.add(
+                Mote::new(Shape::Glow, at + up + aside, 0.09)
+                    .colour(PLAGUE)
+                    .cover(0.9)
+                    .weight(7.0)
+                    .life(0.45),
+            );
+        }
+        if self.wet && painter.now_and_then(4.0) {
+            let up = Vec3::Y * tall * painter.fx.between(0.3, 0.8);
+            let aside = painter.fx.anywhere().with_y(0.0) * 0.18 * tall;
+            painter.fx.add(
+                Mote::new(Shape::Glow, at + up + aside, 0.07)
+                    .colour(ICE)
+                    .cover(0.6)
+                    .weight(9.0)
+                    .life(0.35),
+            );
+        }
+        if self.sealed && painter.now_and_then(2.2) {
+            let (a, b) = (painter.fx.anywhere(), painter.fx.anywhere());
+            let chest = at + Vec3::Y * tall * 0.5;
+            let storm = colour_of(DamageElement::Storm);
+            let reach = 0.42 * tall;
+            painter
+                .fx
+                .bolt(chest + a * reach, chest + b * reach, 0.07, storm, 0.16);
+        }
     }
 }
 
@@ -164,15 +222,16 @@ fn hero_wears(
 fn stand_out(
     mut painter: Painter,
     vitals: Res<HeroVitals>,
-    heroes: Query<(&Transform, &Figure), With<Hero>>,
+    heroes: Query<(&Transform, &Figure, &Visibility), With<Hero>>,
     leaders: Query<
         (&Transform, &Figure),
         (With<Enemy>, Or<(With<BossEnemy>, With<EncounterBoss>)>),
     >,
 ) {
     if vitals.alive
-        && let Ok((at, figure)) = heroes.single()
+        && let Ok((at, figure, seen)) = heroes.single()
         && !figure.fallen()
+        && *seen != Visibility::Hidden
     {
         let at = at.translation;
         painter.make_room(at + Vec3::Y * figure.tall * 0.5, figure.tall * 0.72);
@@ -236,7 +295,6 @@ fn badge(
     }
 }
 
-/// The things that hang on them.
 #[expect(clippy::type_complexity, reason = "everything that can hang on a foe")]
 fn show(
     mut painter: Painter,
@@ -276,9 +334,7 @@ fn show(
                 crest,
             );
         }
-        if plight != Plight::default() {
-            hang(&mut painter, plight, at, tall);
-        }
+        plight.hang(&mut painter, at, tall);
         let Some(affix) = affix else {
             continue;
         };
@@ -306,62 +362,6 @@ fn show(
         && let Ok((at, figure)) = heroes.single()
     {
         stars(&mut painter, at.translation, figure.tall);
-    }
-}
-
-fn hang(painter: &mut Painter, plight: Plight, at: Vec3, tall: f32) {
-    if plight.frozen {
-        for i in 0..5 {
-            let turn = i as f32 / 5.0 * TAU + at.x;
-            let out = Vec3::new(turn.cos(), 0.0, turn.sin());
-            let long = (0.5 + 0.3 * (i as f32 * 1.7 + at.z).sin().abs()) * tall.sqrt();
-            let foot = at + out * 0.26 * tall + Vec3::Y * long * 0.32;
-            let mut spike = Chip::new(Solid::Shard, foot, 1.0).flying(Vec3::Y + out * 0.45);
-            spike.size = Vec3::new(0.2, 0.2, long);
-            spike.colour = ICE;
-            spike.glow = 0.35;
-            painter.fx.show_chip(spike);
-        }
-    }
-    if plight.stunned && !plight.frozen {
-        stars(painter, at, tall);
-    }
-    if plight.burning && painter.now_and_then(6.0) {
-        let up = Vec3::Y * tall * painter.fx.between(0.1, 0.7);
-        let aside = painter.fx.anywhere() * 0.16 * tall;
-        let size = 0.36 * tall;
-        painter.fx.flame(at + up + aside, size, FLAME, 0.42);
-    }
-    if plight.infected && painter.now_and_then(5.0) {
-        let up = Vec3::Y * tall * painter.fx.between(0.3, 0.8);
-        let aside = painter.fx.anywhere().with_y(0.0) * 0.2 * tall;
-        painter.fx.add(
-            Mote::new(Shape::Glow, at + up + aside, 0.09)
-                .colour(PLAGUE)
-                .cover(0.9)
-                .weight(7.0)
-                .life(0.45),
-        );
-    }
-    if plight.wet && painter.now_and_then(4.0) {
-        let up = Vec3::Y * tall * painter.fx.between(0.3, 0.8);
-        let aside = painter.fx.anywhere().with_y(0.0) * 0.18 * tall;
-        painter.fx.add(
-            Mote::new(Shape::Glow, at + up + aside, 0.07)
-                .colour(ICE)
-                .cover(0.6)
-                .weight(9.0)
-                .life(0.35),
-        );
-    }
-    if plight.sealed && painter.now_and_then(2.2) {
-        let (a, b) = (painter.fx.anywhere(), painter.fx.anywhere());
-        let chest = at + Vec3::Y * tall * 0.5;
-        let storm = colour_of(DamageElement::Storm);
-        let reach = 0.42 * tall;
-        painter
-            .fx
-            .bolt(chest + a * reach, chest + b * reach, 0.07, storm, 0.16);
     }
 }
 
@@ -405,7 +405,8 @@ mod tests {
         };
         figure.strike(0, 0.4, Vec2::X);
         frozen.wear(&mut figure);
-        assert_eq!((figure.tempo, figure.tint), (0.0, ICE.extend(0.62)));
+        assert_eq!((figure.tempo, figure.marks.frost), (0.0, 1.0));
+        assert_eq!(figure.marks.wet, 0.0, "the water is ice as well");
         assert!(!figure.striking(), "the rules have cancelled it");
         let stunned = Plight {
             stunned: true,
@@ -416,7 +417,7 @@ mod tests {
         assert_eq!(figure.tempo, 1.0, "he sways");
         assert!(!figure.striking());
         Plight::default().wear(&mut figure);
-        assert_eq!((figure.tempo, figure.tint), (1.0, Vec4::ZERO));
+        assert_eq!((figure.tempo, figure.marks), (1.0, Marks::default()));
         assert_eq!(figure.calm, None);
     }
 

@@ -7,7 +7,7 @@ mod file;
 mod pose;
 mod rows;
 
-pub use act::{Figure, yaw_of};
+pub use act::{Figure, Marks, yaw_of};
 pub use rows::Rows;
 
 use super::{asset_readiness::Needed, resources::GameSession, stage::Stage};
@@ -350,7 +350,7 @@ fn animate(
         rows.set_bones(tag.0, &skin[..model.bones.len()]);
         let state = &mut rows.row(tag.0)[..rows::STATE];
         state[0] = figure.flash;
-        state[1] = figure.tint;
+        state[1] = figure.marked;
         state[2] = Vec4::new(figure.dissolve, figure.ghost, figure.glow, figure.seed);
         state[3] = figure.edge;
         state[4] = here.extend(figure.tall);

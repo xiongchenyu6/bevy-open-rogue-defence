@@ -112,6 +112,7 @@ pub use hero_fusion::HeroFusion;
 pub use hero_stats::HeroStatsSnapshot;
 pub use localization::{GameLanguage, LocalizationPlugin};
 pub use market::equipment;
+pub use moods::Plight;
 pub use progression::{
     SkillEconomy, available_bond_cards, available_bond_cards_at, bond_cost, skill_cost,
 };
