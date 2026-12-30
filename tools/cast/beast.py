@@ -138,9 +138,17 @@ class Beast:
             q, a, _ = self.bones[n]
             if q is None: at[n], G[n] = a + way, L[n]
             else: at[n], G[n] = at[q] + G[q] @ (a - self.bones[q][1]), G[q] @ L[n]
+
+        def lay(n):
+            """a tail lies on the ground and does not dive into it"""
+            q, a, b = self.bones[n]; along = G[n] @ (b - a); long = np.linalg.norm(along); low = .07 * g - at[n][2]
+            if along[2] < low: ahead = along[:2] / max(np.linalg.norm(along[:2]), 1e-6); G[n] = arc(along, np.array([*ahead * math.sqrt(max(long * long - low * low, 0)), low])) @ G[n]; L[n] = G[q].T @ G[n]
         for n in self.bones:
             leg = next((l for l in self.legs.values() if n in l), None)
-            if leg is None: place(n); continue
+            if leg is None:
+                place(n)
+                if n.startswith("tail"): lay(n)
+                continue
             if n != leg[0]: continue
             hip, knee, foot = leg; H = lambda b: self.bones[b][1]; q = self.bones[hip][0]; dy, dz, tip = p["feet"].get(foot, (0, 0, 0)); limp = p["limp"]
             if foot.startswith("arm") or limp >= 1:   # hangs from the body
