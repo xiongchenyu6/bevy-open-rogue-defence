@@ -83,10 +83,16 @@ impl Plugin for HeroPlugin {
     }
 }
 
-/// Nobody stands before the gate until somebody has been given the command.
-fn appear(chosen: Res<SelectedHero>, mut heroes: Query<&mut Visibility, With<Hero>>) {
+/// Nobody stands before the gate until somebody has been given the command, or he would look out
+/// from between the cards of those who offer themselves.
+fn appear(
+    chosen: Res<SelectedHero>,
+    choice: Res<HeroState>,
+    mut heroes: Query<&mut Visibility, With<Hero>>,
+) {
+    let leads = chosen.locked && choice.offered().is_none();
     for mut seen in &mut heroes {
-        seen.set_if_neq(if chosen.locked {
+        seen.set_if_neq(if leads {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -582,9 +588,10 @@ mod tests {
     }
 
     #[test]
-    fn nobody_stands_at_the_gate_before_somebody_is_chosen() {
+    fn nobody_stands_at_the_gate_while_somebody_is_chosen() {
         let mut app = App::new();
         app.init_resource::<SelectedHero>()
+            .init_resource::<HeroState>()
             .add_systems(Update, appear);
         let hero = app.world_mut().spawn((Hero, Visibility::Inherited)).id();
         app.update();
@@ -593,6 +600,10 @@ mod tests {
         app.world_mut().resource_mut::<SelectedHero>().locked = true;
         app.update();
         assert_eq!(seen(&app), Visibility::Inherited);
+        // and again when another one can take over
+        app.world_mut().resource_mut::<HeroState>().root = Some(hero);
+        app.update();
+        assert_eq!(seen(&app), Visibility::Hidden);
     }
 
     #[test]
