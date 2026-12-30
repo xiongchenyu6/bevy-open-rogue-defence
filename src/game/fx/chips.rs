@@ -13,14 +13,17 @@ pub enum Solid {
     Coin,
     /// Points along +z.
     Arrow,
+    /// A wave that rolls towards +x. Its size is how far it reaches, how high and how wide it is.
+    Breaker,
 }
 
 /// How many of each kind there can be at once.
-const STOCK: [(Solid, usize); 4] = [
+const STOCK: [(Solid, usize); 5] = [
     (Solid::Stone, 256),
-    (Solid::Shard, 352),
+    (Solid::Shard, 344),
     (Solid::Coin, 96),
     (Solid::Arrow, 64),
+    (Solid::Breaker, 8),
 ];
 pub const SLOTS: usize = 768;
 /// Records are kept a little longer than there are bodies for them.
@@ -124,7 +127,7 @@ impl Chip {
         texels[0] = self.at.extend(seen);
         texels[1] = Vec4::from(self.turn);
         texels[2] = (self.size * left).extend(self.glow);
-        texels[3] = self.colour.extend(0.0);
+        texels[3] = self.colour.extend(f32::from(self.kind == Solid::Breaker));
     }
 }
 
@@ -304,6 +307,26 @@ fn body(kind: Solid) -> Vec<Face> {
             }
             faces
         }
+        // a cloth whose corners say which part of the wave they are: x from its back to its foot,
+        // z along its crest. The shader gives it its form.
+        Solid::Breaker => {
+            const ROUND: usize = 22;
+            const LONG: usize = 30;
+            let point = |i: usize, k: usize| {
+                Vec3::new(i as f32 / ROUND as f32, 0.0, k as f32 / LONG as f32 - 0.5)
+            };
+            (0..ROUND)
+                .flat_map(|i| (0..LONG).map(move |k| (i, k)))
+                .flat_map(|(i, k)| {
+                    quad(
+                        point(i, k),
+                        point(i, k + 1),
+                        point(i + 1, k + 1),
+                        point(i + 1, k),
+                    )
+                })
+                .collect()
+        }
     }
 }
 
@@ -340,6 +363,10 @@ mod tests {
     #[test]
     fn bodies_face_outwards() {
         for (kind, _) in STOCK {
+            // it has no form before the shader gives it one
+            if kind == Solid::Breaker {
+                continue;
+            }
             for face in body(kind) {
                 let middle = (face[0] + face[1] + face[2]) / 3.0;
                 let normal = (face[1] - face[0]).cross(face[2] - face[0]);

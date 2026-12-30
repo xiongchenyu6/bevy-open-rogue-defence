@@ -3,7 +3,7 @@
 python tools/fx/books.py <sheet.webp> [preview.jpg] [clip ...]     named clips are drawn again on the sheet that is there
 
 Clouds are heaps of balls that melt into each other, with lumps on them, seen from the game's camera
-and lit by its sun: round, clear shapes, as a painter would lay them down. Fire is a small flow of gas. Red: sunlight, green:
+and lit by its sun: round, clear shapes, as a painter would lay them down. Red: sunlight, green:
 skylight, blue: heat, alpha: cover; the first three as square roots. The places of the clips are those
 of `BOOKS` in assets/shaders/fx.wgsl.
 """
@@ -177,53 +177,40 @@ def wisp(t):
 
 
 def flames(frames, pixels, across, middle):
-    """A small fire: hot gas rises, folds and burns out. Worked out as a flow in the plane of the picture,
-    then cut to a loop by blending its end into its beginning."""
-    n, steps, tail = 288, 3, 10
-    # half as wide again as the picture, so that the air can flow around the fire
-    dt, cell, rim = 1 / 72, across * 1.5 / n, n // 6
-    rng = np.random.default_rng(11)
-    k = np.fft.rfftfreq(n) * 2 * np.pi, np.fft.fftfreq(n) * 2 * np.pi
-    kx, ky = np.meshgrid(k[0], k[1])
-    square = np.maximum(kx**2 + ky**2, 1e-9)
+    """Tongues of fire: drops of heat that rise, grow thin and go out, over and over, so that the end meets the beginning.
+    Bright at the root, red at the tips, round below: it burns on a torch as well as on the ground."""
+    n = pixels * 2
+    rng = np.random.default_rng(23)
     y, x = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
-    # metres; the ground is where the picture shows it, seen at an angle
-    across_, high = (x + 0.5 - n / 2) * cell, (y + 0.5 - n / 2) * cell + middle
-    u = np.zeros((n, n), np.float32)
-    v, fuel = u.copy(), u.copy()
-    bed = np.exp(-((across_ / 0.27) ** 4)) * np.exp(-(((high - 0.03) / 0.045) ** 2))
-    calm = ease(-0.02, 0.05, high) * (1 - ease(1.1, 1.35, high)) * (1 - ease(0.6, 0.85, np.abs(across_)))
-    shots = []
-    for step in range(200 + (frames + tail) * steps):
-        now = step * dt
-        back = [y - v * dt / cell, x - u * dt / cell]
-        u, v, fuel = (map_coordinates(f, back, order=o, mode="nearest").astype(np.float32) for f, o in ((u, 1), (v, 1), (fuel, 3)))
-        flicker = map_coordinates(NOISE[7], [np.full(n, now * 9) % 64, np.arange(n) / n * 26 % 64], order=1, mode="grid-wrap")
-        fuel = np.maximum(fuel, bed * np.clip(0.72 + 1.1 * flicker, 0, 1)[None])
-        fuel = np.clip(fuel - dt * 1.55, 0, 1)
-        v += dt * 7.0 * fuel
-        # whirls keep their strength
-        curl = np.gradient(v, axis=1) - np.gradient(u, axis=0)
-        gy, gx = np.gradient(np.abs(curl))
-        size = np.sqrt(gx**2 + gy**2) + 1e-4
-        u += dt * 9.0 * gy / size * curl
-        v -= dt * 9.0 * gx / size * curl
-        u, v = u * calm, v * calm
-        fu, fv = np.fft.rfft2(u), np.fft.rfft2(v)
-        # what burns swells, or the air around would squeeze it to a thread
-        along = (kx * fu + ky * fv + 1j * np.fft.rfft2(6.0 * fuel * cell)) / square
-        u, v = np.fft.irfft2(fu - kx * along, (n, n)).astype(np.float32), np.fft.irfft2(fv - ky * along, (n, n)).astype(np.float32)
-        if step >= 200 and (step - 200) % steps == 0:
-            shots.append(fuel[rim : n - rim, rim : n - rim][::-1].copy())
+    side, high = (x + 0.5 - n / 2) * across / n, (n / 2 - y - 0.5) * across / n + middle
+    # when, where, how big, how it swings; the tongue in the middle is the tallest
+    drops = []
+    for i in range(26):
+        at = rng.uniform(-0.17, 0.17)
+        drops.append((i / 26 + rng.uniform(-0.02, 0.02), at, (1.12 - 2.6 * abs(at)) * rng.uniform(0.72, 1.0), rng.uniform(0, 1)))
     films = []
     for i in range(frames):
-        fuel = shots[i]
-        if i < tail:
-            w = ease(0, 1, (i + 0.5) / tail)
-            fuel = fuel * w + shots[frames + i] * (1 - w)
-        heat = zoom(gaussian_filter(fuel, 0.6), pixels / len(fuel), order=1, grid_mode=True, mode="nearest")
+        t = i / frames
+        turn = 2 * np.pi * t
+        p = np.stack([side, high + 0.16 * np.sin(turn), np.full_like(side, 0.16 * np.cos(turn))], -1).astype(np.float32)
+        free = np.clip(high * 1.5, 0.12, 1)
+        across_ = side + free * (noise(p, 3.2) * 0.095 + noise(p + 5, 8.0) * 0.035)
+        up = high + free * noise(p + 9, 5.0) * 0.06
+        # the bed that joins them
+        field = 0.85 * np.exp(-((across_ / 0.21) ** 4) - ((up - 0.13) / 0.085) ** 2)
+        for start, at, big, way in drops:
+            age = (t + start) % 1
+            size = 0.108 * big**0.4 * (1 - age) ** 0.8 * min(1.0, 0.5 + age * 5)
+            dx = across_ - at * (1 - 0.45 * age) - 0.085 * age * np.sin(2 * np.pi * (way + age * 1.2))
+            dy = (up - 0.12 - 0.92 * big * age**1.2) / size
+            # a drop with a long point
+            thin = 1 - 0.72 * np.clip(dy / 3.4, 0, 1)
+            field += np.exp(-1.6 * ((dx / (size * thin)) ** 2 + (dy / np.where(dy > 0, 3.2, 1.0)) ** 2))
+        # white only at the root of the tongues
+        heat = (0.58 * ease(0.12, 1.0, field) + 0.36 * ease(1.3, 3.2, field)) * (1 - 0.66 * np.clip(high / 0.80, 0, 1) ** 0.9)
+        heat = zoom(heat, 0.5, order=1, grid_mode=True, mode="nearest")
         px = np.zeros((pixels, pixels, 4), np.float32)
-        px[..., 2], px[..., 3] = ease(0.02, 0.85, heat) ** 1.2, ease(0.03, 0.22, heat)
+        px[..., 2], px[..., 3] = heat, ease(0.04, 0.22, heat)
         films.append(px)
     return films
 
@@ -346,7 +333,11 @@ def main():
         skin = np.array([0.66, 0.55, 0.42]) * np.ones_like(lit)
         skin[:1024] = [0.24, 0.20, 0.19]
         skin[2048:2560] = [0.20, 0.62, 0.70]
-        fire = np.array([1.0, 0.30, 0.04]) * h * 1.3 + np.array([1.0, 0.75, 0.35]) * np.clip(h - 0.45, 0, 1) * 1.6
+        # as `burning` in the shader paints it
+        flame, shine = np.array([1.0, 0.36, 0.06]), lambda lo, hi: ease(lo, hi, h)
+        fire = flame * (flame * 0.55 + 0.15) * (1 - shine(0.10, 0.50)) + flame * shine(0.10, 0.50)
+        fire = fire * (1 - shine(0.52, 0.92)) + ((flame * 0.25 + 0.75) * 1.5 + 0.12) * shine(0.52, 0.92)
+        fire *= shine(0.0, 0.42)
         rgb = np.array([0.42, 0.39, 0.36]) * (1 - a) + (lit * skin * (1 - 0.7 * np.clip(h, 0, 1)) + fire) * a
         Image.fromarray((np.clip(rgb, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)).save(sys.argv[2], quality=88)
 

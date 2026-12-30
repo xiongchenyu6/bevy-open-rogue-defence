@@ -209,7 +209,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             out = burning(max(1.0 - abs(p.y) / max(width, 0.001), 0.0) * (0.35 + 0.65 * x), in.colour.rgb);
         }
         case 2: { out = burning(ring(p, how) * 0.62, in.colour.rgb); }
-        case 19: { out = burning(cut(p, how, in.age) * 0.85, in.colour.rgb); }
+        case 18: { out = burning(cut(p, how, in.age) * 0.85, in.colour.rgb); }
         case 3: {
             let a = in.colour.a * mix(0.16, 1.0, room(in.world, normalize(view.world_from_view[2].xyz)));
             out = book(p, i32(how.y + 0.5), how.x, in.colour.rgb, in.cover);
@@ -301,21 +301,6 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
         }
         case 14: { out = digit(p, how.x, in.colour.rgb); }
         case 16: {
-            // a wall of water with a torn crest: how.x 0 its front, 1 its back; how.y the clock
-            let far = p.x * in.size.x;
-            let up = p.y * 0.5 + 0.5;
-            let swell = noise(vec2(far * 0.55 + how.z, how.y * 1.7)) * 0.6 + noise(vec2(far * 1.7 - how.y * 1.1, how.y * 2.6 + how.z)) * 0.4;
-            let crest = mix(0.62 + 0.38 * swell, 1.0, how.x);
-            let ends = smoothstep(1.0, 0.86, abs(p.x));
-            let streak = grain(vec2(far * 0.16 + how.z, up * 0.35 - how.y * 0.55)).g;
-            let deep = in.colour.rgb * in.colour.rgb * 0.30;
-            var water = mix(deep, in.colour.rgb, smoothstep(0.1, 0.95, up / crest + (streak - 0.5) * 0.5));
-            let lace = smoothstep(0.52, 0.70, grain(vec2(far * 0.30 - how.y * 0.2, up * 0.8 + how.y * 0.35)).g + smoothstep(0.55, 1.0, up / crest) * 0.45 - 0.20);
-            water = mix(water, stage(1).rgb * 0.45 + stage(2).rgb * 0.55 + 0.08, lace);
-            let a = smoothstep(crest, crest - 0.10, up + (streak - 0.5) * 0.10) * ends * mix(0.94, smoothstep(0.0, 0.7, up) * 0.85, how.x);
-            out = vec4(water * a, a);
-        }
-        case 17: {
             // a small shield over somebody's head; how.x its sign, see `Crest` in src/game/fx/mod.rs
             let q = abs(p);
             let edge = q.x * 0.72 + q.y * 0.72;
@@ -332,7 +317,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let ink = vec3(0.020, 0.010, 0.016);
             out = vec4(mix(ink, mix(in.colour.rgb, ink, mark), face) * body, body);
         }
-        case 18: {
+        case 17: {
             // what somebody has left: how.x now, how.y a moment ago
             let x = p.x * 0.5 + 0.5;
             let deep = min((1.0 - abs(p.x)) * in.size.x, (1.0 - abs(p.y)) * in.size.y);
@@ -346,11 +331,12 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
         }
     }
     var a = in.colour.a;
-    // our own signs on the road are a thin cool light: red ground must be the first thing seen
+    // our own signs on the road are a thin light, and what is red in them turns to gold: red ground must be the first thing seen
     if (in.lies > 0.5 && (in.shape == 2 || in.shape == 10)) {
         let grey = dot(out.rgb, vec3(0.30, 0.59, 0.11));
-        out = vec4(mix(out.rgb, vec3(0.80, 0.95, 1.10) * grey, 0.45), out.a);
-        a *= 0.38;
+        let red = clamp((out.r - max(out.g, out.b) * 0.75) / max(out.r, 0.001), 0.0, 1.0);
+        out = vec4(mix(out.rgb, vec3(1.35, 0.98, 0.52) * grey, red), out.a);
+        a *= 0.42;
     }
     if (out.a * a < 0.004) { discard; }
     // the brighter the ground, the more light has to be laid on like paint, or it is lost in white

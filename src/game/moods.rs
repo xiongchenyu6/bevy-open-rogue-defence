@@ -15,6 +15,8 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use std::f32::consts::TAU;
 
 const ICE: Vec3 = Vec3::new(0.62, 0.86, 1.0);
+/// Ice as a body and not as light.
+const DEEP_ICE: Vec3 = Vec3::new(0.11, 0.30, 0.52);
 const FLAME: Vec3 = Vec3::new(1.0, 0.36, 0.06);
 const PLAGUE: Vec3 = Vec3::new(0.34, 0.95, 0.12);
 const STEEL: Vec3 = Vec3::new(0.45, 0.66, 1.0);
@@ -78,16 +80,16 @@ impl Plight {
     pub fn hang(self, painter: &mut Painter, at: Vec3, tall: f32) {
         if self.frozen {
             // the ice has grown out of the ground around the feet
-            for i in 0..6 {
+            for i in 0..7 {
                 let share = (i as f32 * 1.7 + at.z).sin().abs();
-                let turn = (i as f32 + 0.4 * share) / 6.0 * TAU + at.x;
+                let turn = (i as f32 + 0.5 * share) / 7.0 * TAU + at.x;
                 let out = Vec3::new(turn.cos(), 0.0, turn.sin());
-                let long = (0.20 + 0.16 * share) * tall;
-                let foot = at + out * 0.17 * tall + Vec3::Y * long * 0.22;
-                let mut spike = Chip::new(Solid::Shard, foot, 1.0).flying(Vec3::Y + out * 0.7);
-                spike.size = Vec3::new(0.12 * tall, 0.12 * tall, long);
-                spike.colour = ICE;
-                spike.glow = 0.15;
+                let long = (0.20 + 0.20 * share) * tall;
+                let foot = at + out * 0.15 * tall + Vec3::Y * long * 0.12;
+                let mut spike = Chip::new(Solid::Shard, foot, 1.0).flying(Vec3::Y + out * 0.45);
+                spike.size = Vec3::new(0.34 * tall, 0.34 * tall, long);
+                spike.colour = DEEP_ICE;
+                spike.glow = 0.2;
                 painter.fx.show_chip(spike);
             }
         }

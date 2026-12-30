@@ -8,7 +8,7 @@ use bevy::{
 use rogue_commander::game::{
     CampaignRun, DamageElement, GameSession, Needed, Plight, air, battle_view,
     figures::{self, Figure, cast},
-    fx::{self, Fx, Painter, Show},
+    fx::{self, Fx, Painter, Pool, Show},
     stage::{self, CAMERA_DISTANCE, Stage},
 };
 use std::{path::PathBuf, time::Duration};
@@ -23,6 +23,7 @@ Scenes: ours:NAME,NAME..  each goes through all of its moves, facing the way of 
         foes:NAME,NAME..  the same with those who come up the road
         moods:NAME  what the rules can do to somebody, another thing every second
         fx                every element: scratch, blow, crushing blow, blast
+        flow              what lasts: a wave that rolls up the road, ground that burns, whirls and poisons
         warn              warnings on the ground, signs, coins, rubble
         crowd:COUNT:NAME,NAME..  a horde comes up the road
         stand:HERO:NAME,NAME..:BOSS  the commander awaits a horde (the pictures of the menus)
@@ -109,7 +110,7 @@ fn set_up(mut commands: Commands, scene: Res<Scene>, mut session: ResMut<GameSes
             session.core_max_hp = 100.0;
             session.core_hp = [100.0, 50.0, 20.0, 0.0][state];
         }
-        "fx" | "warn" => {}
+        "fx" | "flow" | "warn" => {}
         _ => panic!("{HELP}"),
     }
 }
@@ -200,6 +201,22 @@ fn perform(
             if at(now % 1.0, 0.25) {
                 fx.blast(Vec3::new(x, 0.0, 3.2), 1.6, element);
             }
+        }
+    }
+    if kind == "flow" {
+        let front = Vec3::new(-3.0 + 14.0 * (now % 1.7), 0.0, 0.0);
+        let sea = fx::colour_of(DamageElement::Tide);
+        fx.surge(front, Vec3::X, 7.5, sea, STEP);
+        for (i, (pool, element)) in [
+            (Pool::Fire, DamageElement::Flame),
+            (Pool::Poison, DamageElement::Tide),
+            (Pool::Whirl, DamageElement::Tide),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let at = Vec3::new(i as f32 * 5.0, 0.0, -2.6);
+            fx.pool(at, 1.7, pool, fx::colour_of(element), 1.0, STEP);
         }
     }
     if kind == "warn" {

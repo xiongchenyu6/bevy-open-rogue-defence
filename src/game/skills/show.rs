@@ -9,7 +9,7 @@ use crate::game::{
     audio::Cue,
     bonds::DamageElement,
     figures::Figure,
-    fx::{Chip, DUST, Film, Fx, Mote, Painter, Shape, Show, Solid, colour_of, hot},
+    fx::{Chip, DUST, FIRE_ROUND, Film, Fx, Mote, Painter, Shape, Show, Solid, colour_of, hot},
     roster::CALLED,
 };
 use bevy::prelude::*;
@@ -573,31 +573,36 @@ fn embers_circle(
     let clock = painter.clock();
     painter.lamp(at + Vec3::Y * 0.7, radius * 1.4, colour * 0.6);
     painter.fx.sound(Cue::AuraLoop, at);
-    if painter.now_and_then(radius * 9.0) {
-        let far = radius * painter.fx.between(0.80, 0.98);
-        let foot = at + around(painter.fx.unit()) * far;
-        let size = painter.fx.between(0.45, 0.8);
-        painter.fx.flame(foot, size, colour, 0.5);
+    // tongue beside tongue, and no two of them burn in step
+    let tongues = (radius * TAU / 0.42) as usize;
+    for i in 0..tongues {
+        let own = scatter(i, 0.4);
+        let sway = 0.006 * (clock * 2.3 + own * 40.0).sin();
+        let foot = at + around(i as f32 / tongues as f32 + sway) * radius * (0.90 + 0.07 * own);
+        let size = 0.80 + 0.45 * scatter(i, 3.1) + 0.08 * (clock * 5.0 + own * 30.0).sin();
+        let mirror = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let mut tongue = Mote::film(Film::Fire, foot, size, FIRE_ROUND)
+            .stretched(mirror, 1.0)
+            .colour(colour);
+        tongue.how.x = (clock / FIRE_ROUND + own).fract();
+        painter.fx.show(tongue);
     }
-    for (r, turn) in [(1.0, clock * 0.21), (0.93, 0.4 - clock * 0.16)] {
-        painter.fx.show(
-            Mote::flat(Shape::Ring, at, radius * r)
-                .colour(colour)
-                .cover(0.35)
-                .alpha(0.55)
-                .how([0.84, 0.35, turn.rem_euclid(1.0), 1.0]),
-        );
+    if painter.now_and_then(radius * 3.0) {
+        let foot = at + around(painter.fx.unit()) * radius * 0.95;
+        painter
+            .fx
+            .sparks(foot + Vec3::Y * 0.4, Vec3::Y, colour, 1, 0.5);
     }
 }
 
 fn waves_roll(mut painter: Painter, waves: Query<&TidalWave>) {
-    let (clock, dt) = (painter.clock(), painter.dt());
-    let colour = Vec3::new(0.16, 0.62, 0.72);
+    let dt = painter.dt();
+    let colour = colour_of(DamageElement::Tide);
     for wave in &waves {
         let front = wave.origin + wave.direction * wave.travelled;
-        let (along, half) = (wave.direction, wave.half_width);
-        painter.fx.surge(front, along, half, colour, clock);
-        painter.fx.foam(front, along, half, colour, dt);
+        painter
+            .fx
+            .surge(front, wave.direction, wave.half_width, colour, dt);
     }
 }
 

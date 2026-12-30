@@ -249,8 +249,8 @@ def brazier(x, y, z=0.0, s=1.0, flame="fire"):
 
 def torch(x, y, z, turn=0.0):
     b = Build("torch")
-    with b.at(x, y, z, rz=turn): b.box(-.06, -.06, -.1, .06, .1, .12, "iron"); b.tube([(0, 0, 0), (.22, 0, .5)], .045, "wood_dark", 6); b.tube([(.22, 0, .46), (.27, 0, .62)], [.09, .11], "iron", 7); b.tube([(.27, 0, .6), (.29, 0, 1.05)], [.12, .01], "fire", 7)
-    b.done(); LAMPS.append((x, y, z + .8, "fire", PALETTE["fire"][0]))
+    with b.at(x, y, z, rz=turn): b.box(-.06, -.06, -.1, .06, .1, .12, "iron"); b.tube([(0, 0, 0), (.22, 0, .5)], .045, "wood_dark", 6); b.tube([(.22, 0, .46), (.27, 0, .62)], [.09, .11], "iron", 7); b.tube([(.27, 0, .6), (.29, 0, 1.05)], [.12, .01], "fire", 7); flame = b.stack[-1] @ Vector((.28, 0, .8))
+    b.done(); LAMPS.append((*flame, "fire", PALETTE["fire"][0]))
 
 
 def crate(b, x, y, z, s, turn=0.0):

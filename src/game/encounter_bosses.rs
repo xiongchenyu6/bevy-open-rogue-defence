@@ -1007,8 +1007,7 @@ fn show_adventure_dangers(
         match danger.shape {
             AdventureDangerShape::Wave { half_width, .. } => {
                 let front = danger.wave_origin + along * danger.distance;
-                fx.surge(front, along, half_width, colour, time.elapsed_secs());
-                fx.foam(front, along, half_width, colour, dt);
+                fx.surge(front, along, half_width, colour, dt);
             }
             AdventureDangerShape::Circle { radius } if danger.active_secs > 0.5 => {
                 let left = (danger.remaining_secs / 0.4).min(1.0);

@@ -66,8 +66,6 @@ pub enum Shape {
     Digit,
     /// soft shadow
     Shade,
-    /// wall of water; 0 its front and 1 its back, clock, seed
-    Wave,
     /// little shield over a head; its [`Crest`]
     Crest,
     /// how much life is left; now, a moment ago
@@ -125,7 +123,7 @@ impl Film {
 }
 
 /// Seconds of one round of [`Film::Fire`].
-const FIRE_ROUND: f32 = 1.35;
+pub const FIRE_ROUND: f32 = 1.35;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Mote {

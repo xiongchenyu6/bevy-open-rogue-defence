@@ -168,7 +168,7 @@ impl Fx {
         }
     }
 
-    /// One tongue of fire on the ground.
+    /// One tongue of fire on the ground; before what stands beside it, or a wall would cut it.
     pub fn flame(&mut self, at: Vec3, size: f32, colour: Vec3, life: f32) {
         let life = life * self.between(0.8, 1.2);
         let mirror = if self.unit() < 0.5 { -1.0 } else { 1.0 };
@@ -176,6 +176,7 @@ impl Fx {
             .stretched(mirror, 1.0)
             .colour(colour)
             .grow(0.8);
+        mote.front += 0.4;
         mote.how.x = self.unit();
         self.add(mote);
     }
@@ -557,36 +558,45 @@ impl Fx {
         }
     }
 
-    /// The front of a wave that rolls along: a wall of water that leans forward, its back behind it.
-    pub fn surge(&mut self, front: Vec3, along: Vec3, half_width: f32, colour: Vec3, clock: f32) {
-        const HIGH: f32 = 1.7;
+    /// A wave that rolls along the road, with a torn crest that falls over its front. The walls
+    /// hold it, however wide it hits.
+    pub fn surge(&mut self, front: Vec3, along: Vec3, half_width: f32, colour: Vec3, dt: f32) {
+        const HIGH: f32 = 1.75;
+        const WALL: f32 = 4.75;
         let front = front.with_y(0.0);
-        let across = Vec3::Y.cross(along).normalize_or(Vec3::Z) * half_width;
-        let crest = front + along * 0.35 + Vec3::Y * HIGH;
-        for (back, foot, tone) in [(1.0, front - along * 2.6, 0.9), (0.0, front, 1.0)] {
-            self.show(
-                Mote::plane(
-                    Shape::Wave,
-                    (foot + crest) * 0.5,
-                    across,
-                    (crest - foot) * 0.5,
-                )
-                .colour(colour * tone)
-                .cover(1.0)
-                .how([back, clock, front.z * 0.7, 0.0]),
-            );
+        let across = Vec3::Y.cross(along).normalize_or(Vec3::Z);
+        let [mut from, mut to] = [-half_width, half_width];
+        if across.z.abs() > 0.2 {
+            let [a, b] = [-WALL, WALL].map(|wall| (wall - front.z) / across.z);
+            (from, to) = (from.max(a.min(b)), to.min(a.max(b)));
         }
-    }
-
-    /// What a wave of water throws up.
-    pub fn foam(&mut self, front: Vec3, along: Vec3, half_width: f32, colour: Vec3, dt: f32) {
-        if self.unit() < dt * 30.0 {
-            let across = Vec3::Y.cross(along).normalize_or(Vec3::Z);
-            let aside = across * half_width * self.between(-0.9, 0.9);
-            let foam = colour.lerp(Vec3::ONE, 0.45);
-            let front = front.with_y(0.0);
-            self.smoke(front + aside - along * 0.7, 0.75, 1, foam, 0.55);
-            self.sparks(front + aside + Vec3::Y * 0.7, along + Vec3::Y, foam, 2, 0.6);
+        if to - from < 1.0 {
+            return;
+        }
+        let mut wave = Chip::new(Solid::Breaker, front + across * (from + to) * 0.5, 1.0);
+        wave.turn = Quat::from_rotation_arc(Vec3::X, along);
+        wave.size = Vec3::new(HIGH, HIGH, to - from);
+        wave.colour = colour;
+        self.show_chip(wave);
+        let foam = colour.lerp(Vec3::ONE, 0.55);
+        for _ in 0..2 {
+            if self.unit() > dt * 26.0 {
+                continue;
+            }
+            let foot = front + across * self.between(from * 0.92, to * 0.92);
+            let size = self.between(0.35, 0.6);
+            self.add(
+                Mote::film(Film::Splash, foot + along * 0.55, size, 0.55)
+                    .colour(foam)
+                    .going(along * 5.0, 1.2),
+            );
+            self.sparks(
+                foot + Vec3::Y * HIGH * 0.9,
+                along * 1.5 + Vec3::Y,
+                foam,
+                2,
+                0.7,
+            );
         }
     }
 
