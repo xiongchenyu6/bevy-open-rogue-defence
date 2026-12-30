@@ -376,6 +376,11 @@
         window.addEventListener(gesture, wakeSound, { capture: true, passive: true });
       }
 
+      // Before anything has been chosen, the keyboard means the one large button.
+      window.addEventListener("keydown", (event) => {
+        const free = document.activeElement === document.body && !loading.classList.contains("hidden");
+        if (free && event.key === "Enter" && !event.repeat) start.click();
+      });
       if (consumeCacheResume()) start.click();
 
       document.addEventListener("visibilitychange", () => {

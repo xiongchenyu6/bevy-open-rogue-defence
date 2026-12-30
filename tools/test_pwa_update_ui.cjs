@@ -115,7 +115,7 @@ async function main() {
     requests.length = 0;
     await page.reload();
     await page.locator('#cache-status').filter({hasText: 'Game saved'}).waitFor();
-    await page.locator('#start').click();
+    await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('#loading').classList.contains('hidden'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v1');
     assert.equal(requests.filter(r => r.path !== 'sw.js').length, 0, JSON.stringify(requests));
