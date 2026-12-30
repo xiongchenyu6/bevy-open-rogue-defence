@@ -185,8 +185,7 @@ pub const CAST: &[Look] = &[
     ),
     beast("spirit_hound", 1.45, 12.0).kin("gnawling", SPIRIT),
     person("tide_elemental", 2.3, CALM, &["hurl", "throw"], "burst"),
-    person("ancestor_colossus", 3.6, HEAVY, &["slam", "swing"], "pound")
-        .kin("stone_warden", SPIRIT),
+    person("ancestor_colossus", 3.6, HEAVY, &["slam", "swing"], "pound"),
     beast("frost_wyrm", 2.3, 6.0),
     prop("bolt_turret", 1.9, &["shoot"]),
     prop("oath_banner", 3.4, &["wave"]),
