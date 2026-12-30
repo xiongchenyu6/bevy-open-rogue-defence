@@ -838,7 +838,7 @@ impl DraftState {
 }
 
 #[derive(Resource)]
-pub struct CaptureTarget(pub Handle<Image>);
+pub struct CaptureTarget(pub bevy::camera::ImageRenderTarget);
 
 pub const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
 

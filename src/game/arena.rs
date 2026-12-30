@@ -51,6 +51,6 @@ fn setup_arena(
         IsDefaultUiCamera,
     ));
     if let Some(target) = capture_target {
-        camera.insert(RenderTarget::Image(target.0.clone().into()));
+        camera.insert(RenderTarget::Image(target.0.clone()));
     }
 }

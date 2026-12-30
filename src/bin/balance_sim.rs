@@ -136,7 +136,7 @@ fn stage(seed: u64, plays: bool, step: f64) -> App {
     .insert_resource(RunSeed(seed))
     .insert_resource(RunRng::from_seed(seed))
     // nothing of this is written into the player's own save
-    .insert_resource(CaptureTarget(default()))
+    .insert_resource(CaptureTarget(Handle::default().into()))
     .insert_resource(Pilot::new(seed, plays))
     .add_plugins((GamePlugin, pilot::plugin));
     // the same order at every run

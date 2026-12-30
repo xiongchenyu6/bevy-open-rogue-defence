@@ -280,7 +280,7 @@ fn main() {
         .add_systems(Startup, set_up)
         .add_systems(Update, perform.run_if(|clock: Res<Clock>| clock.0 > 0.0));
 
-    let picture = offscreen::picture(&mut app, size);
+    let picture = offscreen::picture(&mut app, size, 1.0);
     app.finish();
     app.cleanup();
 
@@ -315,7 +315,7 @@ fn main() {
         place.centre + place.right * view[0] + place.up * view[1] - place.look * CAMERA_DISTANCE;
     app.world_mut().spawn((
         battle_view(),
-        RenderTarget::Image(picture.clone().into()),
+        RenderTarget::Image(picture.clone()),
         Projection::from(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical {
                 viewport_height: view[2],

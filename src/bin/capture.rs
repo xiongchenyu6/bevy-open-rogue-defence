@@ -1,5 +1,6 @@
 //! Plays the real game without a window, by a script, and keeps pictures of it.
 use bevy::{
+    camera::ImageRenderTarget,
     input::{
         ButtonState,
         keyboard::{Key, KeyboardInput},
@@ -11,6 +12,7 @@ use bevy::{
     ui::{
         FocusPolicy, UiGlobalTransform, UiStack, UiSystems, clip_check_recursive, ui_focus_system,
     },
+    window::WindowResolution,
 };
 use rogue_commander::game::{
     AdventureBossState, AssetReadiness, AssetReadinessPlugin, AudioRecorder, BattleCamera, BondId,
@@ -32,6 +34,7 @@ First, in any order
   size 1280x720      seed 7      lang zh      touch (fingers instead of a mouse)
   hero storm_savant  chapter 2   auto (the game plays itself)
   menu               begins with the menus instead of the battle
+  ratio 3            pixels of the screen for one of the window: 1 with a mouse, 2 with fingers
   lessons            the player is new and gets the lessons of the first battle
 Then
   wait S             skip S (the same without drawing)
@@ -130,9 +133,11 @@ fn point(
 
 struct Show {
     app: App,
-    picture: Handle<Image>,
+    picture: ImageRenderTarget,
     output: PathBuf,
     touch: bool,
+    /// pixels of the picture for one of the window
+    ratio: f32,
     frame: u32,
     film: Option<(String, u32, u32)>,
     sound: Option<String>,
@@ -306,6 +311,7 @@ impl Show {
         {
             return Vec2::new(x, y);
         }
+        let ratio = self.ratio;
         let world = self.world();
         let mut texts = world.query::<(Entity, &Text)>();
         let labels: Vec<_> = texts
@@ -344,7 +350,7 @@ impl Show {
                     .element_product()
                     .total_cmp(&b.2.size().element_product())
             })
-            .map(|(_, _, node, place, _)| place.translation * node.inverse_scale_factor())
+            .map(|(_, _, _, place, _)| place.translation / ratio)
             .unwrap_or_else(|| panic!("no button '{what}'"))
     }
 
@@ -354,10 +360,8 @@ impl Show {
         if let Some(mut window) = world.get_mut::<Window>(window) {
             window.set_cursor_position(at);
         }
-        let scale = world
-            .get::<Window>(window)
-            .map_or(1.0, Window::scale_factor);
-        world.resource_mut::<Pointer>().at = at.map(|at| at * scale);
+        let at = at.map(|at| at * self.ratio);
+        self.world().resource_mut::<Pointer>().at = at;
     }
 
     fn finger(&mut self, at: Vec2, phase: TouchPhase) {
@@ -592,7 +596,7 @@ fn main() {
     let output = PathBuf::from(output);
     std::fs::create_dir_all(&output).expect("create the output directory");
 
-    let mut size = UVec2::new(1280, 720);
+    let (mut size, mut ratio) = (Vec2::new(1280.0, 720.0), None);
     let (mut seed, mut language, mut hero, mut chapter) = (1, GameLanguage::English, None, 0);
     let (mut auto, mut touch, mut menu, mut lessons) = (false, false, false, false);
     let mut steps = Vec::new();
@@ -605,8 +609,9 @@ fn main() {
         match word {
             "size" => {
                 let (x, y) = value.split_once('x').expect("size WIDTHxHEIGHT");
-                size = UVec2::new(x.parse().expect("width"), y.parse().expect("height"));
+                size = Vec2::new(x.parse().expect("width"), y.parse().expect("height"));
             }
+            "ratio" => ratio = Some(value.parse().expect("a ratio")),
             "seed" => seed = parse_run_seed(value).expect("a seed"),
             "lang" => language = GameLanguage::parse(value).expect("en or zh"),
             "hero" => {
@@ -622,6 +627,9 @@ fn main() {
         }
     }
 
+    let ratio = ratio.unwrap_or(if touch { 2.0 } else { 1.0 });
+    let size = (size * ratio).as_uvec2();
+
     let mut app = App::new();
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
         .insert_resource(RunSeed(seed))
@@ -633,7 +641,9 @@ fn main() {
             ControlScheme::Keyboard
         })
         .init_resource::<AudioRecorder>()
-        .add_plugins(offscreen::plugins(Some(size)))
+        .add_plugins(offscreen::plugins(Some(
+            WindowResolution::new(size.x, size.y).with_scale_factor_override(ratio),
+        )))
         .add_plugins((GamePlugin, AssetReadinessPlugin, OnboardingPlugin))
         .add_systems(
             PreUpdate,
@@ -660,7 +670,7 @@ fn main() {
         progress.unlocked = progress.unlocked.max(chapter as u8 + 1);
         world.resource_mut::<OnboardingState>().known = if lessons { 0 } else { u8::MAX };
     }
-    let picture = offscreen::picture(&mut app, size);
+    let picture = offscreen::picture(&mut app, size, ratio);
     app.insert_resource(CaptureTarget(picture.clone()));
     app.finish();
     app.cleanup();
@@ -670,6 +680,7 @@ fn main() {
         picture,
         output,
         touch,
+        ratio,
         frame: 0,
         film: None,
         sound: None,
