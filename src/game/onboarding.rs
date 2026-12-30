@@ -655,6 +655,8 @@ fn open_guide(
     let rules = rules(language);
     let page = commands
         .spawn((Name::new("Guide"), kit::veil(900)))
+        // other pages may lie under it
+        .insert(BackgroundColor(kit::NIGHT.with_alpha(1.0)))
         .with_children(|page| {
             page.spawn((
                 kit::title(

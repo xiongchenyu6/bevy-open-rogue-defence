@@ -591,7 +591,7 @@ fn show(audio: Res<AudioPreferences>, mut gauges: Query<(&Channel, &mut Gauge)>)
 }
 
 fn leaving(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
-    let (language, chinese) = (face.language, face.language.is_chinese());
+    let language = face.language;
     let title = match way {
         Way::Chapters => language.pick("Leave the expedition?", "离开远征？"),
         #[cfg(not(target_arch = "wasm32"))]
@@ -599,7 +599,7 @@ fn leaving(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
     };
     let text = match (way, face.kept) {
         #[cfg(not(target_arch = "wasm32"))]
-        (Way::Desktop, Some(wave)) if face.battle && chinese => {
+        (Way::Desktop, Some(wave)) if face.battle && language.is_chinese() => {
             format!("这场战斗已经记下。下次打开游戏，可以从第 {wave} 波开始时继续。")
         }
         #[cfg(not(target_arch = "wasm32"))]

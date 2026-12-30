@@ -69,6 +69,7 @@ const KEYS: &[(&str, KeyCode)] = &[
     ("r", KeyCode::KeyR),
     ("s", KeyCode::KeyS),
     ("t", KeyCode::KeyT),
+    ("v", KeyCode::KeyV),
     ("w", KeyCode::KeyW),
     ("space", KeyCode::Space),
     ("enter", KeyCode::Enter),
@@ -333,16 +334,18 @@ impl Show {
                     false
                 })
         };
-        // of several the smallest: a panel around a button may be one itself
+        // of several the one with just this name, else the smallest: a panel around a button may be one itself
+        let other = |name: Option<&Name>| name.is_none_or(|name| name.as_str() != what);
         buttons
             .iter_manual(world)
             .filter(|(entity, name, node, _, seen)| {
                 seen.get() && node.size().min_element() > 1.0 && named(*entity, *name)
             })
             .min_by(|a, b| {
-                a.2.size()
-                    .element_product()
-                    .total_cmp(&b.2.size().element_product())
+                let size = |node: &ComputedNode| node.size().element_product();
+                other(a.1)
+                    .cmp(&other(b.1))
+                    .then(size(a.2).total_cmp(&size(b.2)))
             })
             .map(|(_, _, node, place, _)| place.translation * node.inverse_scale_factor())
             .unwrap_or_else(|| panic!("no button '{what}'"))

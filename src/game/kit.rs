@@ -26,7 +26,7 @@ pub const SOFT: Color = Color::srgb(0.69, 0.67, 0.62);
 pub const GOLD: Color = Color::srgb(1.0, 0.84, 0.53);
 pub const RED: Color = Color::srgb(0.98, 0.43, 0.34);
 pub const GREEN: Color = Color::srgb(0.56, 0.86, 0.46);
-const NIGHT: Color = Color::srgba(0.02, 0.03, 0.05, 0.72);
+pub const NIGHT: Color = Color::srgba(0.02, 0.03, 0.05, 0.72);
 /// Fine lines between the parts of a plate.
 pub const LINE: Color = Color::srgba(0.8, 0.7, 0.5, 0.22);
 

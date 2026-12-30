@@ -137,6 +137,10 @@ const drawing = (process.env.CHROMIUM_ARGS || '--use-gl=angle --use-angle=swifts
     const filled = ([x, y, w, h], low, high) => data =>
       count(data, [x, y, w, h].map(part => part * dots), low, high).then(found => found > w * h * dots * dots * 0.4);
     const bronze = [[110, 55, 10], [215, 135, 70]];
+    // no battle waits on this phone
+    await page.evaluate(() => localStorage.removeItem('rogue_commander_run_v1'));
+    await page.reload();
+    assert.equal((await page.locator('#start').innerText()).trim(), 'Play');
     await start('3');
     await until('3-road', filled([35, 262, 155, 28], ...bronze));
     await page.touchscreen.tap(113, 276);

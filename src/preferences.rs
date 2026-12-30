@@ -62,7 +62,7 @@ pub(crate) fn load_language() -> Option<GameLanguage> {
 pub(crate) fn save_language(language: GameLanguage) -> Result<(), String> {
     use js_sys::wasm_bindgen::{JsCast, JsValue};
     let window = web_sys::window().ok_or("Browser window unavailable")?;
-    // Keep the shared URL's other parameters (especially its run seed) intact.
+    // Keep the other parameters of the address.
     if let Ok(url) = window
         .location()
         .href()
