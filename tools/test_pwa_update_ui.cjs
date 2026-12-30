@@ -146,6 +146,7 @@ async function main() {
 
     await page.evaluate(() => window.roguePrepareChapter(0));
     await page.waitForFunction(() => document.querySelector('#downloads-dialog').open && !document.querySelector('#downloads-confirm').disabled);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'downloads-confirm', 'Enter goes on, not back');
     await page.setViewportSize({width: 844, height: 390});
     await page.evaluate(() => window.rogueCommanderLanguage('zh-CN'));
     assert.equal(await page.locator('#downloads-title').innerText(), '准备远征');
