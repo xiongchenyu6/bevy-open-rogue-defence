@@ -43,8 +43,9 @@ struct Offer {
     picture: Cow<'static, str>,
     rarity: Rarity,
     title: String,
-    /// what it is, above the marks
+    /// what it is, above the marks; or what it takes the place of
     kind: String,
+    ousts: bool,
     marks: Vec<Mark>,
     text: String,
     facts: Vec<Fact>,
@@ -52,6 +53,15 @@ struct Offer {
     more: Option<(String, Color)>,
     hint: String,
     asleep: bool,
+}
+
+impl Offer {
+    /// About how many lines there are under the marks of an upright card. A Chinese character is as
+    /// wide as two letters and has three bytes: bytes measure both languages.
+    fn lines(&self) -> usize {
+        let more = self.more.as_ref().map_or(0, |(more, _)| more.len());
+        self.text.len().div_ceil(28) + more.div_ceil(30) + self.facts.len()
+    }
 }
 
 #[derive(SystemParam)]
@@ -109,6 +119,7 @@ impl Teller<'_> {
             rarity: choice.rarity(),
             title: String::new(),
             kind: String::new(),
+            ousts: false,
             marks: Vec::new(),
             text: String::new(),
             facts: Vec::new(),
@@ -163,18 +174,15 @@ impl Teller<'_> {
                 Offer {
                     picture: new.definition().id.into(),
                     title: skill_name(language, new),
-                    kind: self.pick("New skill", "新技能").into(),
+                    kind: format!(
+                        "{}{}",
+                        self.pick("Replaces ", "取代："),
+                        skill_name(language, old)
+                    ),
+                    ousts: true,
                     marks: marks(0, 1, new.definition().max_rank),
                     text: skill_details::sentence(language, new).into(),
                     facts: self.book.facts(new, 0, &without),
-                    more: Some((
-                        format!(
-                            "{}{}",
-                            self.pick("Takes the place of ", "取代："),
-                            skill_name(language, old)
-                        ),
-                        kit::RED,
-                    )),
                     hint: self.book.footnote(new, 0),
                     ..blank
                 }
@@ -323,8 +331,8 @@ fn marks(has: u8, gets: u8, of: u8) -> Vec<Mark> {
 /// How the cards of a hand lie.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Lie {
-    /// upright, the picture above, everything on it
-    Upright,
+    /// upright, the picture of this size above, everything on it
+    Upright(u16),
     /// the picture beside the title, everything on it
     Across,
     /// only picture, title and marks; for more than four cards
@@ -363,7 +371,9 @@ pub(super) fn deal(
         .collect();
     let lie = match *shape {
         _ if offers.len() > 4 => Lie::Small,
-        Shape::Wide => Lie::Upright,
+        // the pictures of a hand are equally large, and make room when one card has much to say
+        Shape::Wide if offers.iter().any(|offer| offer.lines() > 7) => Lie::Upright(82),
+        Shape::Wide => Lie::Upright(120),
         Shape::Low | Shape::Tall => Lie::Across,
     };
     // on a monitor the cards lie between the march and the deck: what he has helps to choose
@@ -428,6 +438,8 @@ pub(super) fn deal(
                     column_gap: px(shape.pick(24.0, 10.0, 10.0)),
                     row_gap: px(10),
                     margin: UiRect::vertical(px(shape.pick(18.0, 8.0, 14.0))),
+                    // the cards of a phone are parts of this width
+                    width: shape.pick(auto(), percent(98), percent(98)),
                     max_width: percent(98),
                     ..default()
                 })
@@ -535,7 +547,7 @@ fn card(
     again: bool,
 ) {
     let (width, height) = match lie {
-        Lie::Upright => (px(252), px(396)),
+        Lie::Upright(_) => (px(252), px(396)),
         Lie::Across => shape.pick(
             (px(300), px(300)),
             (percent(32.5), px(268)),
@@ -544,8 +556,8 @@ fn card(
         ),
         Lie::Small => shape.pick(
             (px(150), px(212)),
-            (px(106), px(158)),
-            (percent(47), px(116)),
+            (percent(23.5), px(92)),
+            (percent(47), px(92)),
         ),
     };
     let mut card = row.spawn((
@@ -558,9 +570,9 @@ fn card(
             height,
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            row_gap: px(if lie == Lie::Upright { 8 } else { 6 }),
+            row_gap: px(if let Lie::Upright(_) = lie { 8 } else { 6 }),
             padding: UiRect::all(px(match lie {
-                Lie::Upright => 20,
+                Lie::Upright(_) => 20,
                 Lie::Across => 15,
                 Lie::Small => 12,
             })),
@@ -577,10 +589,10 @@ fn card(
         card.insert(Arrive::after(index as f32 * 0.07));
     }
     card.with_children(|card| match lie {
-        Lie::Upright => {
+        Lie::Upright(picture) => {
             kit::tile(
                 card,
-                120.0,
+                picture.into(),
                 offer.picture.clone(),
                 (Worth(offer.rarity), Pickable::IGNORE),
             );
@@ -615,7 +627,7 @@ fn card(
                 shape == Shape::Tall,
             );
         }
-        Lie::Small if shape == Shape::Tall => {
+        Lie::Small if shape != Shape::Wide => {
             card.spawn(Node {
                 width: percent(100),
                 height: percent(100),
@@ -624,7 +636,7 @@ fn card(
             .with_children(|head| {
                 kit::tile(
                     head,
-                    56.0,
+                    50.0,
                     offer.picture.clone(),
                     (Worth(offer.rarity), Pickable::IGNORE),
                 );
@@ -632,17 +644,17 @@ fn card(
                     flex_shrink: 1.0,
                     ..kit::column(4.0)
                 })
-                .with_children(|words| name(words, offer, 16.0, Justify::Left));
+                .with_children(|words| name(words, offer, 15.0, Justify::Left));
             });
         }
         Lie::Small => {
             kit::tile(
                 card,
-                shape.pick(92.0, 60.0, 56.0),
+                92.0,
                 offer.picture.clone(),
                 (Worth(offer.rarity), Pickable::IGNORE),
             );
-            name(card, offer, shape.pick(17.0, 14.0, 16.0), Justify::Center);
+            name(card, offer, 17.0, Justify::Center);
         }
     });
     if keys {
@@ -657,13 +669,24 @@ fn name(parent: &mut ChildSpawnerCommands, offer: &Offer, size: f32, justify: Ju
     ));
     if !offer.kind.is_empty() {
         parent.spawn((
-            words(offer.kind.clone(), size * 0.68, kit::SOFT),
+            words(
+                offer.kind.clone(),
+                size * 0.68,
+                if offer.ousts { kit::RED } else { kit::SOFT },
+            ),
             TextLayout::justify(justify),
         ));
     }
     if !offer.marks.is_empty() {
         parent
-            .spawn((kit::row(4.0), Pickable::IGNORE))
+            .spawn((
+                Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    row_gap: px(3),
+                    ..kit::row(4.0)
+                },
+                Pickable::IGNORE,
+            ))
             .with_children(|row| {
                 for mark in &offer.marks {
                     let side = size * 0.42;

@@ -174,9 +174,11 @@ fn click(app: &mut App, name: &str) {
 mod screens {
     use super::*;
     use crate::game::{
-        BondCardId, BondId, ControlScheme, EncounterState, GameLanguage, GameSession, PlayerBuild,
-        RecruitmentProgress, SkillEconomy, SpawnDirector,
+        BondCardId, BondId, ControlScheme, DraftChoice, DraftKind, DraftState, EncounterId,
+        EncounterState, GameLanguage, GameSession, PlayerBuild, RecruitmentProgress, SkillEconomy,
+        SkillId, SpawnDirector, UrEvolutionPath,
         kit::{Shape, bench},
+        market::test_stock,
         progression::BondEconomy,
     };
 
@@ -252,6 +254,119 @@ mod screens {
             app.update();
             assert!(!bench::shows(&mut app, "Draft"), "{button}");
         }
+    }
+
+    /// Everything a hand can hold, as many as lie side by side, and the rank its skills have already.
+    fn hands() -> Vec<(DraftKind, u8, Vec<DraftChoice>)> {
+        let skills: Vec<_> = (0..SkillId::COUNT).map(|id| SkillId(id as u8)).collect();
+        let mut hands = Vec::new();
+        for three in skills.chunks(3) {
+            let hand = |choice: &dyn Fn(SkillId) -> DraftChoice| {
+                three.iter().map(|skill| choice(*skill)).collect::<Vec<_>>()
+            };
+            for rank in [0, 1, 4] {
+                hands.push((DraftKind::Skill, rank, hand(&DraftChoice::Skill)));
+            }
+            // the skill with the longest name goes
+            let old = SkillId(6);
+            let ousted = hand(&|new| DraftChoice::ReplaceSkill { old, new });
+            hands.push((DraftKind::Skill, 0, ousted));
+            let grown = hand(&|skill| DraftChoice::Evolution { skill, tier: 2 });
+            hands.push((DraftKind::Skill, 5, grown));
+        }
+        for skill in (26..=29).map(SkillId) {
+            let paths = UrEvolutionPath::ALL.map(|path| DraftChoice::EvolveUr { skill, path });
+            hands.push((DraftKind::Skill, 5, paths.into()));
+        }
+        for three in BondCardId::ALL.chunks(3) {
+            let hand = three.iter().map(|card| DraftChoice::Bond(*card)).collect();
+            hands.push((DraftKind::Bond, 1, hand));
+        }
+        for seven in BondId::ALL.chunks(7) {
+            let hand = seven.iter().map(|family| DraftChoice::ReplaceBond(*family));
+            hands.push((DraftKind::BondReplacement, 1, hand.collect()));
+        }
+        for three in EncounterId::ALL.chunks(3) {
+            let hand = three.iter().map(|event| DraftChoice::Encounter(*event));
+            hands.push((DraftKind::Encounter, 1, hand.collect()));
+        }
+        hands
+    }
+
+    #[test]
+    fn every_card_has_room_for_its_words() {
+        let mut app = late();
+        press(&mut app, KeyCode::KeyG);
+        let faults = everywhere(&mut app, |app, language| {
+            let mut faults = Vec::new();
+            for (kind, rank, choices) in hands() {
+                let world = app.world_mut();
+                let mut build = world.resource_mut::<PlayerBuild>();
+                build.skills.fill(0);
+                for choice in &choices {
+                    if let DraftChoice::Skill(skill) | DraftChoice::Evolution { skill, .. } = choice
+                    {
+                        build.skills[usize::from(skill.0)] = rank;
+                    }
+                }
+                let mut draft = world.resource_mut::<DraftState>();
+                draft.kind = Some(kind);
+                draft.choices = choices;
+                draft.pending_bond_replacement =
+                    (kind == DraftKind::BondReplacement).then_some(BondCardId::ALL[0]);
+                // the cards are laid out again
+                app.insert_resource(language);
+                for _ in 0..3 {
+                    app.update();
+                }
+                faults.extend(bench::faults(app));
+            }
+            faults
+        });
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    #[test]
+    fn everything_on_the_stall_has_room_for_its_words() {
+        let mut app = late();
+        press(&mut app, KeyCode::KeyB);
+        let faults = everywhere(&mut app, |app, _| {
+            let mut faults = Vec::new();
+            for turn in 0.. {
+                if !test_stock(app.world_mut(), turn) {
+                    break;
+                }
+                for _ in 0..12 {
+                    app.update();
+                }
+                faults.extend(bench::faults(app));
+            }
+            faults
+        });
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// What `look` complains about on a monitor and on the smallest phones, in both languages.
+    fn everywhere(
+        app: &mut App,
+        mut look: impl FnMut(&mut App, GameLanguage) -> Vec<String>,
+    ) -> Vec<String> {
+        let mut faults = std::collections::BTreeSet::new();
+        for (window, scheme) in [
+            (bench::WINDOWS[0], ControlScheme::Keyboard),
+            (bench::WINDOWS[3], ControlScheme::Touch),
+            (bench::WINDOWS[5], ControlScheme::Touch),
+        ] {
+            resize(app, window);
+            app.insert_resource(scheme);
+            for language in GameLanguage::ALL {
+                app.insert_resource(language);
+                bench::settle(app);
+                faults
+                    .extend((look(app, language).iter()).map(|fault| format!("{window} {fault}")));
+            }
+        }
+        faults.into_iter().collect()
     }
 
     #[test]

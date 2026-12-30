@@ -548,6 +548,17 @@ pub(crate) struct MarketState {
     notice_timer: f32,
 }
 
+/// Puts other goods on the stall: with 0, 1, 2 .. everything there is lies there once.
+#[cfg(test)]
+pub(crate) fn test_stock(world: &mut World, turn: usize) -> bool {
+    let all: Vec<_> = CONSUMABLES.into_iter().chain(ALL_EQUIPMENT).collect();
+    let mut state = world.resource_mut::<MarketState>();
+    for (place, offer) in state.offers.iter_mut().enumerate() {
+        offer.item = all[(turn * OFFER_COUNT + place) % all.len()];
+    }
+    turn * OFFER_COUNT < all.len()
+}
+
 #[cfg(test)]
 pub(crate) fn test_stock_generation(world: &World) -> u32 {
     world.resource::<MarketState>().stock_generation
