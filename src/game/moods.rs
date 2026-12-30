@@ -4,6 +4,7 @@ use super::{
     BossEnemy, ChallengeKind, EliteAffix, Enemy, GameSession, Hero, HeroVitals, TrialEnemy,
     archive::ArchiveEcho,
     bonds::DamageElement,
+    bosses::Stand,
     combat::EliteAffixKind,
     encounter_bosses::EncounterBoss,
     figures::{Animate, Figure},
@@ -250,7 +251,12 @@ fn show(
         Has<Infection>,
         Option<&EliteAffix>,
         Option<&TrialEnemy>,
-        (Has<ArchiveEcho>, Has<BossEnemy>, Has<EncounterBoss>),
+        (
+            Has<ArchiveEcho>,
+            Has<BossEnemy>,
+            Has<EncounterBoss>,
+            Option<&Stand>,
+        ),
     )>,
     heroes: Query<(&Transform, &Figure), With<Hero>>,
     mut wounds: Local<HashMap<Entity, f32>>,
@@ -258,7 +264,7 @@ fn show(
     let clock = painter.clock();
     let heals = 1.0 - (-painter.dt() * 5.0).exp();
     wounds.retain(|entity, _| foes.contains(*entity));
-    for (entity, at, figure, enemy, infected, affix, trial, (echo, boss, lord)) in &foes {
+    for (entity, at, figure, enemy, infected, affix, trial, (echo, boss, lord, stand)) in &foes {
         let plight = Plight::of(&runtime, entity, infected);
         let (at, tall) = (at.translation.with_y(0.0), figure.tall);
         let crest = crest(affix, enemy.elite, trial.map(|trial| trial.kind), echo);
@@ -279,10 +285,9 @@ fn show(
         if plight != Plight::default() {
             hang(&mut painter, plight, at, tall);
         }
-        let Some(affix) = affix else {
-            continue;
-        };
-        if affix.shield_active() {
+        if affix.is_some_and(EliteAffix::shield_active)
+            || stand.is_some_and(|stand| stand.holds(enemy))
+        {
             painter.fx.show(
                 Mote::new(Shape::Ring, at + Vec3::Y * tall * 0.52, tall * 0.62)
                     .colour(STEEL)
@@ -291,7 +296,7 @@ fn show(
                     .how([0.88, 0.0, (clock * 0.3).fract(), 1.0]),
             );
         }
-        if affix.kind() == EliteAffixKind::Commander {
+        if affix.is_some_and(|affix| affix.kind() == EliteAffixKind::Commander) {
             painter.fx.show(
                 Mote::flat(Shape::Rune, at, 1.5)
                     .colour(GOLD)

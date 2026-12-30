@@ -2,7 +2,7 @@
 //! the life of the gate over the gate.
 use super::super::{
     BossEnemy, CampaignRun, Enemy, GATE_POSITION, GATE_REBUILD_SECONDS,
-    bosses::BossRuntime,
+    bosses::{BossRuntime, PARTS, Stand},
     encounter_bosses::{ADVENTURE_BOSSES, AdventureBossState, EncounterBoss},
     localization::{boss_name, chapter_name},
     stage::gate_state,
@@ -90,6 +90,9 @@ struct BossBar;
 struct BossName;
 #[derive(Component)]
 struct BossLife;
+/// Where one part of a lord's life ends.
+#[derive(Component)]
+struct Notch;
 #[derive(Component)]
 struct GateBar;
 /// Shows the life of the gate, over the gate and beside the commander.
@@ -145,12 +148,32 @@ fn set_up(mut commands: Commands) {
         ))
         .with_children(|bar| {
             bar.spawn((BossName, kit::title("", 17.0, kit::PAPER), kit::lifted()));
-            kit::gauge(
+            let life = kit::gauge(
                 bar,
                 Vec2::new(400.0, 16.0),
                 Color::srgb(0.86, 0.30, 0.14),
                 (BossLife, Pickable::IGNORE),
             );
+            bar.commands().entity(life).with_children(|life| {
+                for part in 1..PARTS {
+                    life.spawn((
+                        Notch,
+                        Node {
+                            width: px(2),
+                            height: percent(100),
+                            ..at(
+                                percent(100.0 * f32::from(part) / f32::from(PARTS)),
+                                auto(),
+                                px(0),
+                                auto(),
+                            )
+                        },
+                        BackgroundColor(Color::srgba(0.04, 0.05, 0.08, 0.9)),
+                        ZIndex(1),
+                        Pickable::IGNORE,
+                    ));
+                }
+            });
         });
     commands
         .spawn((
@@ -191,6 +214,8 @@ fn set_up(mut commands: Commands) {
         });
 }
 
+/// Of a lord whom nothing hurts at the moment.
+const STEEL: Color = Color::srgb(0.66, 0.80, 1.0);
 const GATE_BAR: f32 = 118.0;
 const GATE_RING: f32 = 76.0;
 
@@ -204,6 +229,8 @@ struct Before {
     breaking: bool,
     dead: bool,
     last: bool,
+    /// it has been said what it means that a lord stands fast
+    held: bool,
 }
 
 fn watch(
@@ -212,11 +239,12 @@ fn watch(
     vitals: Res<HeroVitals>,
     run: Option<Res<CampaignRun>>,
     bosses: Query<&BossEnemy, Without<EncounterBoss>>,
+    lords: Query<(&BossEnemy, &Enemy, &Stand)>,
     mut before: Local<Before>,
     mut herald: ResMut<Herald>,
 ) {
     let pick = |en: &'static str, zh: &'static str| language.pick(en, zh);
-    let now = Before {
+    let mut now = Before {
         wave: session.wave,
         bosses: bosses.iter().count(),
         slain: session.bosses_defeated,
@@ -224,6 +252,7 @@ fn watch(
         breaking: gate_state(&session) == 2,
         dead: !vitals.alive,
         last: session.save_active,
+        held: before.held && !lords.is_empty(),
     };
     // a new expedition begins where the count of waves or bosses falls back
     if now.wave < before.wave || now.slain < before.slain {
@@ -259,6 +288,24 @@ fn watch(
             boss_name(*language, usize::from(boss.index)),
             pick("comes up the road", "正沿大道而来"),
             kit::RED,
+        );
+    }
+    if !now.held
+        && let Some((lord, ..)) = lords.iter().find(|(_, enemy, stand)| stand.holds(enemy))
+    {
+        now.held = true;
+        let name = boss_name(*language, usize::from(lord.index));
+        herald.say(
+            if language.is_chinese() {
+                format!("{name}岿然不动")
+            } else {
+                format!("{name} stands fast")
+            },
+            pick(
+                "Nothing hurts him for a moment: mind his blows",
+                "此刻刀枪不入，先躲开他的攻击",
+            ),
+            kit::PAPER,
         );
     }
     if now.slain > before.slain {
@@ -451,8 +498,15 @@ fn boss(
     shape: Res<Shape>,
     runtime: Res<BossRuntime>,
     camps: Option<Res<AdventureBossState>>,
-    bosses: Query<(Entity, &BossEnemy, &Enemy, Option<&EncounterBoss>)>,
+    bosses: Query<(
+        Entity,
+        &BossEnemy,
+        &Enemy,
+        Option<&Stand>,
+        Option<&EncounterBoss>,
+    )>,
     mut bars: Query<(&mut Visibility, &mut Node), With<BossBar>>,
+    mut notches: Query<&mut Visibility, (With<Notch>, Without<BossBar>)>,
     mut names: Query<(&mut Text, &mut TextColor), With<BossName>>,
     mut lives: Query<(&mut Gauge, &mut Node), (With<BossLife>, Without<BossBar>)>,
     time: Res<Time<Real>>,
@@ -465,7 +519,7 @@ fn boss(
     };
     let boss = bosses
         .iter()
-        .filter(|(_, _, enemy, _)| enemy.hp > 0.0 && !session.finished)
+        .filter(|(_, _, enemy, ..)| enemy.hp > 0.0 && !session.finished)
         // the lord of the wave goes before the leader of a camp
         .min_by_key(|(.., camp)| camp.is_some());
     if session.still() {
@@ -473,7 +527,7 @@ fn boss(
         visibility.set_if_neq(Visibility::Hidden);
         return;
     }
-    let Some((entity, boss, enemy, camp)) = boss else {
+    let Some((entity, boss, enemy, stand, camp)) = boss else {
         visibility.set_if_neq(Visibility::Hidden);
         *entered = None;
         return;
@@ -514,10 +568,23 @@ fn boss(
     {
         words.push_str(&format!("  {}", tell::minutes(camps.remaining_secs)));
     }
+    let holds = stand.is_some_and(|stand| stand.holds(enemy));
+    if holds {
+        words.push_str(language.pick(" stands fast", "岿然不动"));
+    }
     if name.0 != words {
         name.0 = words;
     }
-    colour.set_if_neq(TextColor(if runtime.is_enraged(entity) {
+    for mut notch in &mut notches {
+        notch.set_if_neq(if stand.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+    colour.set_if_neq(TextColor(if holds {
+        STEEL
+    } else if runtime.is_enraged(entity) {
         kit::RED
     } else {
         kit::PAPER

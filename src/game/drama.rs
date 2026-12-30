@@ -234,8 +234,11 @@ fn hits_land(
                 fx.flare(chest, 3.6, colour * 1.4, 0.18);
             }
         }
-        let head = event.position + Vec3::Y * tall * 1.02;
-        fx.number(event.target, head, event.amount, colour, event.critical);
+        // a shield has caught the others
+        if event.amount > 0.0 {
+            let head = event.position + Vec3::Y * tall * 1.02;
+            fx.number(event.target, head, event.amount, colour, event.critical);
+        }
     }
 }
 

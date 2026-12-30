@@ -124,7 +124,7 @@ const drawing = (process.env.CHROMIUM_ARGS || '--use-gl=angle --use-angle=swifts
     assert.match(await page.locator('#start').innerText(), /^Continue\nThe Dawn Pass · wave 1 · /);
     await start('2');
     // it stands still, and the bronze button in the middle leads back into it
-    await until('2-paused', data => count(data, [440, 160, 400, 30], [110, 55, 10], [215, 135, 70]).then(found => found > 6000));
+    await until('2-paused', data => count(data, [440, 120, 400, 160], [110, 55, 10], [215, 135, 70]).then(found => found > 9000));
     await page.keyboard.press('Escape');
     await fights('2');
     assert.equal(await page.locator('#downloads-dialog').isVisible(), false);

@@ -5,7 +5,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use super::archive::{ArchiveEcho, ArchiveOutcome, ArchiveState};
 use super::basic_attacks::{self, BasicAttackAim, PendingSwing};
 use super::bonds::{BondRuntime, DamageClass, DamageElement, DamageProfile, critical_multiplier};
-use super::bosses::BossSummon;
+use super::bosses::{BossSummon, Stand};
 use super::content::{BOSSES, ENEMIES, EnemyBehavior};
 use super::encounters::EncounterState;
 use super::figures::{Figure, cast};
@@ -860,6 +860,7 @@ fn spawn_boss(commands: &mut Commands, field: &mut Field, index: usize) -> Optio
             elite: true,
         },
         BossEnemy { index: index as u8 },
+        Stand::default(),
         EnemyArmor(0.0),
         EnemyBreachDamage(boss.damage_per_second),
     ));
@@ -1973,6 +1974,7 @@ fn projectile_hits(
             Option<&mut EliteAffix>,
             Option<&TimedSpeedEffect>,
             Option<&Assault>,
+            Option<&Stand>,
         ),
         Without<Projectile>,
     >,
@@ -2080,6 +2082,7 @@ fn projectile_hits(
                 mut affix,
                 speed_effect,
                 assault,
+                stand,
             )) = enemies.get_mut(ordered_enemy)
             else {
                 continue;
@@ -2169,7 +2172,8 @@ fn projectile_hits(
                     raw_damage
                 };
                 let hp_before = enemy.hp;
-                let resolution = apply_enemy_damage(&mut enemy, affix.as_deref_mut(), damage);
+                let through = stand.map_or(damage, |stand| stand.lets_through(&enemy, damage));
+                let resolution = apply_enemy_damage(&mut enemy, affix.as_deref_mut(), through);
                 ledger.record(profile, resolution.hp_damage + resolution.absorbed, damage);
                 // Opt-in resolver observation only. The one critical RNG draw
                 // above stays in its original position; trace arguments allocate
