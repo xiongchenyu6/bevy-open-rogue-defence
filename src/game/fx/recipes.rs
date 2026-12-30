@@ -35,11 +35,15 @@ pub enum Pool {
     Poison,
 }
 
-pub const DUST: Vec3 = Vec3::new(0.62, 0.50, 0.38);
+pub const DUST: Vec3 = Vec3::new(0.52, 0.40, 0.27);
 const STONE: Vec3 = Vec3::new(0.42, 0.36, 0.30);
 const GOLD: Vec3 = Vec3::new(1.0, 0.62, 0.10);
 const WATER: Vec3 = Vec3::new(0.16, 0.62, 0.72);
-const RIME: Vec3 = Vec3::new(0.80, 0.90, 1.0);
+const SNOW: Vec3 = Vec3::new(0.70, 0.82, 0.96);
+pub const ICE: Vec3 = Vec3::new(0.36, 0.72, 1.0);
+const AMETHYST: Vec3 = Vec3::new(0.66, 0.22, 0.95);
+/// How far from its middle the road is free of walls.
+const FREE: f32 = 4.6;
 
 impl Fx {
     /// A blow lands: `push` is where it drives the body, `power` 0.5 for a scratch, 1 for a blow,
@@ -128,18 +132,18 @@ impl Fx {
         }
     }
 
-    /// A ring runs over the ground.
+    /// A thin stroke of light runs outwards over the ground and tears.
     pub fn shock(&mut self, at: Vec3, radius: f32, colour: Vec3) {
         let seed = self.unit();
         self.add(
             Mote::flat(Shape::Ring, at, radius * 0.35)
                 .colour(colour)
-                .cover(0.6)
-                .how([0.45, 0.1, seed, 1.0])
-                .change([0.45, 0.75, 0.0, 0.0])
-                .life(0.34)
+                .cover(0.5)
+                .how([0.72, 0.2, seed, 1.0])
+                .change([0.20, 0.75, 0.0, 0.0])
+                .life(0.30)
                 .grow(1.0 / 0.35)
-                .fade(0.0, 0.45),
+                .fade(0.0, 0.4),
         );
     }
 
@@ -187,13 +191,55 @@ impl Fx {
             let going = self.around(push + Vec3::Y * 0.6, 0.8) * self.between(2.5, 6.0);
             let mut chip = Chip::new(Solid::Shard, at, size * self.between(0.6, 1.2));
             chip.turn = Quat::from_rotation_arc(Vec3::Z, going.normalize_or(Vec3::Z));
-            chip.colour = Vec3::new(0.62, 0.86, 1.0);
-            chip.glow = 0.35;
+            chip.colour = ICE;
+            chip.glow = 0.15;
             chip.going = going;
             chip.spin = self.anywhere() * 12.0;
             chip.life = self.between(0.4, 0.75);
             self.drop(chip);
         }
+    }
+
+    /// Ice or a crystal shoots up out of the road, stands for a moment and shrinks away.
+    pub fn spike(&mut self, at: Vec3, lean: Vec3, tall: f32, wait: f32, colour: Vec3) {
+        if at.z.abs() > FREE {
+            return;
+        }
+        let up = Vec3::Y + lean * self.between(0.1, 0.55);
+        let mut ice = Chip::new(Solid::Shard, at.with_y(tall * 0.3), 1.0).flying(up);
+        ice.size = Vec3::new(0.62, 0.62, 1.0) * tall;
+        ice.colour = colour;
+        ice.glow = 0.12;
+        ice.wait = wait;
+        ice.rises = 0.09;
+        ice.life = self.between(0.8, 1.3);
+        self.drop(ice);
+    }
+
+    /// The ground is covered with ice, which melts from its rim.
+    pub fn freeze(&mut self, at: Vec3, radius: f32, life: f32) {
+        self.add(
+            Mote::flat(Shape::Frozen, at.with_y(0.0), radius)
+                .colour(ICE)
+                .cover(1.0)
+                .how([1.05, 0.0, 0.0, 0.0])
+                .change([-0.45, 0.0, 0.0, 0.0])
+                .life(life)
+                .fade(0.03, 0.45),
+        );
+    }
+
+    /// The ground is black, and its cracks glow until it has cooled.
+    pub fn burn(&mut self, at: Vec3, radius: f32, colour: Vec3, life: f32) {
+        self.add(
+            Mote::flat(Shape::Burnt, at.with_y(0.0), radius)
+                .colour(colour)
+                .cover(1.0)
+                .how([1.0, 0.0, 0.0, 0.0])
+                .change([-1.4, 0.0, 0.0, 0.0])
+                .life(life)
+                .fade(0.02, 0.5),
+        );
     }
 
     /// Water jumps up: a crown and drops.
@@ -263,12 +309,11 @@ impl Fx {
         }
     }
 
-    /// Everything within `radius` is hit: a flash, a ring on the ground, what the element leaves.
+    /// Everything within `radius` is hit: a flash, and what the element drives over the ground.
     pub fn blast(&mut self, at: Vec3, radius: f32, element: DamageElement) {
         let colour = colour_of(element);
         let ground = at.with_y(0.0);
         self.sound(Cue::blast(element), ground);
-        self.shock(ground, radius, colour);
         self.flash(ground + Vec3::Y * 0.6, Vec3::Y, radius * 0.7, colour, 0.3);
         self.sparks(
             ground + Vec3::Y * 0.5,
@@ -284,6 +329,9 @@ impl Fx {
                 if element == DamageElement::Physical {
                     self.rubble(ground, Vec3::Y, 7, 0.24, STONE);
                 } else if self.catches_fire(ground) {
+                    if element == DamageElement::Flame {
+                        self.burn(ground, radius, colour, 1.3);
+                    }
                     // the ball of fire goes out before it is a ball of soot
                     self.add(
                         Mote::film(Film::Burst, ground, radius * 0.42, 0.42)
@@ -299,35 +347,73 @@ impl Fx {
                 for i in 0..10 {
                     let turn = i as f32 / 10.0 * TAU + start;
                     let out = Vec3::new(turn.cos(), 0.0, turn.sin());
-                    self.shards(ground + out * radius * 0.6 + Vec3::Y * 0.2, out, 1, 0.4);
+                    let far = radius * self.between(0.35, 0.95);
+                    let tall = self.between(0.45, 0.75) * radius.sqrt();
+                    self.spike(ground + out * far, out, tall, far * 0.03, ICE);
+                    self.shards(ground + out * far + Vec3::Y * 0.2, out, 1, 0.3);
                 }
-                self.ring_of_dust(ground, radius * 1.15, RIME);
+                self.freeze(ground, radius, 1.4);
+                self.ring_of_dust(ground, radius * 1.15, SNOW);
             }
             DamageElement::Tide => {
                 self.splash(ground, radius * 0.85, WATER);
-                self.ring_of_dust(ground, radius * 1.1, WATER);
+                self.swell(ground, radius * 1.1, WATER);
             }
             DamageElement::Storm => {
+                self.shock(ground, radius, colour);
                 for i in 0..6 {
                     let turn = i as f32 / 6.0 * TAU + start;
                     let out = Vec3::new(turn.cos(), 0.12, turn.sin()) * radius;
                     self.bolt(ground + Vec3::Y * 0.3, ground + out, 0.12, colour, 0.2);
                 }
             }
-            DamageElement::Arcane => self.sign(ground, radius, colour, 0.5),
+            DamageElement::Arcane => {
+                self.sign(ground, radius, colour, 0.5);
+                for i in 0..7 {
+                    let turn = i as f32 / 7.0 * TAU + start;
+                    let out = Vec3::new(turn.cos(), 0.0, turn.sin());
+                    let far = radius * self.between(0.12, 0.5);
+                    let tall = self.between(0.45, 0.8) * radius.sqrt();
+                    self.spike(ground + out * far, out * 1.6, tall, far * 0.04, AMETHYST);
+                }
+            }
         }
     }
 
-    /// Dust, snow or spray runs outwards over the ground until `radius`.
+    /// Dust or snow is driven outwards over the ground until `radius`.
     pub fn ring_of_dust(&mut self, at: Vec3, radius: f32, colour: Vec3) {
-        let mirror = if self.unit() < 0.5 { -1.0 } else { 1.0 };
-        self.add(
-            Mote::film(Film::Slam, at, radius * 0.42, 0.6)
-                .stretched(mirror, 1.0)
-                .colour(colour)
-                .alpha(0.34)
-                .fade(0.0, 0.6),
-        );
+        const DRAG: f32 = 4.5;
+        let count = (7.0 + radius * 2.4).min(26.0) as usize;
+        let start = self.unit() * TAU;
+        for i in 0..count {
+            let turn = start + (i as f32 + self.between(-0.35, 0.35)) / count as f32 * TAU;
+            let out = Vec3::new(turn.cos(), 0.0, turn.sin());
+            let life = self.between(0.45, 0.85);
+            let from = radius * self.between(0.10, 0.45);
+            let way = radius * self.between(0.70, 1.0) - from;
+            let speed = way * DRAG / (1.0 - (-DRAG * life).exp());
+            let size = (0.50 + 0.18 * radius) * self.between(0.55, 1.2);
+            let mirror = if self.unit() < 0.5 { -1.0 } else { 1.0 };
+            self.add(
+                Mote::film(Film::Puff, at.with_y(0.0) + out * from, size, life)
+                    .stretched(mirror, 1.0)
+                    .colour(colour)
+                    .alpha(0.65)
+                    .going(out * speed, DRAG)
+                    .fade(0.0, 0.35),
+            );
+        }
+    }
+
+    /// A low wave of water runs outwards over the ground.
+    pub fn swell(&mut self, at: Vec3, radius: f32, colour: Vec3) {
+        let life = 0.30 + 0.07 * radius;
+        let mut wave = Chip::new(Solid::Swell, at.with_y(0.0), 1.0).flying(Vec3::Z);
+        wave.size = Vec3::new(0.14 + 0.06 * radius, 0.24 + 0.09 * radius, radius * 0.25);
+        wave.grows = Vec3::Z * radius * 0.75 / life;
+        wave.colour = colour;
+        wave.life = life;
+        self.drop(wave);
     }
 
     /// A circle of signs writes itself on the ground.
@@ -524,23 +610,48 @@ impl Fx {
     /// Where it hurts to stand, for as long as it does; `left` fades it out in the end.
     pub fn pool(&mut self, at: Vec3, radius: f32, pool: Pool, colour: Vec3, left: f32, dt: f32) {
         let at = at.with_y(0.0);
+        let ground = match pool {
+            Pool::Fire => Some(Shape::Burnt),
+            Pool::Poison => Some(Shape::Slime),
+            Pool::Whirl => None,
+        };
+        if let Some(shape) = ground {
+            self.show(
+                Mote::flat(shape, at, radius * 1.08)
+                    .colour(colour)
+                    .cover(1.0)
+                    .alpha(left)
+                    .how([1.0, 0.0, 0.0, 0.0]),
+            );
+        }
+        // the rim of every danger, over a ground that shows what it is
         self.show(
             Mote::flat(Shape::Danger, at, radius)
                 .colour(Vec3::ONE)
                 .cover(1.0)
-                .alpha(0.6 * left)
-                .how([1.0, 0.0, 0.0, 0.0]),
+                .alpha(0.5 * left),
         );
-        if self.unit() > dt * radius * 7.0 {
+        if pool == Pool::Whirl {
+            let mut rim = Chip::new(Solid::Swell, at, 1.0).flying(Vec3::Z);
+            rim.size = Vec3::new(0.24, 0.42 * left, radius * 0.86);
+            rim.colour = colour;
+            self.show_chip(rim);
+        }
+        if self.unit() > dt * radius * 11.0 {
             return;
         }
         let turn = self.unit() * TAU;
         let out = Vec3::new(turn.cos(), 0.0, turn.sin());
-        let spot = at + out * radius * self.unit().sqrt() * 0.92;
+        let far = self.unit().sqrt() * 0.92;
+        let spot = at + out * radius * far;
         match pool {
-            Pool::Fire => self.flame(spot, 0.9, colour, 0.7),
+            // it burns highest in the middle
+            Pool::Fire => {
+                let size = self.between(0.8, 1.2) * (1.55 - 0.75 * far);
+                self.flame(spot, size, colour, 0.7);
+            }
             Pool::Whirl => {
-                // the water turns around the middle
+                // the water turns around the middle, within the rim that is always there
                 let round = Vec3::Y.cross(out);
                 let mirror = if self.unit() < 0.5 { -1.0 } else { 1.0 };
                 self.add(

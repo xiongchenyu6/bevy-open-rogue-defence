@@ -89,7 +89,7 @@ impl Plight {
                 let mut spike = Chip::new(Solid::Shard, foot, 1.0).flying(Vec3::Y + out * 0.45);
                 spike.size = Vec3::new(0.34 * tall, 0.34 * tall, long);
                 spike.colour = DEEP_ICE;
-                spike.glow = 0.2;
+                spike.glow = 0.1;
                 painter.fx.show_chip(spike);
             }
         }
@@ -101,7 +101,7 @@ impl Plight {
             let aside = painter.fx.anywhere() * 0.16 * tall;
             // before the body, not in it
             let near = LOOK * -0.3 * tall;
-            let size = 0.30 * tall;
+            let size = 0.24 * tall;
             painter.fx.flame(at + up + aside + near, size, FLAME, 0.42);
         }
         if self.infected && painter.now_and_then(5.0) {

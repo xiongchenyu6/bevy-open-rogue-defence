@@ -209,15 +209,22 @@ fn perform(
         fx.surge(front, Vec3::X, 7.5, sea, STEP);
         for (i, (pool, element)) in [
             (Pool::Fire, DamageElement::Flame),
-            (Pool::Poison, DamageElement::Tide),
             (Pool::Whirl, DamageElement::Tide),
         ]
         .into_iter()
         .enumerate()
         {
-            let at = Vec3::new(i as f32 * 5.0, 0.0, -2.6);
+            let at = Vec3::new(1.0 + i as f32 * 6.0, 0.0, -2.6);
             fx.pool(at, 1.7, pool, fx::colour_of(element), 1.0, STEP);
         }
+        fx.pool(
+            Vec3::new(4.0, 0.0, 3.0),
+            1.7,
+            Pool::Poison,
+            Vec3::new(0.30, 0.95, 0.06),
+            1.0,
+            STEP,
+        );
     }
     if kind == "warn" {
         let filled = (now % 1.4) / 1.2;

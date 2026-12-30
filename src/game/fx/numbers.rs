@@ -141,7 +141,7 @@ mod tests {
         let alpha = |x, y| sheet.get_color_at(x, y).unwrap().alpha();
         for figure in 0..10 {
             let ink = (0..64 * 64)
-                .filter(|i| alpha(1024 + figure * 64 + i % 64, 3072 + i / 64) > 0.5)
+                .filter(|i| alpha(1024 + figure * 64 + i % 64, 2048 + i / 64) > 0.5)
                 .count();
             assert!(ink > 300, "{figure} has {ink} points");
         }

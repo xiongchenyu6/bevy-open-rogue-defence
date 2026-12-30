@@ -35,7 +35,7 @@ fn burn(time: Res<Time>, session: Res<GameSession>, mut stage: ResMut<Stage>, mu
         if fx.unit() < dt * TONGUES {
             // the light of a fire is painted a little above its middle
             let at = lamp.at - Vec3::Y * 0.32;
-            let size = fx.between(0.55, 0.75);
+            let size = fx.between(0.42, 0.58);
             let life = fx.between(0.45, 0.7);
             fx.flame(at, size, FIRE, life);
         }
@@ -54,7 +54,7 @@ fn burn(time: Res<Time>, session: Res<GameSession>, mut stage: ResMut<Stage>, mu
     let high = 1.0 + 1.6 * sound;
     if fx.unit() < dt * 6.0 {
         let aside = Vec3::new(fx.between(-0.32, 0.32), 0.0, fx.between(-0.32, 0.32));
-        let size = high * fx.between(0.8, 1.1);
+        let size = high * fx.between(0.6, 0.85);
         let life = fx.between(0.5, 0.8);
         fx.flame(BEACON + aside, size, SIGNAL, life);
     }

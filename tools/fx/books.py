@@ -2,9 +2,9 @@
 
 python tools/fx/books.py <sheet.webp> [preview.jpg] [clip ...]     named clips are drawn again on the sheet that is there
 
-Clouds are heaps of balls that melt into each other, with lumps on them, seen from the game's camera
-and lit by its sun: round, clear shapes, as a painter would lay them down. Red: sunlight, green:
-skylight, blue: heat, alpha: cover; the first three as square roots. The places of the clips are those
+Balls of fire are heaps of balls that melt into each other, with lumps on them, seen from the game's camera
+and lit by its sun; dust, water and flames are laid down stroke by stroke. Red: sunlight, green:
+skylight, blue: heat, or foam on water, alpha: cover; the first three as square roots. The places of the clips are those
 of `BOOKS` in assets/shaders/fx.wgsl.
 """
 import sys
@@ -27,11 +27,10 @@ G = 9.8
 # clip: x, y on the sheet, frames, pixels, metres across, height of its middle
 CLIPS = {
     "burst": (0, 0, 32, 256, 3.0, 0.75),
-    "slam": (0, 1024, 32, 256, 5.0, 0.25),
-    "splash": (0, 2048, 16, 256, 2.6, 0.55),
-    "puff": (0, 2560, 32, 128, 1.7, 0.40),
-    "fire": (1024, 2560, 32, 128, 1.2, 0.50),
-    "wisp": (0, 3072, 32, 128, 1.8, 0.80),
+    "splash": (0, 1024, 16, 256, 2.6, 0.62),
+    "puff": (0, 1536, 32, 128, 1.7, 0.40),
+    "fire": (1024, 1536, 32, 128, 1.6, 0.62),
+    "wisp": (0, 2048, 32, 128, 1.8, 0.80),
 }
 
 
@@ -67,10 +66,10 @@ def dome(n, seed, low=0.0):
 class Heap:
     """Balls at one moment, and what their surface is like."""
 
-    def __init__(self, at, size, melt=0.05, bumpy=0.10, scale=4.0, stretch=1.0, drift=(0, 0, 0), gone=0.0, hot=0.0, thick=0.0, sheet=None):
+    def __init__(self, at, size, melt=0.05, bumpy=0.10, scale=4.0, stretch=1.0, drift=(0, 0, 0), gone=0.0, glow=None, thick=0.0):
         keep = size > 0.004
         self.at, self.size = at[keep].astype(np.float32), size[keep].astype(np.float32)
-        self.melt, self.bumpy, self.scale, self.stretch, self.drift, self.gone, self.hot, self.thick, self.sheet = melt, bumpy, scale, stretch, np.array(drift, np.float32), gone, hot, thick, sheet
+        self.melt, self.bumpy, self.scale, self.stretch, self.drift, self.gone, self.glow, self.thick = melt, bumpy, scale, stretch, np.array(drift, np.float32), gone, glow, thick
 
     def bump(self, p):
         """Round lumps with sharp folds between them, like cauliflower; 0 in the folds."""
@@ -86,8 +85,6 @@ class Heap:
         near = np.stack([np.linalg.norm(p - c, axis=-1) - r for c, r in zip(self.at, self.size)], -1)
         low = near.min(-1)
         d = low - self.melt * np.log(np.exp(-(near - low[..., None]) / self.melt).sum(-1))
-        if self.sheet is not None:
-            d = np.minimum(d, self.sheet(p))
         if fine:
             d = d - self.bumpy * (self.bump(p) - 0.35)
             if self.gone:
@@ -105,59 +102,16 @@ def burst(t):
     at = way * (reach * open_)[:, None] + [0, 0.30, 0]
     at[:, 1] += 0.60 * t**1.6
     size = rng.uniform(0.15, 0.34, n) * (0.40 + 0.85 * (1 - np.exp(-9 * t))) * (1 - 0.45 * ease(0.45, 1.0, t))
-    return Heap(at, size, 0.045, 0.16 + 0.10 * open_, 3.4, 0.45 + 0.75 * open_, gone=0.62 * ease(0.30, 1.0, t) ** 1.3, hot=1 - ease(0.06, 0.70, t))
+    young = 1 - ease(0.10, 0.78, t)
 
+    def heat(p, bump, clear):
+        """Pale on the lumps in the middle of the ball, orange between them and red at its rim; when it goes out the folds still glow."""
+        rim = np.hypot(p @ RIGHT, (p - [0, 0.30 + 0.60 * t**1.6, 0]) @ UP) / (0.30 + 0.78 * open_)
+        fold = 1 - ease(0.10, 0.62, bump + 0.25 * noise(p, 2.0))
+        lump = ease(0.18, 0.72, bump + 0.35 * noise(p + 2, 1.6))
+        return young**0.7 * (1.12 - 0.72 * np.clip(rim, 0, 1.2) ** 2) * (0.40 + 0.60 * clear) * (0.40 + 0.62 * lump) + 0.45 * fold * young**0.35 * ease(0.25, 0.55, t)
 
-def slam(t):
-    rng = np.random.default_rng(4)
-    n = 90
-    a = np.arange(n) / n * 2 * np.pi * 2 + rng.uniform(-0.12, 0.12, n)
-    late = (np.arange(n) >= n // 2) * 1.0
-    r = 0.40 + (rng.uniform(1.45, 1.90, n) - 0.85 * late) * (1 - np.exp(-5.2 * t))
-    size = rng.uniform(0.11, 0.27, n) * (0.5 + 0.9 * (1 - np.exp(-7 * t))) * (1 - 0.40 * ease(0.4, 1.0, t))
-    at = np.stack([np.cos(a) * r, size * 0.30 + 0.35 * t * rng.uniform(0.2, 1.0, n), np.sin(a) * r], -1)
-    return Heap(at, size, 0.05, 0.17, 2.9, 0.65 + 0.8 * (1 - np.exp(-5 * t)), gone=0.40 * ease(0.30, 1.0, t) ** 1.2)
-
-
-def puff(t):
-    n = 20
-    way, rng = dome(n, 9, -0.05)
-    way[:, 1] *= 0.55
-    at = way * (rng.uniform(0.12, 0.56, n) * (1 - np.exp(-5.5 * t)))[:, None] + [0, 0.10, 0]
-    at[:, 1] += 0.30 * t**1.4
-    size = rng.uniform(0.08, 0.20, n) * (0.4 + 0.9 * (1 - np.exp(-9 * t))) * (1 - 0.40 * ease(0.45, 1.0, t))
-    return Heap(at, size, 0.03, 0.10, 5.4, 0.6 + 0.7 * (1 - np.exp(-5 * t)), gone=0.20 * ease(0.35, 1.0, t) ** 1.2)
-
-
-def splash(t):
-    s = 0.02 + 0.62 * t
-    n = 64
-    rng = np.random.default_rng(3)
-    turn = rng.uniform(0, 2 * np.pi, n)
-    out, up = rng.uniform(0.7, 1.9, n), rng.uniform(1.6, 3.7, n)
-    drop = rng.uniform(0.022, 0.070, n) * (1 - 0.6 * ease(0.5, 1.0, t))
-    at, size = [], []
-    for k in range(5):
-        # a strand: its tail left the water later
-        u = np.maximum(s - k * 0.012, 0)
-        y = up * u - G / 2 * u * u
-        at.append(np.stack([np.cos(turn) * (0.24 + out * u), y, np.sin(turn) * (0.24 + out * u)], -1))
-        size.append(drop * (1.0 - 0.17 * k) * (y > -0.02) * (u > 0))
-    u = max(s - 0.17, 0)
-    y = 2.6 * u - G / 2 * u * u
-    for k in range(6):
-        at.append(np.array([[0, max(y - k * 0.10, 0), 0]]))
-        size.append(np.array([(0.085 - 0.004 * k) * (y - k * 0.10 > 0)]))
-    high = max(2.35 * s - G / 2 * s * s, 0) * (1 - ease(0.55, 0.85, t))
-
-    def crown(p):
-        r = np.hypot(p[..., 0], p[..., 2])
-        a = np.arctan2(p[..., 2], p[..., 0])
-        top = high * (0.72 + 0.20 * np.sin(a * 9 + 1) + 0.12 * np.sin(a * 17))
-        wall = np.abs(r - (0.24 + 1.05 * s + 0.35 * p[..., 1])) - 0.028 * (1 - 0.6 * ease(0.2, 0.7, t))
-        return np.maximum(wall * 0.8, np.maximum(p[..., 1] - top, -p[..., 1])) if high > 0.03 else np.full(r.shape, 9.0, np.float32)
-
-    return Heap(np.concatenate(at), np.concatenate(size), 0.02, 0.05, 5.0, gone=0.10 * ease(0.15, 0.8, t), sheet=crown)
+    return Heap(at, size, 0.045, 0.16 + 0.10 * open_, 3.4, 0.45 + 0.75 * open_, gone=0.62 * ease(0.30, 1.0, t) ** 1.3, glow=heat)
 
 
 def wisp(t):
@@ -176,18 +130,140 @@ def wisp(t):
     return Heap(np.array(at), np.array(size), 0.03, 0.12, 5.0, drift=(0, -t * 1.5, 0), thick=7.0)
 
 
+def crown(frames, pixels, across, middle):
+    """A splash, laid down stroke by stroke from the back to the front: tongues of water that bend outwards, break into
+    drops and fall, pale where they are thin and white along their edges, and foam that runs ahead of them on the ground."""
+    n = pixels * 2
+    rng = np.random.default_rng(3)
+    c = ((np.arange(n) + 0.5) / n * 2 - 1).astype(np.float32) * across / 2
+    high, side = np.meshgrid(-c, c, indexing="ij")
+    ground = side[..., None] * RIGHT + high[..., None] * UP + np.array([0, middle, 0], np.float32)
+    ground = ground - LOOK * (ground[..., 1] / LOOK[1])[..., None]
+    far = np.hypot(ground[..., 0], ground[..., 2])
+    # where to, how fast up and outwards, how broad, where on its way it begins
+    strokes = []
+    for count, up, out, broad, tail in ((17, (3.3, 5.3), (0.7, 1.7), (0.10, 0.17), 0.0), (9, (4.4, 5.9), (0.0, 0.5), (0.10, 0.15), 0.0), (13, (1.6, 2.7), (1.5, 2.6), (0.06, 0.10), 0.0), (54, (2.4, 6.0), (0.5, 2.6), (0.016, 0.040), 0.97)):
+        for i in range(count):
+            strokes.append(((i + rng.uniform(-0.35, 0.35)) / count * 2 * np.pi, rng.uniform(*up), rng.uniform(*out), rng.uniform(*broad), tail, rng.uniform(0, 30)))
+    strokes.sort(key=lambda k: -(np.cos(k[0]) * LOOK[0] + np.sin(k[0]) * LOOK[2]))
+    films = []
+    for i in range(frames):
+        t = (i + 0.6) / frames
+        s = 0.03 + 0.55 * t
+        fall = 8.4 * s * s
+        px = np.zeros((n, n, 4), np.float32)
+
+        def lay(red, green, blue, cover):
+            px[:] = px * (1 - cover[..., None]) + np.stack([red * cover, green * cover, blue * cover, cover], -1)
+
+        front, late = 0.20 + 1.35 * s, ease(0.25, 1.0, t)
+        torn = noise(ground, 3.0) * 0.6 + noise(ground + 4, 8.0) * 0.4
+        inside = ease(front, front - 0.12, far + torn * 0.16) * (1 - ease(0.35, 0.85, t + torn * 0.35))
+        lay(0.22 + 0.3 * ease(-0.1, 0.3, torn), 0.45, 0.45 * ease(0.16, 0.26, np.abs(noise(ground + 8, 5.0))), inside * 0.8)
+        gaps = ease(-0.30, 0.30, noise(ground / np.maximum(far, 0.05)[..., None], 1.6))
+        rim = 1 - np.abs(far + torn * 0.14 - front) / (0.05 + 0.10 * (1 - gaps))
+        # foam is a net of bubbles
+        lace = np.abs(noise(ground + 6, 6.0)) * 0.55 + np.abs(noise(ground + 2, 12.0)) * 0.45
+        lay(0.45 + torn * 0.5, 0.62 + torn * 0.3, 0.8, ease(0.0, 0.25, rim - late * (0.05 + 1.2 * gaps) - ease(0.05, 0.9, t) * 2.6 * lace) * (1 - ease(0.7, 1.0, t)))
+        w = np.linspace(0, 1, 30)
+        for turn, up, out, broad, tail, own in strokes:
+            at = tail + (1 - tail) * w
+            fast = 0.10 + 0.90 * at
+            reach = 0.20 + 0.35 * s + 1.35 * out * fast**2 * s
+            y = up * fast * s - fall
+            wide = broad * np.minimum(s / 0.10, 1) * (1 - 0.35 * t)
+            if tail == 0:
+                # broad at its foot and round at its end, and in the air it falls apart into drops
+                whole = (1 - at) ** 0.42 * (0.72 + 0.5 * at) + 0.10
+                drop = np.sqrt(np.clip(np.sin(np.pi * (at * 4.3 + own)) ** 2 - 0.30, 0, 1))
+                wide = wide * (whole + (drop * (0.55 + 0.7 * at) - whole) * late) * (1 - ease(0.72, 1.02, t))
+            else:
+                wide = wide * (0.25 + 0.75 * w)
+            x = np.cos(turn) * reach * RIGHT[0] + np.sin(turn) * reach * RIGHT[2] + y * RIGHT[1]
+            v = np.cos(turn) * reach * UP[0] + np.sin(turn) * reach * UP[2] + (y - middle) * UP[1]
+            on = (y > -0.03) & (wide > 0.004)
+            if on.sum() < 2:
+                continue
+            m = float(wide.max()) + 0.02
+            box = (side > x[on].min() - m) & (side < x[on].max() + m) & (high > v[on].min() - m) & (high < v[on].max() + m)
+            rows, cols = np.where(box.any(1))[0], np.where(box.any(0))[0]
+            if len(rows) == 0 or len(cols) == 0:
+                continue
+            cut = np.s_[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1]
+            sx, sy = side[cut], high[cut]
+            deep, place, across_ = np.full(sx.shape, -9.0), np.zeros(sx.shape), np.zeros(sx.shape)
+            for k in range(len(w) - 1):
+                if not (on[k] and on[k + 1]):
+                    continue
+                dx, dy = x[k + 1] - x[k], v[k + 1] - v[k]
+                long = max(dx * dx + dy * dy, 1e-8)
+                f = np.clip(((sx - x[k]) * dx + (sy - v[k]) * dy) / long, 0, 1)
+                ox, oy = sx - x[k] - f * dx, sy - v[k] - f * dy
+                thick = np.maximum(wide[k] + f * (wide[k + 1] - wide[k]), 0.004)
+                d = np.hypot(ox, oy)
+                more = (thick - d) > deep
+                deep = np.where(more, thick - d, deep)
+                place = np.where(more, at[k] + f * (at[k + 1] - at[k]), place)
+                across_ = np.where(more, d / thick * np.sign(ox * dy - oy * dx), across_)
+            cover = np.clip(deep / (across / n) + 0.5, 0, 1)
+            streak = noise(np.stack([across_ * 0.5 + own, place * 0.8, np.full_like(place, own)], -1), 2.6)
+            edge = ease(0.62, 0.92, np.abs(across_))
+            foam = np.clip(edge * (0.15 + 0.75 * place) + ease(0.80, 1.05, place) * 0.8 + ease(0.18, 0.36, streak) * 0.6, 0, 1)
+            light = 0.10 + 0.42 * place + 0.20 * (1 - across_**2)
+            full = [np.zeros((n, n), np.float32) for _ in range(4)]
+            for whole, part in zip(full, (light, 0.35 + 0.55 * place, foam, cover)):
+                whole[cut] = part
+            lay(*full)
+        films.append(px.reshape(pixels, 2, pixels, 2, 4).mean((1, 3)))
+    return films
+
+
+def cloud(frames, pixels, across, middle):
+    """Dust: round lobes one before the other, each light above and in shade below, that swell and drift apart
+    until they are eaten away from within and only wisps are left."""
+    n = pixels * 2
+    rng = np.random.default_rng(14)
+    c = ((np.arange(n) + 0.5) / n * 2 - 1).astype(np.float32) * across / 2
+    high, side = np.meshgrid(-c + middle, c, indexing="ij")
+    # where to, how big, when
+    lobes = [(np.cos(a) * far, 0.10 + 0.42 * rise, big, own) for a, far, rise, big, own in zip(np.arange(17) * 2.39996, rng.uniform(0.10, 0.52, 17), rng.uniform(0, 1, 17) ** 1.5, rng.uniform(0.13, 0.25, 17), rng.uniform(0, 30, 17))]
+    lobes.sort(key=lambda k: -k[1])
+    films = []
+    for i in range(frames):
+        t = ((i + 0.6) / frames) ** 1.25
+        open_, gone = 1 - np.exp(-5.0 * t), ease(0.30, 1.15, t)
+        px = np.zeros((n, n, 4), np.float32)
+        for x, y, big, own in lobes:
+            size = big * (0.45 + 0.75 * open_)
+            dx, dy = side - x * open_, high - (y * (0.35 + 0.65 * open_) + 0.16 * t)
+            p = np.stack([dx + own, dy - 0.25 * t, np.full_like(dx, own + 0.35 * t)], -1)
+            curl = noise(p, 3.4) * 0.45 + noise(p + 6, 7.5) * 0.45 + noise(p + 3, 16.0) * 0.30
+            deep = 1 - np.hypot(dx, dy * 1.12) / size + curl * 0.95
+            worn = noise(p + 11, 4.2) * 0.6 + noise(p + 2, 10.0) * 0.4
+            cover = ease(0.02, 0.16, deep) * ease(gone * 1.7 - 0.62, gone * 1.7 - 0.44, 0.9 * worn + 0.45 * np.clip(deep, 0, 1) + 0.25)
+            # three tones with an edge between them, as a brush leaves them
+            lit = (dy * 0.80 + dx * 0.45) / size + curl * 1.1
+            sun = 0.10 + 0.40 * ease(-0.22, 0.02, lit) + 0.50 * ease(0.34, 0.60, lit)
+            sky = 0.40 + 0.50 * ease(-0.8, 0.7, dy / size + curl * 0.5)
+            thin = cover * (0.96 - 0.30 * gone)
+            px = px * (1 - thin[..., None]) + np.stack([sun * thin, sky * thin, sun * 0, thin], -1)
+        films.append(px.reshape(pixels, 2, pixels, 2, 4).mean((1, 3)))
+    return films
+
+
 def flames(frames, pixels, across, middle):
     """Tongues of fire: drops of heat that rise, grow thin and go out, over and over, so that the end meets the beginning.
     Bright at the root, red at the tips, round below: it burns on a torch as well as on the ground."""
     n = pixels * 2
     rng = np.random.default_rng(23)
     y, x = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
-    side, high = (x + 0.5 - n / 2) * across / n, (n / 2 - y - 0.5) * across / n + middle
+    # drawn for a flame of 1.2 m
+    side, high = (x + 0.5 - n / 2) * 1.2 / n, (n / 2 - y - 0.5) * 1.2 / n + 0.50
     # when, where, how big, how it swings; the tongue in the middle is the tallest
     drops = []
     for i in range(26):
-        at = rng.uniform(-0.17, 0.17)
-        drops.append((i / 26 + rng.uniform(-0.02, 0.02), at, (1.12 - 2.6 * abs(at)) * rng.uniform(0.72, 1.0), rng.uniform(0, 1)))
+        at = rng.uniform(-0.21, 0.21)
+        drops.append((i / 26 + rng.uniform(-0.02, 0.02), at, (1.14 - 2.2 * abs(at)) * rng.uniform(0.66, 1.0), rng.uniform(0, 1)))
     films = []
     for i in range(frames):
         t = i / frames
@@ -197,17 +273,17 @@ def flames(frames, pixels, across, middle):
         across_ = side + free * (noise(p, 3.2) * 0.095 + noise(p + 5, 8.0) * 0.035)
         up = high + free * noise(p + 9, 5.0) * 0.06
         # the bed that joins them
-        field = 0.85 * np.exp(-((across_ / 0.21) ** 4) - ((up - 0.13) / 0.085) ** 2)
+        field = 0.85 * np.exp(-((across_ / 0.21) ** 2) - ((up - 0.13) / 0.085) ** 2)
         for start, at, big, way in drops:
             age = (t + start) % 1
-            size = 0.108 * big**0.4 * (1 - age) ** 0.8 * min(1.0, 0.5 + age * 5)
+            size = 0.098 * big**0.4 * (1 - age) ** 0.8 * min(1.0, 0.5 + age * 5)
             dx = across_ - at * (1 - 0.45 * age) - 0.085 * age * np.sin(2 * np.pi * (way + age * 1.2))
             dy = (up - 0.12 - 0.92 * big * age**1.2) / size
             # a drop with a long point
             thin = 1 - 0.72 * np.clip(dy / 3.4, 0, 1)
             field += np.exp(-1.6 * ((dx / (size * thin)) ** 2 + (dy / np.where(dy > 0, 3.2, 1.0)) ** 2))
         # white only at the root of the tongues
-        heat = (0.58 * ease(0.12, 1.0, field) + 0.36 * ease(1.3, 3.2, field)) * (1 - 0.66 * np.clip(high / 0.80, 0, 1) ** 0.9)
+        heat = (0.56 * ease(0.12, 1.0, field) + 0.46 * ease(1.1, 2.7, field)) * (1 - 0.66 * np.clip(high / 0.80, 0, 1) ** 0.9)
         heat = zoom(heat, 0.5, order=1, grid_mode=True, mode="nearest")
         px = np.zeros((pixels, pixels, 4), np.float32)
         px[..., 2], px[..., 3] = heat, ease(0.04, 0.22, heat)
@@ -268,28 +344,20 @@ def film(job):
         for k in range(1, 5):
             open_ -= np.clip(0.08 * k - heap.far(p + g * 0.08 * k, False), 0, 1) * (2.2 / 2**k)
         open_ = np.clip(open_, 0.12, 1)
-        shine = 0
-        if name == "splash":
-            half = SUN - LOOK
-            half /= np.linalg.norm(half)
-            shine = np.clip(g @ half, 0, 1) ** 40 * 1.2
-            sun = sun * 0.6
         px = np.zeros((len(p), 4), np.float32)
-        px[:, 0] = np.clip(sun * clear + shine, 0, 1.4)
+        px[:, 0] = np.clip(sun * clear, 0, 1.4)
         px[:, 1] = open_ * (0.62 + 0.38 * g[:, 1])
-        if heap.hot:
-            # it glows out of the folds
-            fold = 1 - ease(0.10, 0.62, heap.bump(p) + 0.25 * noise(p / heap.stretch, 2.0))
-            px[:, 2] = np.clip(heap.hot**0.8 * (fold * 1.25 + 0.9 * ease(0.70, 1.0, heap.hot)), 0, 1.3)
+        if heap.glow:
+            px[:, 2] = np.clip(heap.glow(p, heap.bump(p), open_), 0, 1.3)
         # the rim is thin
-        px[:, 3] = 1 if name == "splash" else ease(0.02, 0.42, -(g @ LOOK)) * 0.55 + 0.45
+        px[:, 3] = ease(0.02, 0.42, -(g @ LOOK)) * 0.55 + 0.45
         picture[tuple(ids.T)] = px
     small = picture.reshape(pixels, FINE, pixels, FINE, 4).mean((1, 3))
     return name, i, small
 
 
 def digits(sheet):
-    """0 to 9, 64 pixels each, from (1024, 3072) to the right. Red: the figure, alpha: with its outline."""
+    """0 to 9, 64 pixels each, from (1024, 2048) to the right. Red: the figure, alpha: with its outline."""
     fine = 4
     font = ImageFont.truetype(FONT, 50 * fine)
     for i in range(10):
@@ -298,12 +366,12 @@ def digits(sheet):
             cell = Image.new("L", (64 * fine, 64 * fine))
             ImageDraw.Draw(cell).text((32 * fine, 32 * fine), str(i), 255, font, anchor="mm", stroke_width=round(stroke * fine))
             layers.append(np.asarray(cell.resize((64, 64), Image.Resampling.BOX), np.float32) / 255)
-        px = sheet[3072:3136, 1024 + i * 64 : 1088 + i * 64]
+        px = sheet[2048:2112, 1024 + i * 64 : 1088 + i * 64]
         px[..., 0], px[..., 1:3], px[..., 3] = layers[0], 0, layers[1]
 
 
 FONT = "assets/fonts/title.ttf"
-TALL = 3584
+TALL = 2560
 
 
 def main():
@@ -315,9 +383,10 @@ def main():
     if "digits" in names:
         digits(sheet)
         names.remove("digits")
-    flows = [("fire", i, px) for i, px in enumerate(flames(*CLIPS["fire"][2:]))] if "fire" in names else []
+    flat = {"fire": flames, "splash": crown, "puff": cloud}
+    flows = [(n, i, px) for n in names if n in flat for i, px in enumerate(flat[n](*CLIPS[n][2:]))]
     with Pool(8) as pool:
-        for name, i, px in chain(flows, pool.imap_unordered(film, [(n, i) for n in names if n != "fire" for i in range(CLIPS[n][2])])):
+        for name, i, px in chain(flows, pool.imap_unordered(film, [(n, i) for n in names if n not in flat for i in range(CLIPS[n][2])])):
             x, y, _, size, *_ = CLIPS[name]
             r, c = divmod(i, 8)
             a = px[..., 3:]

@@ -4,7 +4,7 @@ use super::super::{
     HeroKind,
     audio::Cue,
     bonds::DamageElement,
-    fx::{DUST, Film, Fx, Mote, Shape, hot},
+    fx::{DUST, Film, Fx, ICE, Mote, Shape},
     hero::colour,
 };
 use bevy::prelude::*;
@@ -93,7 +93,6 @@ fn cast(fx: &mut Fx, kind: HeroKind, from: Vec3, to: Vec3) {
         }
         HeroKind::StoneWarden => {
             // the ground closes around the feet of everybody near him
-            fx.shock(from, 7.5, colour);
             fx.ring_of_dust(from, 7.5, DUST);
             for i in 0..16 {
                 let out = around(i as f32 / 16.0 + 0.02);
@@ -135,22 +134,20 @@ fn cast(fx: &mut Fx, kind: HeroKind, from: Vec3, to: Vec3) {
             }
         }
         HeroKind::FrostOracle => {
-            // a wave of cold runs over the whole field
-            for (i, far) in [5.0, 9.0, 13.0].into_iter().enumerate() {
-                let seed = fx.unit();
-                fx.add(
-                    Mote::flat(Shape::Ring, from, far * 0.2)
-                        .colour(colour)
-                        .cover(0.5)
-                        .how([0.55, 0.0, seed, 1.0])
-                        .change([0.4, 0.7, 0.0, 0.0])
-                        .wait(i as f32 * 0.09)
-                        .life(0.75)
-                        .grow(5.0)
-                        .fade(0.0, 0.4),
-                );
+            // a wave of snow runs over the whole field, and ice stands up behind it
+            const REACH: f32 = 13.0;
+            fx.freeze(from, REACH, 2.6);
+            fx.ring_of_dust(from, REACH, Vec3::new(0.70, 0.82, 0.96));
+            for row in 0..9 {
+                let far = 1.4 + row as f32 * 1.35;
+                let count = (far * TAU / 1.7) as usize;
+                for i in 0..count {
+                    let out = around((i as f32 + fx.between(-0.3, 0.3)) / count as f32);
+                    let foot = from + out * (far + fx.between(-0.4, 0.4));
+                    let tall = fx.between(0.6, 1.25);
+                    fx.spike(foot, out, tall, far / REACH, ICE);
+                }
             }
-            fx.ring_of_dust(from, 6.0, Vec3::new(0.80, 0.90, 1.0));
         }
         HeroKind::IronBerserker => {
             fx.shock(from, 2.8, colour);
@@ -193,7 +190,7 @@ pub(super) fn pulse(fx: &mut Fx, kind: HeroKind, from: Vec3, at: Vec3, radius: f
             fx.flash(from + way + Vec3::Y * 1.3, way, 1.3, tone, 0.9);
         }
         HeroKind::StoneWarden => {
-            fx.shock(from, 7.5, tone * 0.8);
+            fx.ring_of_dust(from, 7.5, DUST);
             for i in 0..5 {
                 let out = around(i as f32 / 5.0) * fx.between(3.0, 7.0);
                 fx.dust(from + out, 0.6, 2);
@@ -201,8 +198,7 @@ pub(super) fn pulse(fx: &mut Fx, kind: HeroKind, from: Vec3, at: Vec3, radius: f
         }
         HeroKind::TideWalker => {
             fx.splash(at, radius * 0.75, tone);
-            fx.ring_of_dust(at, radius, tone);
-            fx.shock(at, radius, tone);
+            fx.swell(at, radius * 1.15, tone);
         }
         HeroKind::FrostOracle => {
             fx.blast(at, radius, DamageElement::Frost);
@@ -215,19 +211,12 @@ pub(super) fn pulse(fx: &mut Fx, kind: HeroKind, from: Vec3, at: Vec3, radius: f
             fx.dust(at + along * radius * 0.7, 0.5, 3);
         }
         HeroKind::RiftDancer => {
-            let way = (at - from).with_y(0.0);
-            let side = around(fx.unit()) * radius;
-            let high = Vec3::Y * 1.0;
-            fx.add(
-                Mote::band(Shape::Trail, at + high - side, at + high + side, 0.34)
-                    .colour(tone)
-                    .cover(0.5)
-                    .how([0.6, 0.0, way.x, 0.0])
-                    .life(0.26)
-                    .fade(0.0, 0.6)
-                    .front(1.2),
-            );
-            fx.flash(at + high, side, 1.5, tone, 0.8);
+            // both blades cross in the middle of the crowd
+            let along = around(fx.unit());
+            let high = at + Vec3::Y * 1.0;
+            fx.slash(high, along, radius, 0.55, tone, 0.26);
+            fx.slash(high, -along, radius * 0.8, -0.55, tone, 0.30);
+            fx.flash(high, along, 1.5, tone, 0.8);
         }
         HeroKind::GroveArtificer => {
             let muzzle = from + Vec3::new(0.6, 4.4, 0.0);
@@ -249,23 +238,14 @@ pub(super) fn pulse(fx: &mut Fx, kind: HeroKind, from: Vec3, at: Vec3, radius: f
 
 /// Darkness in the middle; everything around it is drawn in.
 fn event_horizon(fx: &mut Fx, at: Vec3, radius: f32, tone: Vec3) {
-    let heart = at + Vec3::Y * 1.3;
+    let heart = at + Vec3::Y * 0.5;
     fx.add(
-        Mote::new(Shape::Shade, heart, radius * 0.42)
-            .colour(Vec3::new(0.02, 0.0, 0.04))
+        Mote::flat(Shape::Maw, at, radius * 1.15)
+            .colour(tone)
             .cover(1.0)
-            .life(0.62)
-            .fade(0.12, 0.12),
-    );
-    fx.add(
-        Mote::new(Shape::Ring, heart, radius * 0.36)
-            .colour(hot(tone))
-            .cover(0.3)
-            .how([0.80, 0.0, 0.0, 1.0])
-            .life(0.62)
-            .spin(6.0)
-            .fade(0.12, 0.15)
-            .front(1.2),
+            .how([0.30, 0.0, 0.0, 0.0])
+            .life(0.75)
+            .fade(0.12, 0.25),
     );
     for i in 0..14 {
         let out = around(i as f32 / 14.0 + fx.unit() * 0.05);

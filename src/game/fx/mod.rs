@@ -7,7 +7,7 @@ mod numbers;
 mod recipes;
 
 pub use chips::{Chip, Solid};
-pub use recipes::{DUST, Pool, colour_of, hot};
+pub use recipes::{DUST, ICE, Pool, colour_of, hot};
 
 use super::{
     asset_readiness::Needed,
@@ -72,6 +72,14 @@ pub enum Shape {
     Bar,
     /// cut that runs along an arc; inner radius, seed, where it begins and how far it goes, in turns
     Cut,
+    /// ice on the ground; how much of the circle it covers
+    Frozen,
+    /// burnt ground; how hot it still is
+    Burnt,
+    /// thick poison that bubbles
+    Slime,
+    /// darkness that draws light in, in turning arms; how wide its black middle is
+    Maw,
 }
 
 /// The signs on [`Shape::Crest`], in the order of the shader.
@@ -96,8 +104,6 @@ pub enum Crest {
 pub enum Film {
     /// ball of fire that turns to soot
     Burst,
-    /// ring of dust that runs over the ground
-    Slam,
     /// crown of water
     Splash,
     /// little cloud
@@ -113,10 +119,9 @@ impl Film {
     const fn size(self) -> (f32, f32) {
         match self {
             Self::Burst => (3.0, 0.75),
-            Self::Slam => (5.0, 0.25),
-            Self::Splash => (2.6, 0.55),
+            Self::Splash => (2.6, 0.62),
             Self::Puff => (1.7, 0.40),
-            Self::Fire => (1.2, 0.50),
+            Self::Fire => (1.6, 0.62),
             Self::Wisp => (1.8, 0.80),
         }
     }
@@ -738,8 +743,8 @@ fn build(
     ));
 }
 
-/// Moves everything on and writes it down for the shaders: first what lies on the ground, then
-/// what covers, from the back to the front, then pure light, and over all of it what warns.
+/// Moves everything on and writes it down for the shaders: first the ground itself, then what lies
+/// on it, then what covers, from the back to the front, then pure light, and over all of it what warns.
 fn fly(
     time: Res<Time>,
     session: Option<Res<GameSession>>,
@@ -786,14 +791,12 @@ fn fly(
     });
     order.clear();
     order.extend(motes.iter().chain(brief.iter()).enumerate().map(|(i, m)| {
-        let layer = if matches!(m.shape, Shape::Danger | Shape::Strip | Shape::Cone) {
-            3
-        } else if m.flat {
-            0
-        } else if m.cover > 0.0 {
-            1
-        } else {
-            2
+        let layer = match m.shape {
+            Shape::Danger | Shape::Strip | Shape::Cone => 4,
+            Shape::Frozen | Shape::Burnt | Shape::Slime | Shape::Maw if m.flat => 0,
+            _ if m.flat => 1,
+            _ if m.cover > 0.0 => 2,
+            _ => 3,
         };
         (layer, m.at.dot(LOOK), i as u32)
     }));

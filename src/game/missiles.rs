@@ -193,8 +193,8 @@ fn paint(fx: &mut Fx, missile: &Missile, at: Vec3, along: Vec3, way: f32, dt: f3
         }
         Kind::Shard => {
             let mut splinter = Chip::new(Solid::Shard, at, 0.62 * size).flying(along);
-            splinter.colour = Vec3::new(0.62, 0.86, 1.0);
-            splinter.glow = 0.55;
+            splinter.colour = Vec3::new(0.36, 0.72, 1.0);
+            splinter.glow = 0.4;
             fx.show_chip(splinter);
             fx.show(tail(1.2, 0.12, 0.35));
             fx.show(glow(0.36, 0.45));
@@ -220,10 +220,9 @@ fn paint(fx: &mut Fx, missile: &Missile, at: Vec3, along: Vec3, way: f32, dt: f3
             fx.show(glow(0.3, 0.5));
         }
         Kind::Sword => {
-            let mut blade = Chip::new(Solid::Shard, at, 1.0).flying(along);
-            blade.size = Vec3::new(0.16, 0.16, 1.15) * size;
-            blade.colour = Vec3::new(0.86, 0.92, 1.0);
-            blade.glow = 0.5;
+            let mut blade = Chip::new(Solid::Blade, at, 1.55 * size).shown(along);
+            blade.colour = Vec3::new(0.72, 0.82, 0.96);
+            blade.glow = 0.25;
             fx.show_chip(blade);
             fx.show(tail(2.0, 0.13, 0.4));
         }

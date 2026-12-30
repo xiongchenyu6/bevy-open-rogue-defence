@@ -9,7 +9,9 @@ use crate::game::{
     audio::Cue,
     bonds::DamageElement,
     figures::Figure,
-    fx::{Chip, DUST, FIRE_ROUND, Film, Fx, Mote, Painter, Shape, Show, Solid, colour_of, hot},
+    fx::{
+        Chip, DUST, FIRE_ROUND, Film, Fx, ICE, Mote, Painter, Shape, Show, Solid, colour_of, hot,
+    },
     roster::CALLED,
 };
 use bevy::prelude::*;
@@ -17,10 +19,11 @@ use std::f32::consts::TAU;
 
 const GOLD: Vec3 = Vec3::new(1.0, 0.66, 0.16);
 const CRIMSON: Vec3 = Vec3::new(0.95, 0.05, 0.14);
+const BLOODY_STEEL: Vec3 = Vec3::new(0.92, 0.30, 0.34);
 const STEEL: Vec3 = Vec3::new(0.86, 0.92, 1.0);
-const ICE: Vec3 = Vec3::new(0.62, 0.86, 1.0);
 const BASALT: Vec3 = Vec3::new(0.20, 0.13, 0.10);
 const PAVING: Vec3 = Vec3::new(0.46, 0.38, 0.30);
+const STORMCLOUD: Vec3 = Vec3::new(0.17, 0.14, 0.30);
 /// Dust and rain in a whirlwind.
 const GALE: Vec3 = Vec3::new(0.66, 0.66, 0.86);
 /// How high the thunder cloud hangs over its circle.
@@ -58,18 +61,16 @@ pub(super) fn land(fx: &mut Fx, strike: &SkillStrike, at: Vec3) {
         Seen::Meteor => {
             fx.sound(Cue::Meteor, ground);
             fx.rubble(ground, Vec3::Y, 9, 0.34, BASALT);
-            // the ground stays black for a while
-            fx.add(
-                Mote::flat(Shape::Shade, ground, strike.radius * 0.85)
-                    .colour(Vec3::splat(0.02))
-                    .cover(1.0)
-                    .alpha(0.6)
-                    .life(2.8)
-                    .fade(0.02, 0.6),
-            );
+            fx.burn(ground, strike.radius, colour, 3.0);
         }
         Seen::Blade => {
             fx.sound(Cue::Execution, ground);
+            // it stands in the ground for a moment
+            let mut blade = Chip::new(Solid::Blade, ground + Vec3::Y * 0.8, 2.0).shown(Vec3::NEG_Y);
+            blade.colour = BLOODY_STEEL;
+            blade.glow = 0.35;
+            blade.life = 0.6;
+            fx.drop(blade);
             fx.ray(ground + Vec3::Y * 3.6, ground, 0.34, CRIMSON, 0.3);
             fx.flash(ground + CHEST, Vec3::NEG_Y, 1.6, CRIMSON, 0.8);
         }
@@ -250,7 +251,7 @@ fn icicle(fx: &mut Fx, place: Vec3, delay: f32) {
     let mut ice = Chip::new(Solid::Shard, at, 1.0).flying(Vec3::NEG_Y);
     ice.size = Vec3::new(0.42, 0.42, 1.6);
     ice.colour = ICE;
-    ice.glow = 0.5;
+    ice.glow = 0.25;
     fx.show_chip(ice);
     fx.show(
         Mote::band(Shape::Streak, at + Vec3::Y * 2.4, at, 0.22)
@@ -338,17 +339,20 @@ fn thunder(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
         let foot = at + around(painter.fx.unit()) * far;
         painter.fx.bolt(cloud, foot, 0.10, colour, 0.15);
     }
-    if painter.now_and_then(14.0) {
-        let aside = painter.fx.anywhere() * Vec3::new(0.9, 0.2, 0.7);
-        painter.fx.smoke(
-            cloud + aside - Vec3::Y * 0.4,
-            1.0,
-            1,
-            Vec3::new(0.20, 0.18, 0.32),
-            0.7 * strength,
-        );
-    }
     let fx = &mut painter.fx;
+    // round heaps that never stand quite still, the lower ones in front
+    for i in 0..7 {
+        let own = scatter(i, 2.3);
+        let aside = around(i as f32 / 7.0 + clock * 0.03) * radius * (0.14 + 0.16 * own);
+        let size = radius * (0.40 + 0.18 * own);
+        let mirror = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let mut heap = Mote::film(Film::Puff, cloud + aside - Vec3::Y * 0.5, size, 1.0)
+            .stretched(mirror, 0.8)
+            .colour(STORMCLOUD * (0.8 + 0.4 * scatter(i, 6.1)))
+            .alpha(strength);
+        heap.how.x = 0.40 + 0.08 * (clock * 0.8 + i as f32 * 1.7).sin();
+        fx.show(heap);
+    }
     fx.show(
         Mote::flat(Shape::Rune, at, radius)
             .colour(colour)
@@ -381,11 +385,10 @@ fn frost(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
     }
     let fx = &mut painter.fx;
     fx.show(
-        Mote::flat(Shape::Ring, at, radius)
+        Mote::flat(Shape::Frozen, at, radius)
             .colour(ICE)
-            .cover(0.8)
-            .alpha(0.6 * strength)
-            .how([0.0, 0.25, 0.2, 1.0]),
+            .cover(1.0)
+            .how([1.05 * strength, 0.0, 0.0, 0.0]),
     );
     fx.show(
         Mote::flat(Shape::Rune, at, radius * 0.98)
@@ -400,9 +403,9 @@ fn frost(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
         let tall = (0.7 + 0.7 * scatter(i, 2.1)) * strength;
         let mut spike = Chip::new(Solid::Shard, at + out * far + Vec3::Y * tall * 0.4, 1.0)
             .flying(Vec3::Y + out * 0.4);
-        spike.size = Vec3::new(0.26, 0.26, tall);
+        spike.size = Vec3::new(0.62 * tall, 0.62 * tall, tall);
         spike.colour = ICE;
-        spike.glow = 0.35;
+        spike.glow = 0.12;
         fx.show_chip(spike);
     }
     let high = 1.6 + 0.12 * (clock * 2.3).sin();
@@ -410,19 +413,19 @@ fn frost(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
     heart.turn = Quat::from_rotation_y(clock * 1.6) * Quat::from_rotation_x(-TAU / 4.0);
     heart.size = Vec3::new(0.55, 0.55, 1.2) * strength;
     heart.colour = ICE;
-    heart.glow = 0.7;
+    heart.glow = 0.4;
     fx.show_chip(heart);
     fx.show(Mote::new(Shape::Glow, at + Vec3::Y * high, 1.1).colour(colour * 0.7 * strength));
 }
 
-/// Rings of wind that widen upwards and never stand still.
+/// It widens upwards, bends and never stands still; dust and stones go round in it.
 fn whirlwind(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
     painter.fx.sound(Cue::VortexLoop, at);
-    const RINGS: usize = 9;
-    const HIGH: f32 = 4.2;
+    const HIGH: f32 = 4.4;
+    const BENDS: f32 = 0.5;
     let clock = painter.clock();
-    let bend = |up: f32| around(clock * 0.45 + up * 0.4) * 0.5 * up;
-    let wide = |up: f32| radius * (0.13 + 0.36 * up.powf(1.3));
+    let bend = |up: f32| around(clock * 0.24 + up * 0.38) * BENDS * up;
+    let wide = |up: f32| radius * 0.55 * (0.14 + 0.86 * up.powf(1.6));
     if painter.now_and_then(radius * 7.0) {
         // dust is drawn in over the ground
         let out = around(painter.fx.unit());
@@ -438,27 +441,14 @@ fn whirlwind(painter: &mut Painter, at: Vec3, radius: f32, strength: f32) {
         );
     }
     let fx = &mut painter.fx;
-    for i in 0..RINGS {
-        let up = i as f32 / (RINGS - 1) as f32;
-        let r = wide(up);
-        let turn = (clock * (2.6 - 1.2 * up) + up * 0.7).fract();
-        fx.show(
-            Mote::plane(
-                Shape::Ring,
-                at + bend(up) + Vec3::Y * (0.12 + HIGH * up),
-                Vec3::X * r,
-                Vec3::NEG_Z * r,
-            )
-            .colour(GALE)
-            .cover(0.8)
-            .alpha(strength * (0.85 - 0.45 * up))
-            .how([0.35, 0.30, 1.0 - turn, 0.86]),
-        );
-    }
-    for i in 0..7 {
-        let up = 0.1 + 0.8 * scatter(i, 1.3);
+    let mut wind = Chip::new(Solid::Funnel, at, 1.0).flying(Vec3::Z);
+    wind.size = Vec3::new(wide(1.0), HIGH, BENDS) * strength;
+    wind.colour = GALE;
+    fx.show_chip(wind);
+    for i in 0..9 {
+        let up = 0.05 + 0.75 * scatter(i, 1.3);
         let turn = clock * (1.9 - up) + scatter(i, 4.4);
-        let place = at + bend(up) + around(turn) * wide(up) * 1.15 + Vec3::Y * HIGH * up;
+        let place = at + bend(up) + around(turn) * (wide(up) + 0.3) + Vec3::Y * HIGH * up;
         let mut piece = Chip::new(Solid::Stone, place, 0.16 + 0.16 * scatter(i, 7.9));
         piece.turn = Quat::from_euler(EulerRot::XYZ, clock * 8.0, i as f32, clock * 5.0);
         piece.colour = PAVING;
@@ -484,10 +474,9 @@ fn blades_circle(
     for blade in &blades {
         let out = (blade.translation - centre).with_y(0.0);
         let along = out.cross(Vec3::Y);
-        let mut edge = Chip::new(Solid::Shard, centre + out, 1.0).flying(along);
-        edge.size = Vec3::new(0.30, 0.12, 1.5) * size;
+        let mut edge = Chip::new(Solid::Sickle, centre + out, 1.15 * size).shown(along);
         edge.colour = STEEL;
-        edge.glow = 0.5;
+        edge.glow = 0.3;
         fx.show_chip(edge);
         // the air that it has just cut
         let r = out.length() + 0.12 * size;
@@ -509,13 +498,13 @@ fn wheels_spin(mut painter: Painter, wheels: Query<(&BloodWheel, &Transform)>) {
         painter.lamp(at, wheel.reach * 2.6, CRIMSON * 1.2);
         painter.fx.sound(Cue::WheelLoop, at);
         let fx = &mut painter.fx;
-        for i in 0..6 {
-            let out = around(i as f32 / 6.0 + clock * 2.7);
-            let mut tooth = Chip::new(Solid::Shard, at + out * wheel.reach * 0.58, 1.0)
-                .flying(out.cross(Vec3::Y) + out * 0.7);
-            tooth.size = Vec3::new(0.22, 0.10, 0.85) * wheel.reach;
-            tooth.colour = Vec3::new(0.95, 0.45, 0.45);
-            tooth.glow = 0.55;
+        for i in 0..5 {
+            let out = around(i as f32 / 5.0 + clock * 2.7);
+            let way = out.cross(Vec3::Y) + out * 0.5;
+            let mut tooth = Chip::new(Solid::Sickle, at + out * wheel.reach * 0.6, 1.0).flying(way);
+            tooth.size = Vec3::new(1.0, 1.4, 1.0) * wheel.reach * 0.8;
+            tooth.colour = BLOODY_STEEL;
+            tooth.glow = 0.4;
             fx.show_chip(tooth);
         }
         for (r, turn) in [(1.0, clock * 2.7), (0.72, clock * 2.7 + 0.5)] {
@@ -544,11 +533,9 @@ fn sentences_hang(
         };
         let tall = figure.map_or(2.0, |figure| figure.tall);
         let tip = at.translation + Vec3::Y * (tall * 1.12 + 0.55 + 0.10 * (clock * 4.0).sin());
-        let mut blade = Chip::new(Solid::Shard, tip, 1.0).flying(Vec3::NEG_Y);
-        blade.turn = Quat::from_rotation_y(clock * 2.0) * blade.turn;
-        blade.size = Vec3::new(0.26, 0.10, 0.95);
-        blade.colour = CRIMSON;
-        blade.glow = 0.8;
+        let mut blade = Chip::new(Solid::Blade, tip, 1.3).shown(Vec3::NEG_Y);
+        blade.colour = BLOODY_STEEL;
+        blade.glow = 0.35;
         fx.show_chip(blade);
         fx.show(Mote::new(Shape::Glow, tip, 0.5).colour(CRIMSON * 0.9));
     }
@@ -569,18 +556,18 @@ fn embers_circle(
         return;
     }
     let at = hero.translation.with_y(0.0);
-    let colour = Vec3::new(1.0, 0.50, 0.09);
+    let colour = Vec3::new(1.0, 0.34, 0.05);
     let clock = painter.clock();
     painter.lamp(at + Vec3::Y * 0.7, radius * 1.4, colour * 0.6);
     painter.fx.sound(Cue::AuraLoop, at);
-    // tongue beside tongue, and no two of them burn in step
-    let tongues = (radius * TAU / 0.42) as usize;
+    // tongue into tongue, and no two of them burn in step
+    let tongues = (radius * TAU / 0.36) as usize;
     for i in 0..tongues {
         let own = scatter(i, 0.4);
         let sway = 0.006 * (clock * 2.3 + own * 40.0).sin();
         let foot = at + around(i as f32 / tongues as f32 + sway) * radius * (0.90 + 0.07 * own);
-        let size = 0.80 + 0.45 * scatter(i, 3.1) + 0.08 * (clock * 5.0 + own * 30.0).sin();
-        let mirror = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let size = 0.55 + 0.50 * scatter(i, 3.1) + 0.07 * (clock * 5.0 + own * 30.0).sin();
+        let mirror = if i % 2 == 0 { 1.25 } else { -1.25 };
         let mut tongue = Mote::film(Film::Fire, foot, size, FIRE_ROUND)
             .stretched(mirror, 1.0)
             .colour(colour);
