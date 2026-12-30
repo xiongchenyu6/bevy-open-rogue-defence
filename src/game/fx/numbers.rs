@@ -162,14 +162,14 @@ impl Fx {
             }
             count += 1;
             tolls[i].lift = Some(0.0);
-            // not on top of another one
+            // not on top of another one, nor so close beside it that the two are read as one
             let own = toll.size(scale);
             for _ in 0..CROWD {
                 let place = tolls[i].place();
                 let under = tolls.iter().enumerate().find(|(other, toll)| {
                     let near = (toll.place() - place).abs();
                     let room = toll.size(scale) + own;
-                    *other != i && written(toll) && near.x < room.x && near.y < room.y
+                    *other != i && written(toll) && near.x < room.x + own.y && near.y < room.y
                 });
                 let Some((_, under)) = under else {
                     break;
@@ -315,11 +315,11 @@ mod tests {
     }
 
     #[test]
-    fn numbers_do_not_lie_on_each_other() {
+    fn numbers_neither_lie_on_each_other_nor_run_together() {
         let mut fx = Fx::default();
         for who in 1..=5 {
             let together = Struck {
-                at: RIGHT * 0.1 * who as f32,
+                at: RIGHT * 0.3 * who as f32,
                 ..struck(who, who == 3)
             };
             fx.number(12_345.0 * who as f32, together);
@@ -335,7 +335,8 @@ mod tests {
             for (b, other) in &boxes[..i] {
                 let near = (*a - *b).abs();
                 let room = *half + *other;
-                assert!(near.x >= room.x || near.y >= room.y, "{a} on {b}");
+                let apart = room.x + half.y.min(other.y);
+                assert!(near.x >= apart || near.y >= room.y, "{a} on {b}");
             }
         }
     }

@@ -13,12 +13,12 @@ fn lesson(language: GameLanguage, what: usize) -> (&'static str, [&'static str; 
             "strength_training",
             [
                 "Strength",
-                "14 life each",
-                "You set out with more Strength. Each point gives 14 life, and 1 attack too where it is the commander's main attribute.",
+                "14 life a point",
+                "Every expedition starts with more Strength. Each point gives 14 life, and 1 attack if Strength is your commander's main attribute.",
             ],
             [
                 "力量",
-                "每点 14 点生命",
+                "每点 +14 生命",
                 "出征时力量更高。每点力量提供 14 点生命上限；若力量是指挥官的主属性，还提供 1 点攻击力。",
             ],
         ),
@@ -27,7 +27,7 @@ fn lesson(language: GameLanguage, what: usize) -> (&'static str, [&'static str; 
             [
                 "Agility",
                 "faster attacks and steps",
-                "You set out with more Agility. 10 points give 0.28 attacks and 0.35 m a second, and each gives 1 attack too where it is the commander's main attribute.",
+                "Every expedition starts with more Agility. Every 10 points give 0.28 attacks and 0.35 m a second. Each point gives 1 attack if Agility is your commander's main attribute.",
             ],
             [
                 "敏捷",
@@ -39,12 +39,12 @@ fn lesson(language: GameLanguage, what: usize) -> (&'static str, [&'static str; 
             "intelligence_training",
             [
                 "Intelligence",
-                "2 spell power each",
-                "You set out with more Intelligence. Each point gives 2 spell power, 10 carry your shots 0.25 m further, and each gives 1 attack too where it is the commander's main attribute.",
+                "2 spell power a point",
+                "Every expedition starts with more Intelligence. Every 10 points carry your shots 0.25 m further. Each point gives 2 spell power, and 1 attack if Intelligence is your commander's main attribute.",
             ],
             [
                 "智力",
-                "每点 2 点法术强度",
+                "每点 +2 法术强度",
                 "出征时智力更高。每点智力提供 2 点法术强度，每 10 点增加 0.25 米射程；若智力是指挥官的主属性，每点还提供 1 点攻击力。",
             ],
         ),
@@ -52,8 +52,8 @@ fn lesson(language: GameLanguage, what: usize) -> (&'static str, [&'static str; 
             "vitality",
             [
                 "Life",
-                "to endure more",
-                "You set out with more life: enemies need more blows to fell you.",
+                "to survive longer",
+                "Every expedition starts with more life: enemies need more blows to bring you down.",
             ],
             [
                 "生命",
@@ -66,7 +66,7 @@ fn lesson(language: GameLanguage, what: usize) -> (&'static str, [&'static str; 
             [
                 "Attack",
                 "for every weapon",
-                "You set out with more attack. The basic attack grows with it, and so do your summons.",
+                "Every expedition starts with more attack. Your basic attack grows with it, and so do your summons.",
             ],
             [
                 "攻击力",
@@ -79,7 +79,7 @@ fn lesson(language: GameLanguage, what: usize) -> (&'static str, [&'static str; 
             [
                 "Spell power",
                 "for every skill",
-                "You set out with more spell power. The cards of skills say how far they grow with it.",
+                "Every expedition starts with more spell power. The skill cards say how much they gain from it.",
             ],
             [
                 "法术强度",
@@ -138,7 +138,7 @@ pub(super) fn lay(page: &mut ChildSpawnerCommands, face: &Face, progress: &Campa
         page.spawn((
             words(
                 language.pick(
-                    "What is learned here stays for every expedition to come.",
+                    "Learned once, kept for every expedition.",
                     "在此学会的一切，将伴随今后的每次远征。",
                 ),
                 shape.pick(17.0, 13.5, 14.5),

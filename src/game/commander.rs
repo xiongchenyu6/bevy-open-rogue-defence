@@ -298,12 +298,12 @@ fn gifts(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: Shape) {
             format!("ultimate_{id}"),
             ultimate_name(language, kind).to_owned(),
             format!(
-                "{} {}",
+                "{}{}",
                 ultimate_effect(language, kind),
                 if language.is_chinese() {
                     format!("冷却 {cooldown:.0} 秒，自动释放。")
                 } else {
-                    format!("Every {cooldown:.0} s, by itself.")
+                    format!(" Every {cooldown:.0} s, by itself.")
                 }
             ),
         ),

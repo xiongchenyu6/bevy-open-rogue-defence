@@ -572,18 +572,31 @@ pub const TIE: char = '\u{202f}';
 
 /// Holds a sentence together where a line would end badly: between a number and a short word that says
 /// what it counts, and before the last short word or the last signs, which would have a line for
-/// themselves.
+/// themselves. A Chinese line may end anywhere, but not within a name in brackets or a short clause.
 fn held(text: &str) -> String {
     const JOINER: char = '\u{2060}';
     /// letters of a short word, with the stop behind it
     const WORD: usize = 7;
     /// signs of a Chinese sentence that share its last line
     const TAIL: usize = 5;
+    /// how wide a short clause is, in signs; every card has room for it
+    const CLAUSE: f32 = 8.0;
     let chinese = |letter: char| letter > '\u{2e7f}';
+    let width = |letter: &char| if chinese(*letter) { 1.0 } else { 0.5 };
     let paragraph = |text: &str| {
         let letters: Vec<char> = text.chars().collect();
         let last = letters.iter().rposition(|letter| *letter == ' ');
         let tail = letters.len().saturating_sub(TAIL);
+        let mut whole = Vec::with_capacity(letters.len());
+        for clause in letters.split_inclusive(|letter| "，。；：！？".contains(*letter)) {
+            let short = clause.iter().any(|letter| chinese(*letter))
+                && clause.iter().map(width).sum::<f32>() <= CLAUSE;
+            let mut name = false;
+            for (i, letter) in clause.iter().enumerate() {
+                whole.push(i > 0 && (short || name));
+                name = *letter == '「' || name && *letter != '」';
+            }
+        }
         let mut held = String::with_capacity(text.len());
         for (i, &letter) in letters.iter().enumerate() {
             let before = i.checked_sub(1).map_or(' ', |i| letters[i]);
@@ -593,10 +606,11 @@ fn held(text: &str) -> String {
                     .take_while(|letter| !letter.is_whitespace() && !chinese(**letter));
                 let counted = before.is_ascii_digit() || before == '%';
                 let together = word.count() <= WORD && (counted || last == Some(i));
-                held.push(if together { TIE } else { letter });
+                held.push(if whole[i] || together { TIE } else { letter });
                 continue;
             }
-            if i > tail && before != ' ' && (chinese(before) || chinese(letter)) {
+            let joined = whole[i] || i > tail;
+            if joined && before != ' ' && (chinese(before) || chinese(letter)) {
                 held.push(JOINER);
             }
             held.push(letter);
@@ -932,10 +946,10 @@ pub fn plugin(app: &mut App) {
                     Node {
                         position_type: PositionType::Absolute,
                         align_items: AlignItems::FlexStart,
-                        width: px(320),
                         max_width: percent(94),
                         ..default()
                     },
+                    CardRoom,
                     Pickable::IGNORE,
                 ))
                 .with_child((
@@ -953,7 +967,12 @@ pub fn plugin(app: &mut App) {
         })
         .add_systems(
             PreUpdate,
-            (fit, fingers, taps)
+            (
+                fit,
+                broaden.run_if(resource_changed::<Shape>),
+                fingers,
+                taps,
+            )
                 .chain()
                 .in_set(Taps)
                 .after(UiSystems::Focus)
@@ -1006,6 +1025,17 @@ fn fit(
         if scale.0 != wanted {
             scale.0 = wanted;
         }
+    }
+}
+
+/// How wide the card of words may be. A phone has little height to spare around a thumb: there the
+/// lines are longer and fewer.
+#[derive(Component)]
+struct CardRoom;
+
+fn broaden(shape: Res<Shape>, mut rooms: Query<&mut Node, With<CardRoom>>) {
+    for mut room in &mut rooms {
+        room.width = px(shape.pick(320, 400, 366));
     }
 }
 
@@ -1952,12 +1982,16 @@ mod tests {
                 "Mends the~gate.\nHolds 5~m for 10~s.",
             ),
             ("+10% resistance pierced.", "+10% resistance pierced."),
-            (
-                "造成 55 点伤害，持续 3 秒。",
-                "造成 55~点伤害，持续 3~秒|。",
-            ),
+            ("用于城门的永久强化。", "用于城门的永|久|强|化|。"),
             ("移动速度 +0.5 米/秒。", "移动速度 +0.5~米|/|秒|。"),
-            ("用于永久强化。", "用于永|久|强|化|。"),
+            (
+                "移动速度 +15%，闪避冷却 −15%。",
+                "移|动|速|度~+15%|，闪|避|冷|却~−15%|。",
+            ),
+            (
+                "获得 1 枚黄金果实，开启羁绊「力量之道」「智力之道」。",
+                "获得 1~枚黄金果实，开启羁绊「|力|量|之|道|」「|智|力|之|道|」|。",
+            ),
         ] {
             let held = held(text).replace(TIE, "~").replace('\u{2060}', "|");
             assert_eq!(held, wanted);

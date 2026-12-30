@@ -165,6 +165,13 @@ fn alone(layout: &TextLayoutInfo) -> Option<f32> {
     (last > 0 && wide < 1.7).then_some(wide)
 }
 
+/// A full-width sign has its own room: a space behind it is left over from two joined sentences.
+fn gaping(text: &str) -> bool {
+    let letters: Vec<char> = text.chars().collect();
+    (letters.windows(2))
+        .any(|pair| "。，；：！？、」）".contains(pair[0]) && [' ', TIE].contains(&pair[1]))
+}
+
 /// Every complaint about what is on the screen now.
 pub fn faults(app: &mut App) -> Vec<String> {
     let world = app.world_mut();
@@ -208,6 +215,9 @@ pub fn faults(app: &mut App) -> Vec<String> {
             (None, None, Some(icon)) => format!("the picture of {}", icon.0),
             (None, None, None) => format!("{:?} {entity}", world.get::<Frame>(entity)),
         };
+        if text.as_deref().is_some_and(gaping) {
+            faults.push(format!("{what} has a space behind a full-width sign"));
+        }
         let rect = place(node, at);
         let mut ink = rect;
         if let Some(layout) = layout
