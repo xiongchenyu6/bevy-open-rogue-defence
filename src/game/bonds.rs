@@ -148,8 +148,6 @@ impl DamageProfile {
     }
 }
 
-/// Source values use Warcraft range units; 100 units map to one arena metre.
-const REFERENCE_RANGE_SCALE: f32 = 0.01;
 #[derive(Default, Debug, Clone, Copy)]
 struct CardModifiers {
     suppression_chance: f32,
@@ -293,7 +291,7 @@ impl CardModifiers {
             DamageAmplification(x) => self.damage_amp += x,
             SkillDamage(x) => self.skill_damage += x,
             AttackSpeed(x) => self.attack_speed += x,
-            AttackRange(x) => self.range += x * REFERENCE_RANGE_SCALE,
+            AttackRange(x) => self.range += x,
             Evasion(x) => self.evasion += x * 0.01,
             ArrowCount(x) => self.arrows += x,
             ArrowPiercing(x) => self.pierce += x,

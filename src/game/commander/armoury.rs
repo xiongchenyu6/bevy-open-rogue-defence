@@ -16,7 +16,7 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
                 page.spawn(words(
                     pick(
                         "Nothing yet. The traders of the black market sell equipment for skulls.",
-                        "暂无装备。黑市商人以击杀数出售装备。",
+                        "暂无装备。黑市商人出售装备，只收骷髅。",
                     ),
                     small,
                     kit::SOFT,
@@ -54,7 +54,7 @@ pub(super) fn page(parent: &mut ChildSpawnerCommands, sources: &Sources, shape: 
             kit::prose(
                 page,
                 pick(
-                    "Whoever carries all parts has the piece: the smith at the gate joins them at once and for nothing. It keeps what its parts do.",
+                    "Carry all parts, and the smith at the gate joins them at once, for nothing. The piece keeps what its parts do.",
                     "集齐全部部件后，城门铁匠会立即免费铸成，并保留各部件的效果。",
                 ),
                 small,
@@ -91,6 +91,13 @@ fn recipe(list: &mut ChildSpawnerCommands, sources: &Sources, shape: Shape, piec
     let language = *sources.language;
     let made = sources.forge.acquired(piece);
     let part = shape.pick(42.0, 32.0, 38.0);
+    let name = || {
+        kit::title(
+            format!("{}{}", piece.name(language), if made { "  ✓" } else { "" }),
+            shape.pick(16.0, 13.5, 15.5),
+            if made { kit::GOLD } else { kit::PAPER },
+        )
+    };
     list.spawn((
         Frame::Plain,
         Node {
@@ -100,7 +107,7 @@ fn recipe(list: &mut ChildSpawnerCommands, sources: &Sources, shape: Shape, piec
                 percent(49)
             },
             flex_shrink: 0.0,
-            padding: UiRect::all(px(shape.pick(11, 7, 10))),
+            padding: Frame::Plain.room(6.0, 5.0),
             ..kit::column(shape.pick(7.0, 4.0, 6.0))
         },
     ))
@@ -139,12 +146,20 @@ fn recipe(list: &mut ChildSpawnerCommands, sources: &Sources, shape: Shape, piec
             if !made {
                 row.commands().entity(tile).insert(kit::Shaded);
             }
+            // beside the pictures, unless the plates are as narrow as on a lying phone
+            if shape != Shape::Low {
+                row.spawn((
+                    name(),
+                    Node {
+                        margin: UiRect::left(px(6)),
+                        ..default()
+                    },
+                ));
+            }
         });
-        card.spawn(kit::title(
-            format!("{}{}", piece.name(language), if made { "  ✓" } else { "" }),
-            shape.pick(16.0, 13.5, 15.5),
-            if made { kit::GOLD } else { kit::PAPER },
-        ));
+        if shape == Shape::Low {
+            card.spawn(name());
+        }
         kit::prose(
             card,
             piece.bonus(language),

@@ -160,6 +160,7 @@ fn a_defeat_leads_back_to_the_same_gate_and_a_victory_to_the_next() {
 
 #[test]
 fn every_page_fits_into_every_window_in_both_languages() {
+    let mut faults = Vec::new();
     for window in kit::bench::WINDOWS {
         for language in GameLanguage::ALL {
             let mut app = with_everything(kit::bench::app(window, language));
@@ -173,12 +174,15 @@ fn every_page_fits_into_every_window_in_both_languages() {
             app.world_mut().resource_mut::<CampaignProgress>().cleared[0] = true;
             for stage in 0..CHAPTER_COUNT {
                 app.world_mut().resource_mut::<Map>().stage = Some(stage);
-                kit::bench::check(&mut app, "Campaign march");
+                faults.extend(kit::bench::check(&mut app, "Campaign march"));
                 foreign(&mut app);
             }
             app.world_mut().resource_mut::<CampaignProgress>().upgrades = [0, 1, 9, 10, 4, 3];
             tap(&mut app, Do::Turn(Page::Training));
-            kit::bench::check(&mut app, "Campaign upgrade card 5");
+            faults.extend(kit::bench::check(&mut app, "Campaign upgrade card 5"));
+            if Shape::of(window) == Shape::Wide {
+                faults.extend(kit::bench::point_at_everything(&mut app, "Campaign"));
+            }
             foreign(&mut app);
             let mut progress = CampaignProgress::default();
             let mut reward = CampaignReward::default();
@@ -193,11 +197,12 @@ fn every_page_fits_into_every_window_in_both_languages() {
             (ledger.bonds, ledger.equipment) = (44_444.0, 33_333.0);
             for victory in [true, false] {
                 finish(&mut app, victory);
-                kit::bench::check(&mut app, "Campaign reward total");
+                faults.extend(kit::bench::check(&mut app, "Campaign reward total"));
                 foreign(&mut app);
             }
         }
     }
+    kit::bench::none(faults);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

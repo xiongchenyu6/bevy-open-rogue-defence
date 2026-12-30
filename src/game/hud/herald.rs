@@ -1,25 +1,17 @@
-//! What the battle announces: short words that pass by themselves, the life of a boss above, and
-//! the life of the gate over the gate.
+//! What the battle announces: short words that pass by themselves, and the life of a boss above.
 use super::super::{
-    BossEnemy, CampaignRun, Enemy, GATE_POSITION, GATE_REBUILD_SECONDS,
+    BossEnemy, CampaignRun, Enemy,
     bosses::BossRuntime,
     encounter_bosses::{ADVENTURE_BOSSES, AdventureBossState, EncounterBoss},
     localization::{boss_name, chapter_name},
-    stage::gate_state,
 };
 use super::*;
-use bevy::transform::helper::TransformHelper;
 use std::collections::VecDeque;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Herald>()
         .add_systems(Startup, set_up)
-        .add_systems(Update, (watch, trials, cry, boss))
-        .add_systems(
-            PostUpdate,
-            gate.after(bevy::camera::CameraUpdateSystems)
-                .before(bevy::ui::UiSystems::Layout),
-        );
+        .add_systems(Update, (watch, trials, cry, boss));
 }
 
 struct Notice {
@@ -90,15 +82,6 @@ struct BossBar;
 struct BossName;
 #[derive(Component)]
 struct BossLife;
-#[derive(Component)]
-struct GateBar;
-/// Shows the life of the gate, over the gate and beside the commander.
-#[derive(Component)]
-pub(super) struct GateLife;
-#[derive(Component)]
-struct GateCount;
-#[derive(Component)]
-struct GateDigit;
 
 fn set_up(mut commands: Commands) {
     commands
@@ -152,47 +135,7 @@ fn set_up(mut commands: Commands) {
                 (BossLife, Pickable::IGNORE),
             );
         });
-    commands
-        .spawn((
-            GateBar,
-            Name::new("Gate life"),
-            at(px(0), auto(), px(0), auto()),
-            Visibility::Hidden,
-            GlobalZIndex(5),
-            Pickable::IGNORE,
-        ))
-        .with_children(|bar| {
-            kit::gauge(
-                bar,
-                Vec2::new(GATE_BAR, 13.0),
-                Color::srgb(0.93, 0.66, 0.27),
-                (GateLife, Pickable::IGNORE),
-            );
-        });
-    commands
-        .spawn((
-            GateCount,
-            Name::new("Gate countdown"),
-            Frame::RoundBack,
-            Node {
-                width: px(GATE_RING),
-                height: px(GATE_RING),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..at(px(0), auto(), px(0), auto())
-            },
-            Visibility::Hidden,
-            GlobalZIndex(5),
-            Pickable::IGNORE,
-        ))
-        .with_children(|ring| {
-            ring.spawn((GateDigit, kit::title("", 40.0, kit::GOLD)));
-            ring.spawn((Frame::RoundReady, kit::filled(), Pickable::IGNORE));
-        });
 }
-
-const GATE_BAR: f32 = 118.0;
-const GATE_RING: f32 = 76.0;
 
 /// What was so a moment ago.
 #[derive(Default)]
@@ -407,7 +350,7 @@ fn cry(
     visibility.set_if_neq(Visibility::Inherited);
     let below_boss = boss.iter().any(|seen| *seen != Visibility::Hidden);
     let lower = if below_boss { 46.0 } else { 0.0 } + (notice.size - 1.0) * 24.0;
-    let top = px(shape.pick(86.0, 54.0, 66.0) + lower);
+    let top = px(shape.pick(86.0, 54.0, 102.0) + lower);
     let great = 1.0 + (notice.size - 1.0) * shape.pick(1.0, 0.45, 0.2);
     // the rules of its picture lie at a seventh of its height: the words stay between them
     let tall = 30.0 * great + if notice.text.is_empty() { 0.0 } else { 19.0 };
@@ -494,7 +437,7 @@ fn boss(
         return;
     }
     visibility.set_if_neq(Visibility::Inherited);
-    let top = px(shape.pick(74.0, 50.0, 60.0));
+    let top = px(shape.pick(74.0, 50.0, 98.0));
     if node.top != top {
         node.top = top;
     }
@@ -528,96 +471,9 @@ fn boss(
     }
 }
 
-/// Over the gate, as long as it matters: after a blow, while it is weak, and while it is down.
-fn gate(
-    time: Res<Time>,
-    session: Res<GameSession>,
-    scale: Res<UiScale>,
-    cameras: Query<(Entity, &Camera), With<super::super::BattleCamera>>,
-    places: TransformHelper,
-    mut bars: Query<(&mut Visibility, &mut Node), (With<GateBar>, Without<GateCount>)>,
-    mut lives: Query<&mut Gauge, With<GateLife>>,
-    mut rings: Query<(&mut Visibility, &mut Node), (With<GateCount>, Without<GateBar>)>,
-    mut digits: Query<&mut Text, With<GateDigit>>,
-    mut last: Local<(f32, f32)>,
-) {
-    let (Ok((mut bar, mut bar_node)), Ok((mut ring, mut ring_node))) =
-        (bars.single_mut(), rings.single_mut())
-    else {
-        return;
-    };
-    let whole = session.core_max_hp.max(1.0);
-    let left = (session.core_hp / whole).clamp(0.0, 1.0);
-    if left < last.0 - 0.0001 {
-        last.1 = 4.0;
-    }
-    last.0 = left;
-    last.1 -= time.delta_secs();
-    let down = session.core_hp <= 0.0;
-    let on_screen = cameras.single().ok().and_then(|(entity, camera)| {
-        let place = places.compute_global_transform(entity).ok()?;
-        camera
-            .world_to_viewport(&place, GATE_POSITION + Vec3::Y * 3.4)
-            .ok()
-            .map(|at| at / scale.0)
-    });
-    let show = |yes: bool| {
-        if yes && on_screen.is_some() && !session.finished {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        }
-    };
-    bar.set_if_neq(show(!down && (last.1 > 0.0 || left < 0.5)));
-    ring.set_if_neq(show(down));
-    let Some(spot) = on_screen else {
-        return;
-    };
-    let put = |node: &mut Mut<Node>, size: Vec2| {
-        let (left, top) = (px(spot.x - size.x * 0.5), px(spot.y - size.y * 0.5));
-        if node.left != left || node.top != top {
-            (node.left, node.top) = (left, top);
-        }
-    };
-    put(&mut bar_node, Vec2::new(GATE_BAR, 13.0));
-    put(&mut ring_node, Vec2::splat(GATE_RING));
-    for mut life in &mut lives {
-        if life.value != left {
-            life.value = left;
-        }
-    }
-    let count = countdown(&session);
-    for mut digit in &mut digits {
-        if digit.0 != count {
-            digit.0.clone_from(&count);
-        }
-    }
-}
-
-fn countdown(session: &GameSession) -> String {
-    let left = if session.gate_revive_remaining > 0.0 {
-        session.gate_revive_remaining
-    } else {
-        GATE_REBUILD_SECONDS
-    };
-    left.ceil().clamp(1.0, GATE_REBUILD_SECONDS).to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_gate_counts_four_steps() {
-        let mut session = GameSession {
-            core_hp: 0.0,
-            ..default()
-        };
-        for (left, expected) in [(0.0, "4"), (3.01, "4"), (3.0, "3"), (2.0, "2"), (0.01, "1")] {
-            session.gate_revive_remaining = left;
-            assert_eq!(countdown(&session), expected);
-        }
-    }
 
     #[test]
     fn only_three_notices_wait_and_the_oldest_comes_first() {
@@ -635,6 +491,7 @@ mod tests {
 
     #[test]
     fn the_largest_words_fit_into_every_window() {
+        let mut faults = Vec::new();
         for window in kit::bench::WINDOWS {
             let mut app = kit::bench::app(window, GameLanguage::English);
             app.init_resource::<GameSession>()
@@ -647,13 +504,15 @@ mod tests {
                 "The last life is spent",
                 kit::RED,
             );
-            kit::bench::check(&mut app, "Herald");
+            faults.extend(kit::bench::check(&mut app, "Herald"));
             let world = app.world_mut();
             let mut lines = world.query_filtered::<&ComputedNode, With<Line>>();
             for line in lines.iter(world) {
-                assert!(line.size.x < window.x * 0.92, "{window}: {}", line.size);
+                let size = line.size * line.inverse_scale_factor;
+                assert!(size.x < window.x * 0.92, "{window}: {size}");
             }
         }
+        kit::bench::none(faults);
     }
 
     fn field() -> App {

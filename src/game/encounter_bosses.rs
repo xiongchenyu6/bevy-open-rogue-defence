@@ -66,7 +66,7 @@ const PHASE: AdventureAbility = AdventureAbility {
     name_en: "Desperate fury",
     name_zh: "半血狂暴",
     description_en: "Below half its life it strikes 25% faster, wider and 35% harder.",
-    description_zh: "生命低于一半后，出手加快25%，范围更大，伤害提高35%。",
+    description_zh: "生命低于一半后，出手加快 25%，范围更大，伤害提高 35%。",
 };
 pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
     AdventureBossDef {
@@ -85,7 +85,7 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
                 name_en: "Rending fan",
                 name_zh: "裂焰扇爪",
                 description_en: "Claws in a wide arc before it: 200% of a blow. Get behind it.",
-                description_zh: "横扫身前的扇形区域，造成200%攻击力的伤害。绕到它背后。",
+                description_zh: "横扫身前的扇形区域，造成 200% 攻击力的伤害。绕到它背后。",
             },
             AdventureAbility {
                 name_en: "Meteor triad",
@@ -139,13 +139,13 @@ pub const ADVENTURE_BOSSES: [AdventureBossDef; 3] = [
                 name_en: "Venom pods",
                 name_zh: "疫毒孢囊",
                 description_en: "Three pools of poison lie on the road for 5 s. Do not stand in them.",
-                description_zh: "三处毒池在路面上停留5秒。不要站在里面。",
+                description_zh: "三处毒池在路面上停留 5 秒。不要站在里面。",
             },
             AdventureAbility {
                 name_en: "Plague burst",
                 name_zh: "疫颚爆种",
                 description_en: "A spore bursts where you stand: 220% of a blow. Dash away.",
-                description_zh: "孢子在你脚下爆开，造成220%攻击力的伤害。及时冲刺。",
+                description_zh: "孢子在你脚下爆开，造成 220% 攻击力的伤害。及时冲刺。",
             },
             PHASE,
         ],

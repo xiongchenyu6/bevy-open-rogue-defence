@@ -106,7 +106,8 @@ pub(super) fn lay(
                     width: shape.pick(px(1080), percent(98), percent(97)),
                     max_width: percent(98),
                     max_height: percent(99),
-                    padding: UiRect::axes(px(shape.pick(28, 14, 14)), px(shape.pick(22, 10, 16))),
+                    padding: Frame::Panel
+                        .room(shape.pick(17.0, 4.0, 4.0), shape.pick(11.0, 4.0, 5.0)),
                     ..kit::column(shape.pick(16.0, 7.0, 10.0))
                 },
             ))
@@ -196,15 +197,15 @@ fn head(panel: &mut ChildSpawnerCommands, face: &Face) {
             head.spawn((
                 Frame::Plain,
                 Node {
-                    padding: UiRect::axes(px(12), px(5)),
+                    padding: Frame::Plain.room(6.0, 3.0),
                     ..kit::row(8.0)
                 },
                 Interaction::default(),
                 Hint::new(
-                    pick("Skulls", "击杀数"),
+                    pick("Skulls", "骷髅"),
                     pick(
                         "One for every enemy that falls. The traders take nothing else.",
-                        "每击败一名敌人获得一枚，黑市只认它。",
+                        "每击败一名敌人获得一枚，商人只收骷髅。",
                     ),
                 ),
             ))
@@ -244,8 +245,9 @@ fn card(
 ) {
     let shape = face.shape;
     let name = good.item.name(face.language);
+    let frame = Frame::card(good.item.build_rarity());
     let mut card = goods.spawn((
-        Frame::card(good.item.build_rarity()),
+        frame,
         Name::new(format!("Market goods {place}")),
         Node {
             flex_basis: if shape == Shape::Tall { auto() } else { px(0) },
@@ -259,8 +261,8 @@ fn card(
             },
             align_items: AlignItems::Center,
             column_gap: px(11),
-            row_gap: px(shape.pick(7, 3, 0)),
-            padding: UiRect::all(px(shape.pick(16, 10, 12))),
+            row_gap: px(shape.pick(7, 2, 0)),
+            padding: frame.room(shape.pick(6.0, 5.0, 5.0), shape.pick(5.0, 3.5, 4.5)),
             ..default()
         },
         UiTransform::default(),
@@ -291,7 +293,7 @@ fn card(
     card.with_children(|card| {
         kit::tile(
             card,
-            shape.pick(104.0, 52.0, 70.0),
+            shape.pick(104.0, 46.0, 70.0),
             good.item.id(),
             (Worth(good.item.build_rarity()), Pickable::IGNORE),
         );
@@ -347,11 +349,19 @@ fn part(parent: &mut ChildSpawnerCommands, face: &Face, says: &Words, size: f32)
     };
     let name = recipe.name(face.language);
     parent
-        .spawn((kit::row(5.0), Pickable::IGNORE))
+        .spawn((
+            Node {
+                max_width: percent(100),
+                ..kit::row(5.0)
+            },
+            Pickable::IGNORE,
+        ))
         .with_children(|line| {
             picture(line, recipe.id(), size * 1.45, false);
             line.spawn(words(
                 match (last, face.language.is_chinese()) {
+                    // on a narrow card the picture says that it is a part
+                    _ if face.shape == Shape::Low => name.into(),
                     (true, false) => format!("Completes {name}"),
                     (false, false) => format!("Part of {name}"),
                     (true, true) => format!("集齐「{name}」"),
@@ -375,7 +385,7 @@ fn take(parent: &mut ChildSpawnerCommands, face: &Face, place: usize, good: &Goo
             pick("Reserved", "已预定"),
             pick(
                 "It is yours as soon as you have the skulls for it. Press again to let it go.",
-                "击杀数足够时自动购买。再次点击可取消。",
+                "骷髅足够时自动购买。再次点击可取消。",
             )
             .into(),
         )
@@ -385,7 +395,7 @@ fn take(parent: &mut ChildSpawnerCommands, face: &Face, place: usize, good: &Goo
             pick("Reserve", "预定"),
             pick(
                 "The trader sets it aside for you and hands it over as soon as you have the skulls for it.",
-                "商人为你保留此物，击杀数足够时自动购买。",
+                "商人为你保留此物，骷髅足够时自动购买。",
             )
             .into(),
         )
@@ -620,8 +630,8 @@ fn changes(
         ("Critical", "暴击", true),
         ("Lifesteal", "吸血", true),
         ("Echo", "回响", true),
-        ("Summons' pace", "召唤物攻速", true),
-        ("After-effects", "元素余波", true),
+        ("Summon speed", "召唤物攻速", true),
+        ("After effects", "元素余波", true),
         ("Summon power", "召唤强度", false),
         ("More summons", "额外召唤", false),
     ];

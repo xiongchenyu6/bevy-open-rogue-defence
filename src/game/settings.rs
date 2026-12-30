@@ -329,7 +329,7 @@ fn everything(page: &mut ChildSpawnerCommands, face: Face, keys: bool) {
         Node {
             width: shape.pick(px(500), px(780), percent(95)),
             align_items: AlignItems::Center,
-            padding: UiRect::axes(px(shape.pick(34, 26, 22)), px(shape.pick(26, 14, 24))),
+            padding: Frame::Panel.room(shape.pick(23.0, 15.0, 11.0), shape.pick(15.0, 4.0, 13.0)),
             ..kit::column(shape.pick(16.0, 8.0, 18.0))
         },
     ))
@@ -584,7 +584,7 @@ fn question(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
         Node {
             width: shape.pick(px(500), px(520), percent(92)),
             align_items: AlignItems::Center,
-            padding: UiRect::axes(px(30), px(26)),
+            padding: Frame::Panel.room(19.0, 15.0),
             ..kit::column(18.0)
         },
     ))
@@ -650,6 +650,37 @@ fn question(page: &mut ChildSpawnerCommands, face: Face, way: Way) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_and_its_questions_fit_into_every_window() {
+        let mut faults = Vec::new();
+        for window in kit::bench::WINDOWS {
+            for language in GameLanguage::ALL {
+                let mut app = kit::bench::app(window, language);
+                app.init_resource::<GameSession>()
+                    .init_resource::<OnboardingState>()
+                    .insert_resource(AudioPreferences {
+                        music: 50,
+                        effects: 95,
+                        muted: false,
+                    })
+                    .insert_resource(AudioSaveStatus { failed: true })
+                    .add_systems(PostUpdate, lay.before(kit::Look));
+                for menu in [true, false] {
+                    for asked in [None, Some(Way::Chapters), Some(Way::Desktop)] {
+                        app.insert_resource(CampaignMenu(menu))
+                            .insert_resource(SettingsState {
+                                open: true,
+                                asked,
+                                ..default()
+                            });
+                        faults.extend(kit::bench::check(&mut app, "Settings"));
+                    }
+                }
+            }
+        }
+        kit::bench::none(faults);
+    }
 
     fn page() -> App {
         let mut app = App::new();

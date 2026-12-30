@@ -2,7 +2,7 @@
 //! window. What is dealt and what a card does when it is taken is decided in `progression.rs`.
 use crate::game::{
     BondId, ControlScheme, DraftAction, DraftActionButton, DraftButton, DraftChoice, DraftKind,
-    DraftRoot, DraftState, GameLanguage, GameSession,
+    DraftRoot, DraftState, GameLanguage, GameSession, SkillId,
     content::Rarity,
     controller_input::ControllerDisabled,
     kit::{self, Arrive, Asleep, Fact, Frame, Hint, Press, Raise, Shape, Worth, words},
@@ -12,6 +12,8 @@ use crate::game::{
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 use std::borrow::Cow;
+
+pub(super) mod family;
 
 /// The card in the hand. On a touch screen the first tap only picks a card up.
 #[derive(Resource, Default)]
@@ -51,17 +53,9 @@ struct Offer {
     facts: Vec<Fact>,
     /// what else it brings, or what it costs
     more: Option<(String, Color)>,
+    /// for the card of words, where there is no room to say it
     hint: String,
     asleep: bool,
-}
-
-impl Offer {
-    /// About how many lines there are under the marks of an upright card. A Chinese character is as
-    /// wide as two letters and has three bytes: bytes measure both languages.
-    fn lines(&self) -> usize {
-        let more = self.more.as_ref().map_or(0, |(more, _)| more.len());
-        self.text.len().div_ceil(28) + more.div_ceil(30) + self.facts.len()
-    }
 }
 
 #[derive(SystemParam)]
@@ -97,10 +91,17 @@ impl Teller<'_> {
     /// One line under the heading where the cards alone do not explain what is asked.
     fn question(&self) -> Option<String> {
         let language = *self.book.language;
+        if let Some(DraftChoice::EvolveUr { .. }) = self.draft.choices.first() {
+            let once = self.pick(
+                "One path for this expedition. It stays when another commander joins.",
+                "本次远征只能选择一条道路，招募其他指挥官后依然保留。",
+            );
+            return Some(once.into());
+        }
         let new = self.draft.pending_bond_replacement?;
         Some(if language.is_chinese() {
             format!(
-                "手中已有七组羁绊。为「{}」舍弃其中一组，其卡片与效果随之失去。",
+                "手中已有七组羁绊。为「{}」舍弃其中一组，其卡牌与效果随之失去。",
                 bond_card_name(language, new)
             )
         } else {
@@ -141,7 +142,7 @@ impl Teller<'_> {
                     marks: marks(rank, 1, skill.definition().max_rank),
                     text: skill_details::sentence(language, skill).into(),
                     facts: self.book.facts(skill, rank, build),
-                    hint: self.book.footnote(skill, rank),
+                    more: self.footnote(skill, rank),
                     ..blank
                 }
             }
@@ -152,7 +153,7 @@ impl Teller<'_> {
                 kind: self.pick("Ascension", "升华").into(),
                 marks: marks(tier - 1, 1, 3),
                 text: skill_evolution::sentence(language, skill).into(),
-                hint: skill_evolution::stages(language).into(),
+                more: Some((skill_evolution::stages(language).into(), kit::SOFT)),
                 ..blank
             },
             DraftChoice::EvolveUr { skill, path } => Offer {
@@ -160,12 +161,6 @@ impl Teller<'_> {
                 title: ur_evolution::name(language, skill, path).into(),
                 kind: skill_name(language, skill),
                 text: ur_evolution::sentence(language, skill, path).into(),
-                hint: self
-                    .pick(
-                        "One path for this expedition. It stays when another commander joins.",
-                        "本次远征只能选择一条道路，招募其他指挥官后依然保留。",
-                    )
-                    .into(),
                 ..blank
             },
             DraftChoice::ReplaceSkill { old, new } => {
@@ -183,7 +178,7 @@ impl Teller<'_> {
                     marks: marks(0, 1, new.definition().max_rank),
                     text: skill_details::sentence(language, new).into(),
                     facts: self.book.facts(new, 0, &without),
-                    hint: self.book.footnote(new, 0),
+                    more: self.footnote(new, 0),
                     ..blank
                 }
             }
@@ -237,19 +232,29 @@ impl Teller<'_> {
                     title: event.name(language).into(),
                     text: event.effect(language).into(),
                     more: Some((
-                        format!("{}{}", self.pick("But: ", "代价："), event.cost(language)),
+                        format!(
+                            "{}{}{}",
+                            self.pick("But: ", "代价："),
+                            event.cost(language),
+                            if affordable {
+                                ""
+                            } else {
+                                self.pick(" You do not have that much.", "金币不足。")
+                            }
+                        ),
                         kit::RED,
                     )),
-                    hint: if affordable {
-                        String::new()
-                    } else {
-                        self.pick("Not enough gold.", "金币不足。").into()
-                    },
                     asleep: !affordable,
                     ..blank
                 }
             }
         }
+    }
+
+    /// What a skill grows with and what it waits for.
+    fn footnote(&self, skill: SkillId, rank: u8) -> Option<(String, Color)> {
+        let note = self.book.footnote(skill, rank);
+        (!note.is_empty()).then_some((note, kit::SOFT))
     }
 
     /// The bonus of a family that is not reached yet; the last one if all are.
@@ -331,13 +336,19 @@ fn marks(has: u8, gets: u8, of: u8) -> Vec<Mark> {
 /// How the cards of a hand lie.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Lie {
-    /// upright, the picture of this size above, everything on it
-    Upright(u16),
+    /// upright, the picture above, everything on it
+    Upright,
     /// the picture beside the title, everything on it
     Across,
     /// only picture, title and marks; for more than four cards
     Small,
 }
+
+/// How large an upright card is, and how far apart the parts of it lie.
+const CARD: Vec2 = Vec2::new(252.0, 396.0);
+const GAP: f32 = 8.0;
+/// And a small one on a monitor, where four lie side by side.
+const SMALL: Vec2 = Vec2::new(150.0, 176.0);
 
 pub(super) fn deal(
     mut commands: Commands,
@@ -371,9 +382,7 @@ pub(super) fn deal(
         .collect();
     let lie = match *shape {
         _ if offers.len() > 4 => Lie::Small,
-        // the pictures of a hand are equally large, and make room when one card has much to say
-        Shape::Wide if offers.iter().any(|offer| offer.lines() > 7) => Lie::Upright(82),
-        Shape::Wide => Lie::Upright(120),
+        Shape::Wide => Lie::Upright,
         Shape::Low | Shape::Tall => Lie::Across,
     };
     // on a monitor the cards lie between the march and the deck: what he has helps to choose
@@ -392,7 +401,7 @@ pub(super) fn deal(
         .entity(root)
         .despawn_children()
         .with_children(|table| {
-            let size = shape.pick(34.0, 24.0, 27.0);
+            let size = shape.pick(34.0, 24.0, 25.0);
             table
                 .spawn(Node {
                     align_items: AlignItems::Center,
@@ -424,28 +433,45 @@ pub(super) fn deal(
                 });
             table
                 .spawn(Node {
-                    flex_direction: if *shape == Shape::Tall && lie == Lie::Across {
-                        FlexDirection::Column
-                    } else {
-                        FlexDirection::Row
-                    },
-                    flex_wrap: if lie == Lie::Small {
-                        FlexWrap::Wrap
-                    } else {
-                        FlexWrap::NoWrap
-                    },
-                    justify_content: JustifyContent::Center,
-                    column_gap: px(shape.pick(24.0, 10.0, 10.0)),
-                    row_gap: px(10),
-                    margin: UiRect::vertical(px(shape.pick(18.0, 8.0, 14.0))),
+                    margin: UiRect::vertical(px(shape.pick(18.0, 8.0, 7.0))),
                     // the cards of a phone are parts of this width
                     width: shape.pick(auto(), percent(98), percent(98)),
-                    max_width: percent(98),
-                    ..default()
+                    ..kit::row(24.0)
                 })
-                .with_children(|row| {
-                    for (index, offer) in offers.iter().enumerate() {
-                        card(row, offer, index, *shape, lie, keys, again);
+                .with_children(|hand| {
+                    hand.spawn(Node {
+                        flex_direction: if *shape == Shape::Tall && lie == Lie::Across {
+                            FlexDirection::Column
+                        } else {
+                            FlexDirection::Row
+                        },
+                        flex_wrap: if lie == Lie::Small {
+                            FlexWrap::Wrap
+                        } else {
+                            FlexWrap::NoWrap
+                        },
+                        justify_content: JustifyContent::Center,
+                        column_gap: px(shape.pick(24.0, 10.0, 10.0)),
+                        row_gap: px(10),
+                        width: shape.pick(auto(), percent(100), percent(100)),
+                        max_width: if lie == Lie::Small && *shape == Shape::Wide {
+                            px(4.0 * SMALL.x + 3.0 * 24.0)
+                        } else {
+                            auto()
+                        },
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        for (index, offer) in offers.iter().enumerate() {
+                            card(row, offer, index, *shape, lie, keys, again);
+                        }
+                    });
+                    let bonds = matches!(
+                        teller.draft.kind,
+                        Some(DraftKind::Bond | DraftKind::BondReplacement)
+                    );
+                    if bonds && *shape == Shape::Wide {
+                        family::plate(hand);
                     }
                 });
             table
@@ -453,7 +479,7 @@ pub(super) fn deal(
                     flex_wrap: FlexWrap::Wrap,
                     justify_content: JustifyContent::Center,
                     row_gap: px(8),
-                    ..kit::row(shape.pick(14.0, 10.0, 8.0))
+                    ..kit::row(shape.pick(14.0, 10.0, 6.0))
                 })
                 .with_children(|row| choices(row, &teller, *shape, scheme.touch()));
         });
@@ -466,7 +492,11 @@ fn choices(row: &mut ChildSpawnerCommands, teller: &Teller, shape: Shape, touch:
             Press::Plain,
             label,
             None,
-            Node::default(),
+            Node {
+                // all four lie beside each other on an upright phone
+                padding: UiRect::axes(px(shape.pick(18.0, 14.0, 11.0)), px(8)),
+                ..default()
+            },
             (
                 DraftActionButton(action),
                 Hint::new(title, text),
@@ -487,7 +517,7 @@ fn choices(row: &mut ChildSpawnerCommands, teller: &Teller, shape: Shape, touch:
         kind,
         Some(DraftKind::BondReplacement | DraftKind::Encounter)
     ) {
-        let label = teller.pick("Other cards", "换一批");
+        let label = teller.pick("Redeal", "换一批");
         action(
             DraftAction::Refresh,
             format!("{label} ×{left}"),
@@ -506,7 +536,7 @@ fn choices(row: &mut ChildSpawnerCommands, teller: &Teller, shape: Shape, touch:
             label.into(),
             label,
             teller.pick(
-                "The cards go back and you may deal once more another time.",
+                "The cards go back, and you gain a redeal for another time.",
                 "放弃这手牌，换取一次重新发牌的机会。",
             ),
         );
@@ -528,7 +558,7 @@ fn choices(row: &mut ChildSpawnerCommands, teller: &Teller, shape: Shape, touch:
             teller.pick("Take", "选取"),
             None,
             Node {
-                min_width: px(shape.pick(180.0, 150.0, 130.0)),
+                min_width: px(shape.pick(180.0, 150.0, 96.0)),
                 ..default()
             },
             (TakeButton, Name::new("Take")),
@@ -547,7 +577,7 @@ fn card(
     again: bool,
 ) {
     let (width, height) = match lie {
-        Lie::Upright(_) => (px(252), px(396)),
+        Lie::Upright => (px(CARD.x), px(CARD.y)),
         Lie::Across => shape.pick(
             (px(300), px(300)),
             (percent(32.5), px(268)),
@@ -555,31 +585,31 @@ fn card(
             (percent(100), auto()),
         ),
         Lie::Small => shape.pick(
-            (px(150), px(212)),
+            (px(SMALL.x), px(SMALL.y)),
             (percent(23.5), px(92)),
             (percent(47), px(92)),
         ),
     };
+    let frame = Frame::card(offer.rarity);
     let mut card = row.spawn((
         kit::Raise::default(),
         DraftButton(index),
-        Frame::card(offer.rarity),
+        frame,
         Name::new(format!("Card {}", index + 1)),
         Node {
             width,
             height,
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            row_gap: px(if let Lie::Upright(_) = lie { 8 } else { 6 }),
-            padding: UiRect::all(px(match lie {
-                Lie::Upright(_) => 20,
-                Lie::Across => 15,
-                Lie::Small => 12,
-            })),
+            row_gap: px(if lie == Lie::Upright { GAP } else { 5.0 }),
+            padding: match lie {
+                Lie::Upright => frame.room(8.0, 6.0),
+                Lie::Across | Lie::Small => frame.room(8.0, shape.pick(5.0, 5.0, 4.4)),
+            },
             ..default()
         },
     ));
-    if !offer.hint.is_empty() {
+    if shape != Shape::Wide && !offer.hint.is_empty() {
         card.insert(Hint::new(offer.title.clone(), offer.hint.clone()));
     }
     if offer.asleep {
@@ -589,12 +619,12 @@ fn card(
         card.insert(Arrive::after(index as f32 * 0.07));
     }
     card.with_children(|card| match lie {
-        Lie::Upright(picture) => {
+        Lie::Upright => {
             kit::tile(
                 card,
-                picture.into(),
+                120.0,
                 offer.picture.clone(),
-                (Worth(offer.rarity), Pickable::IGNORE),
+                (Face, Worth(offer.rarity), Pickable::IGNORE),
             );
             name(card, offer, 22.0, Justify::Center);
             body(card, offer, 16.0, Justify::Center, false);
@@ -607,7 +637,7 @@ fn card(
             .with_children(|head| {
                 kit::tile(
                     head,
-                    shape.pick(90.0, 62.0, 60.0),
+                    shape.pick(90.0, 62.0, 54.0),
                     offer.picture.clone(),
                     (Worth(offer.rarity), Pickable::IGNORE),
                 );
@@ -631,12 +661,12 @@ fn card(
             card.spawn(Node {
                 width: percent(100),
                 height: percent(100),
-                ..kit::row(9.0)
+                ..kit::row(7.0)
             })
             .with_children(|head| {
                 kit::tile(
                     head,
-                    50.0,
+                    46.0,
                     offer.picture.clone(),
                     (Worth(offer.rarity), Pickable::IGNORE),
                 );
@@ -644,17 +674,17 @@ fn card(
                     flex_shrink: 1.0,
                     ..kit::column(4.0)
                 })
-                .with_children(|words| name(words, offer, 15.0, Justify::Left));
+                .with_children(|words| name(words, offer, 14.0, Justify::Left));
             });
         }
         Lie::Small => {
             kit::tile(
                 card,
-                92.0,
+                66.0,
                 offer.picture.clone(),
                 (Worth(offer.rarity), Pickable::IGNORE),
             );
-            name(card, offer, 17.0, Justify::Center);
+            name(card, offer, 16.0, Justify::Center);
         }
     });
     if keys {
@@ -729,10 +759,13 @@ fn body(
             .entity(line)
             .insert(TextLayout::justify(justify));
     });
-    card.spawn(Node {
-        flex_grow: 1.0,
-        ..default()
-    });
+    if !upright_phone {
+        // the rest lies at the lower end, as far down on every card
+        card.spawn(Node {
+            flex_grow: 1.0,
+            ..default()
+        });
+    }
     if let Some((more, colour)) = &offer.more {
         card.spawn(Node {
             width: percent(100),
@@ -750,6 +783,44 @@ fn body(
         kit::facts_aside(card, &offer.facts, size * 0.92);
     } else {
         kit::facts(card, &offer.facts, size * 0.92);
+    }
+}
+
+/// The picture of an upright card.
+#[derive(Component)]
+pub(super) struct Face;
+
+/// The pictures of a hand are equally large, and make room for the card that has most to say.
+pub(super) fn make_room(
+    cards: Query<(&ComputedNode, &Children), With<DraftButton>>,
+    parts: Query<(&ComputedNode, &Node), Without<Face>>,
+    mut faces: Query<(&ComputedNode, &mut Node), With<Face>>,
+) {
+    let mut over = 0.0_f32;
+    for (card, children) in &cards {
+        // not laid out yet, or without a picture that could give way
+        if card.size.y == 0.0 || !children.iter().any(|child| faces.contains(child)) {
+            return;
+        }
+        let measure = |child| {
+            let face = faces.get(child).map(|(part, _)| part.size.y);
+            face.ok().or_else(|| {
+                let (part, node) = parts.get(child).ok()?;
+                (node.position_type == PositionType::Relative).then_some(part.size.y)
+            })
+        };
+        let heights: Vec<f32> = children.iter().filter_map(measure).collect();
+        let gaps = GAP * (heights.len() as f32 - 1.0);
+        let room =
+            (card.content_box().height() - heights.iter().sum::<f32>()) * card.inverse_scale_factor;
+        over = over.max(gaps - room);
+    }
+    if over > 0.5 {
+        for (_, mut face) in &mut faces {
+            if let Val::Px(size) = face.width {
+                (face.width, face.height) = (px(size - over), px(size - over));
+            }
+        }
     }
 }
 

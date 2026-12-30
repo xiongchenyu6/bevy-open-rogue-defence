@@ -59,24 +59,27 @@ pub fn relic_description(index: u8, language: GameLanguage) -> &'static str {
     match index {
         0 => language.pick(
             "Every 5th attack calls 3 meteors. Each deals 150% attack and 60% spell power within 3.5 m and sets everybody on fire.",
-            "每第5次攻击召来3颗陨星，各在3.5米内造成150%攻击力加60%法术强度的伤害，并点燃敌人。",
+            "每第 5 次攻击召来 3 颗陨星，各在 3.5 米内造成 150% 攻击力加 60% 法术强度的伤害，并点燃敌人。",
         ),
         1 => language.pick(
             "Every 4th attack bursts into ice: 180% attack and 120% spell power within 5 m, and everybody freezes for 2 s.",
-            "每第4次攻击引发冰爆，在5米内造成180%攻击力加120%法术强度的伤害，并冻结敌人2秒。",
+            "每第 4 次攻击引发冰爆，在 5 米内造成 180% 攻击力加 120% 法术强度的伤害，并冻结敌人 2 秒。",
         ),
         _ => language.pick(
             "Every 6th attack infects everybody within 4 m for 6 s: 30% attack and 20% spell power each second. After 2 s it spreads.",
-            "每第6次攻击感染4米内的敌人6秒，每秒造成30%攻击力加20%法术强度的伤害；2秒后向周围传播。",
+            "每第 6 次攻击感染 4 米内的敌人 6 秒，每秒造成 30% 攻击力加 20% 法术强度的伤害；2 秒后向周围传播。",
         ),
     }
 }
 /// The same in a few words, for the moment it is won.
 pub(crate) fn relic_word(index: u8, language: GameLanguage) -> &'static str {
     match index {
-        0 => language.pick("Every 5th attack calls meteors", "每第5次攻击召来陨星"),
-        1 => language.pick("Every 4th attack bursts into ice", "每第4次攻击引发冰爆"),
-        _ => language.pick("Every 6th attack spreads the plague", "每第6次攻击散布瘟疫"),
+        0 => language.pick("Every 5th attack calls meteors", "每第 5 次攻击召来陨星"),
+        1 => language.pick("Every 4th attack bursts into ice", "每第 4 次攻击引发冰爆"),
+        _ => language.pick(
+            "Every 6th attack spreads the plague",
+            "每第 6 次攻击散布瘟疫",
+        ),
     }
 }
 pub(crate) fn relic_picture(index: u8) -> &'static str {

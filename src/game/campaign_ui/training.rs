@@ -6,44 +6,94 @@ use crate::game::{
     kit::Frame,
 };
 
-fn lesson(language: GameLanguage, what: usize) -> (&'static str, &'static str, &'static str) {
+/// The picture of what can be learned, its name, what it is good for, and the whole of it.
+fn lesson(language: GameLanguage, what: usize) -> (&'static str, [&'static str; 3]) {
     let (icon, english, chinese) = [
         (
             "strength_training",
-            ("Strength", "14 life each"),
-            ("力量", "每点 14 点生命"),
+            [
+                "Strength",
+                "14 life each",
+                "You set out with more Strength. Each point gives 14 life, and 1 attack too where it is the commander's main attribute.",
+            ],
+            [
+                "力量",
+                "每点 14 点生命",
+                "出征时力量更高。每点力量提供 14 点生命上限；若力量是指挥官的主属性，还提供 1 点攻击力。",
+            ],
         ),
         (
             "agility_training",
-            ("Agility", "faster attacks and steps"),
-            ("敏捷", "提高攻击与移动速度"),
+            [
+                "Agility",
+                "faster attacks and steps",
+                "You set out with more Agility. 10 points give 0.28 attacks and 0.35 m a second, and each gives 1 attack too where it is the commander's main attribute.",
+            ],
+            [
+                "敏捷",
+                "提高攻击与移动速度",
+                "出征时敏捷更高。每 10 点敏捷提供每秒 0.28 次攻击与 0.35 米移动速度；若敏捷是指挥官的主属性，每点还提供 1 点攻击力。",
+            ],
         ),
         (
             "intelligence_training",
-            ("Intelligence", "2 spell power each"),
-            ("智力", "每点 2 点法术强度"),
+            [
+                "Intelligence",
+                "2 spell power each",
+                "You set out with more Intelligence. Each point gives 2 spell power, 10 carry your shots 0.25 m further, and each gives 1 attack too where it is the commander's main attribute.",
+            ],
+            [
+                "智力",
+                "每点 2 点法术强度",
+                "出征时智力更高。每点智力提供 2 点法术强度，每 10 点增加 0.25 米射程；若智力是指挥官的主属性，每点还提供 1 点攻击力。",
+            ],
         ),
         (
             "vitality",
-            ("Life", "to endure more"),
-            ("生命", "承受更多伤害"),
+            [
+                "Life",
+                "to endure more",
+                "You set out with more life: enemies need more blows to fell you.",
+            ],
+            [
+                "生命",
+                "承受更多伤害",
+                "出征时生命上限更高，能承受更多攻击。",
+            ],
         ),
         (
             "attack",
-            ("Attack", "for every weapon"),
-            ("攻击力", "对所有武器生效"),
+            [
+                "Attack",
+                "for every weapon",
+                "You set out with more attack. The basic attack grows with it, and so do your summons.",
+            ],
+            [
+                "攻击力",
+                "对所有武器生效",
+                "出征时攻击力更高，普通攻击与召唤物的伤害随之提升。",
+            ],
         ),
         (
             "insight",
-            ("Spell power", "for every skill"),
-            ("法术强度", "对所有技能生效"),
+            [
+                "Spell power",
+                "for every skill",
+                "You set out with more spell power. The cards of skills say how far they grow with it.",
+            ],
+            [
+                "法术强度",
+                "对所有技能生效",
+                "出征时法术强度更高。技能卡牌会说明其受法术强度提升的程度。",
+            ],
         ),
     ][what];
-    if language.is_chinese() {
-        (icon, chinese.0, chinese.1)
+    let words = if language.is_chinese() {
+        chinese
     } else {
-        (icon, english.0, english.1)
-    }
+        english
+    };
+    (icon, words)
 }
 
 pub(super) fn lay(page: &mut ChildSpawnerCommands, face: &Face, progress: &CampaignProgress) {
@@ -117,16 +167,18 @@ pub(super) fn lay(page: &mut ChildSpawnerCommands, face: &Face, progress: &Campa
 
 fn card(cards: &mut ChildSpawnerCommands, face: &Face, progress: &CampaignProgress, what: usize) {
     let (shape, language) = (face.shape, face.language);
-    let (icon, name, text) = lesson(language, what);
+    let (icon, [name, text, whole]) = lesson(language, what);
     let level = progress.upgrades[what];
     let gain = |level: u8| format!("+{}", f32::from(level) * UPGRADE_PER_LEVEL[what]);
     cards
         .spawn((
             Frame::Panel,
+            Interaction::default(),
+            kit::Hint::new(name, whole),
             Name::new(format!("Campaign upgrade card {what}")),
             Node {
                 width: shape.pick(px(330), percent(32), percent(100)),
-                padding: UiRect::all(px(shape.pick(20, 11, 11))),
+                padding: Frame::Panel.room(shape.pick(9.0, 4.0, 4.0), shape.pick(9.0, 4.0, 4.0)),
                 flex_direction: if shape == Shape::Tall {
                     FlexDirection::Row
                 } else {
@@ -166,12 +218,12 @@ fn card(cards: &mut ChildSpawnerCommands, face: &Face, progress: &CampaignProgre
                     }
                 });
             };
-            let mut words_side = kit::row(shape.pick(14.0, 9.0, 10.0));
+            let mut words_side = kit::row(shape.pick(14.0, 9.0, 8.0));
             if shape == Shape::Tall {
                 (words_side.flex_basis, words_side.flex_grow) = (px(0), 1.0);
             }
             card.spawn(words_side).with_children(|line| {
-                kit::tile(line, shape.pick(72.0, 46.0, 54.0), icon, Pickable::IGNORE);
+                kit::tile(line, shape.pick(72.0, 46.0, 50.0), icon, Pickable::IGNORE);
                 line.spawn(Node {
                     flex_basis: px(0),
                     flex_grow: 1.0,
@@ -188,9 +240,7 @@ fn card(cards: &mut ChildSpawnerCommands, face: &Face, progress: &CampaignProgre
                             gains(line);
                         }
                     });
-                    if shape != Shape::Low {
-                        side.spawn(words(text, shape.pick(14.0, 12.0, 12.5), kit::SOFT));
-                    }
+                    side.spawn(words(text, shape.pick(14.0, 11.5, 12.5), kit::SOFT));
                     pips(side, level, shape);
                 });
             });

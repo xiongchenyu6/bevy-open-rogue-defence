@@ -181,7 +181,8 @@ fn lay(
                     },
                     column_gap: px(shape.pick(26, 14, 0)),
                     row_gap: px(12),
-                    padding: UiRect::axes(px(shape.pick(26, 14, 14)), px(shape.pick(24, 12, 16))),
+                    padding: Frame::Panel
+                        .room(shape.pick(15.0, 6.0, 6.0), shape.pick(13.0, 5.0, 6.0)),
                     ..default()
                 },
             ))
@@ -249,16 +250,17 @@ fn who(panel: &mut ChildSpawnerCommands, assets: &AssetServer, sources: &Sources
             if shape == Shape::Low {
                 kit::medal(who, 92.0, picture, ());
             } else {
+                let frame = Frame::card(hero.rarity);
                 who.spawn((
-                    Frame::card(hero.rarity),
+                    frame,
                     Node {
                         height: px(284),
                         flex_shrink: 0.0,
-                        padding: UiRect::all(px(13)),
+                        padding: frame.room(4.0, 4.0),
                         ..default()
                     },
                 ))
-                .with_child(portrait(assets, hero.id, Vec2::new(236.0, 258.0)));
+                .with_child(portrait(assets, hero.id, Vec2::new(230.0, 252.0)));
             }
             who.spawn(Node {
                 align_items: if shape == Shape::Low {
@@ -353,7 +355,7 @@ fn tabs(side: &mut ChildSpawnerCommands, face: &Face) {
         ] {
             let mut node = kit::row(6.0);
             node.justify_content = JustifyContent::Center;
-            node.min_height = px(shape.pick(42, 34, 42));
+            node.min_height = px(shape.pick(42, 38, 42));
             node.padding = UiRect::horizontal(px(shape.pick(18, 12, 8)));
             node.flex_grow = if shape == Shape::Tall { 1.0 } else { 0.0 };
             node.flex_shrink = 0.0;

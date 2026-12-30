@@ -250,6 +250,7 @@ struct Screen {
 #[derive(Component)]
 struct Still {
     stage: usize,
+    shape: Shape,
     born: f32,
     age: f32,
 }
@@ -346,16 +347,19 @@ fn lay(
     };
     let newest = stills.iter().max_by(|a, b| a.born.total_cmp(&b.born));
     if !report_shown(&face)
-        && (kept.is_none() || newest.is_none_or(|still| still.stage != face.stage))
+        && (kept.is_none()
+            || newest.is_none_or(|still| (still.stage, still.shape) != (face.stage, face.shape)))
     {
         commands.entity(screen).with_child((
             Still {
                 stage: face.stage,
+                shape: face.shape,
                 born: time.elapsed_secs(),
                 age: 0.0,
             },
             Cover {
-                focus: Vec2::new(0.5, 0.5),
+                // an upright phone shows half of it: the commander and those he waits for
+                focus: Vec2::new(face.shape.pick(0.5, 0.5, 0.64), 0.5),
                 drift: 0.05,
             },
             ImageNode::new(assets.load(still(face.stage)))

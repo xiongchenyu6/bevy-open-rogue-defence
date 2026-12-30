@@ -94,8 +94,8 @@ pub(super) fn lay(
                 LinearGradient::to_right(vec![
                     ColorStop::percent(dark(0.92), 0.0),
                     ColorStop::percent(dark(0.8), 32.0),
-                    ColorStop::percent(dark(0.42), 45.0),
-                    ColorStop::percent(dark(0.0), 60.0),
+                    ColorStop::percent(dark(0.42), 44.0),
+                    ColorStop::percent(dark(0.0), 54.0),
                 ])
                 .into(),
                 LinearGradient::to_bottom(vec![
@@ -350,7 +350,7 @@ fn strip(
             card.with_children(|card| {
                 card.spawn((
                     Cover {
-                        focus: Vec2::new(0.36, 0.5),
+                        focus: Vec2::new(0.5, 0.5),
                         drift: 0.0,
                     },
                     ImageNode::new(sources.assets.load(still(stage))).with_color(if open {

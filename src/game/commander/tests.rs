@@ -1,5 +1,5 @@
 use super::*;
-use crate::game::HeroKind;
+use crate::game::{HeroKind, kit::bench};
 
 fn app() -> App {
     let mut app = App::new();
@@ -122,9 +122,10 @@ fn the_bonds_open_at_the_family_he_is_working_on() {
 
 #[test]
 fn every_page_fits_into_every_window_in_both_languages() {
-    for window in crate::game::kit::bench::WINDOWS {
+    let mut faults = Vec::new();
+    for window in bench::WINDOWS {
         for language in GameLanguage::ALL {
-            let mut app = with_everything(crate::game::kit::bench::app(window, language));
+            let mut app = with_everything(bench::app(window, language));
             let (build, vitals, effects) =
                 crate::game::market::purchased_attribute_equipment_for_test();
             app.insert_resource(build)
@@ -137,12 +138,18 @@ fn every_page_fits_into_every_window_in_both_languages() {
             for key in [KeyCode::KeyC, KeyCode::KeyH, KeyCode::KeyI] {
                 press(&mut app, key);
                 assert_eq!(screens(&mut app), 1);
-                crate::game::kit::bench::check(&mut app, "Commander close");
+                faults.extend(bench::check(&mut app, "Commander close"));
                 for text in texts(&mut app) {
                     let chinese = text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
                     assert!(language.is_chinese() || !chinese, "{window}: {text}");
                 }
             }
+            press(&mut app, KeyCode::KeyH);
+            for family in BondId::ALL {
+                app.world_mut().resource_mut::<Commander>().family = Some(family);
+                faults.extend(bench::check(&mut app, "Bond family name"));
+            }
         }
     }
+    bench::none(faults);
 }

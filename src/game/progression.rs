@@ -57,7 +57,9 @@ impl Plugin for ProgressionPlugin {
                     handle_draft_actions,
                     handle_draft_keys,
                     draft::deal,
+                    draft::make_room,
                     draft::hold,
+                    draft::family::turn,
                 )
                     .chain()
                     .in_set(ProgressionSet)

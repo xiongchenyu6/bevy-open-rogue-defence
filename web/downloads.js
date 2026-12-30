@@ -16,7 +16,7 @@ export function createDownloadUI({worker, request, language, updates}) {
   const checkUpdate = dialog.querySelector('#downloads-update-check'), applyUpdate = dialog.querySelector('#downloads-update-apply');
   window.rogueExpeditionActive = false;
   const text = {
-    en: {version: 'Installed', availableVersion: 'Available', checkUpdate: 'Check for updates', applyUpdate: 'Update & restart', expeditionUpdate: 'New version available. Return to the chapter menu to update safely.', chapter: 'Prepare expedition', manage: 'Downloads & offline play', checking: 'Checking saved resources…',
+    en: {version: 'Installed', availableVersion: 'Available', checkUpdate: 'Check for updates', applyUpdate: 'Update & restart', expeditionUpdate: 'New version available. Go back to the road first, then update.', chapter: 'Prepare expedition', manage: 'Downloads & offline play', checking: 'Checking saved resources…',
       size: n => `${n} to download`, ready: 'These resources are saved and ready to play offline.',
       shared: 'Commanders, enemies and skills are one pack for all six gates. Each gate adds its own battlefield.',
       optional: 'Download everything for offline play. Saved files are reused; only missing content is fetched.',
@@ -24,21 +24,21 @@ export function createDownloadUI({worker, request, language, updates}) {
       unavailable: 'Offline storage is unavailable. This expedition will load online.',
       online: 'Continue online', download: 'Download & play', all: 'Download all for offline play', retry: 'Retry download',
       close: 'Back', cancel: 'Cancel download', clear: 'Remove downloaded extras',
-      protected: 'Resources in an open expedition cannot be removed. Close other game windows and return to the chapter menu first.',
+      protected: 'Resources in an open expedition cannot be removed. Close other game windows and go back to the road first.',
       removed: 'Extra downloads removed. Your progress and launcher are safe.',
       core: 'Launcher & shared interface', combat: 'Commanders, enemies and skills', optionalGroup: 'Credits & supporting files',
       gates: ['The Dawn Pass', 'The Tidal Causeway', 'The Ember Foundry', 'The Frozen Bridge', 'The Green Cloister', 'The Rift Citadel'],
       saved: 'Saved', missing: 'Not downloaded', used: n => `Saved content: ${n}`},
-    'zh-CN': {version: '当前版本', availableVersion: '可用版本', checkUpdate: '检查更新', applyUpdate: '更新并重启', expeditionUpdate: '发现新版本，请先返回章节菜单，再安全更新。', chapter: '准备远征', manage: '下载与离线游玩', checking: '正在检查已保存的资源…',
+    'zh-CN': {version: '当前版本', availableVersion: '可用版本', checkUpdate: '检查更新', applyUpdate: '更新并重启', expeditionUpdate: '发现新版本。请先返回大路，再进行更新。', chapter: '准备远征', manage: '下载与离线游玩', checking: '正在检查已保存的资源…',
       size: n => `需要下载 ${n}`, ready: '资源已保存，可以离线游玩。',
-      shared: '英雄、敌人和技能为六座城关共用，每座城关另有自己的战场。',
+      shared: '指挥官、敌人和技能为六座城关共用，每座城关另有自己的战场。',
       optional: '可下载全部内容供离线游玩。已有文件会复用，只下载缺少的内容。',
       progress: (a,b) => `正在保存资源 · ${a} / ${b}`, error: '下载未完成。请检查网络和可用空间后重试，已保存文件会继续复用。',
       unavailable: '当前无法保存离线资源，本次远征将联网加载。',
       online: '联网继续', download: '下载并开始', all: '下载全部离线内容', retry: '重试下载', close: '返回', cancel: '取消下载',
-      clear: '移除已下载的额外内容', protected: '正在使用的远征资源无法移除。请关闭其他游戏窗口，并先返回章节菜单。',
+      clear: '移除已下载的额外内容', protected: '正在使用的远征资源无法移除。请关闭其他游戏窗口，并先返回大路。',
       removed: '额外下载已移除，游戏进度和启动资源已保留。',
-      core: '启动与公共界面', combat: '英雄、敌人与技能', optionalGroup: '制作名单与附属文件',
+      core: '启动与公共界面', combat: '指挥官、敌人与技能', optionalGroup: '制作名单与附属文件',
       gates: ['曙光山口', '潮汐堤道', '余烬铸场', '冰封长桥', '苍翠回廊', '裂隙王城'], saved: '已保存', missing: '未下载', used: n => `已保存内容：${n}`},
   };
   // What an expedition needs: the pack that all share, and the battlefield of its gate.

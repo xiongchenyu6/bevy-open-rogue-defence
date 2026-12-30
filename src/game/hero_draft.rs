@@ -120,14 +120,16 @@ pub(super) fn lay(
                     })
                     .with_children(|row| {
                         for (index, offer) in offers.iter().enumerate() {
+                            let frame = Frame::card(HEROES[offer.kind.index()].rarity);
                             let mut card = row.spawn((
                                 Raise::default(),
-                                Frame::card(HEROES[offer.kind.index()].rarity),
+                                frame,
                                 HeroChoiceButton(*offer),
                                 Name::new(format!("Commander card {index}")),
                                 Node {
                                     width: px(344),
-                                    padding: UiRect::all(px(17)),
+                                    // the number of the key hangs on the lower edge
+                                    padding: frame.room(6.0, 6.0).with_bottom(px(24)),
                                     ..kit::column(11.0)
                                 },
                             ));
@@ -146,6 +148,7 @@ pub(super) fn lay(
             }
             // one card lies open, the others beside or under it are folded
             let open = face.open.unwrap_or(offers[0]);
+            let frame = Frame::card(HEROES[open.kind.index()].rarity);
             table
                 .spawn(Node {
                     width: percent(97),
@@ -180,11 +183,11 @@ pub(super) fn lay(
                         });
                     place
                         .spawn((
-                            Frame::card(HEROES[open.kind.index()].rarity),
+                            frame,
                             Node {
                                 flex_grow: 1.0,
                                 min_width: px(0),
-                                padding: UiRect::all(px(14)),
+                                padding: frame.room(6.0, 5.0),
                                 ..kit::column(9.0)
                             },
                         ))
@@ -225,7 +228,7 @@ fn head(
         Some(RecruitmentSource::Fruit) => language
             .pick(
                 "A golden fruit calls a new commander",
-                "职业果实：新的指挥官",
+                "黄金果实：新的指挥官",
             )
             .to_owned(),
     };
@@ -240,9 +243,9 @@ fn head(
         table.spawn((
             words(
                 if language.is_chinese() {
-                    format!("新指挥官接替{old}，保留全部技能与羁绊，并继承{old} 45%的属性、武器与终极技能威力。")
+                    format!("新指挥官接替{old}，保留全部技能与羁绊。\n同时继承{old} 45% 的属性、武器与终极技能威力。")
                 } else {
-                    format!("Whoever you choose leads from now on and keeps all skills and bonds. {old} lives on in them: 45% of the attributes, the weapon and the ultimate.")
+                    format!("Whoever you choose leads from now on and keeps all skills and bonds.\n{old} lives on in them: 45% of the attributes, the weapon and the ultimate.")
                 },
                 shape.pick(16.0, 13.0, 14.0),
                 kit::PAPER,
@@ -405,7 +408,7 @@ fn folded(list: &mut ChildSpawnerCommands, offer: &HeroOffer, open: bool, face: 
             align_items: AlignItems::Center,
             column_gap: px(11),
             row_gap: px(4),
-            padding: UiRect::all(px(9)),
+            padding: Frame::Button.room(5.0, 5.0),
             ..default()
         },
     ));
@@ -458,6 +461,7 @@ mod tests {
 
     #[test]
     fn every_commander_can_be_read_and_taken_in_every_window_and_language() {
+        let mut faults = Vec::new();
         for window in kit::bench::WINDOWS {
             for language in GameLanguage::ALL {
                 let mut app = app(window, language);
@@ -486,7 +490,7 @@ mod tests {
                     deal(&mut app, &offers, pending);
                     for looked_at in &offers {
                         app.world_mut().resource_mut::<HeroState>().preview = Some(*looked_at);
-                        kit::bench::check(&mut app, "Commander card 0");
+                        faults.extend(kit::bench::check(&mut app, "Commander card 0"));
                         let world = app.world_mut();
                         let taken: Vec<_> = world
                             .query::<&HeroChoiceButton>()
@@ -499,5 +503,6 @@ mod tests {
                 }
             }
         }
+        kit::bench::none(faults);
     }
 }

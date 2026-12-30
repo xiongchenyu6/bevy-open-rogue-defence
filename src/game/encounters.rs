@@ -100,67 +100,83 @@ impl EncounterId {
             Self::ForcedMarch => language.pick("Forced March", "急行军"),
             Self::TreasureMap => language.pick("Treasure Map", "藏宝图"),
             Self::ArmoryDonation => language.pick("Armory Donation", "军械捐赠"),
-            Self::FateReroll => language.pick("Fate Reroll", "命运刷新"),
+            Self::FateReroll => language.pick("Turn of Fate", "时来运转"),
         }
     }
 
     pub const fn effect(self, language: GameLanguage) -> &'static str {
         match self {
-            Self::BloodOath => language.pick("Damage dealt +12%", "造成伤害 +12%"),
+            Self::BloodOath => language.pick("+12% damage.", "伤害 +12%。"),
             Self::IronBulwark => language.pick(
-                "Gate max HP +400, fully repaired",
-                "城门最大耐久 +400 并修满",
+                "The gate bears 400 more and is whole again.",
+                "城门耐久上限 +400，并立即修满。",
             ),
             Self::AllIn => language.pick(
-                "+1 STR / AGI / INT per 100 gold lost (max +40 each)",
-                "每失去 100 金币，力量 / 敏捷 / 智力各 +1（最多 +40）",
+                "+1 to all attributes for every 100 gold you lose, 40 at most.",
+                "每失去 100 金币，全属性 +1，最多 +40。",
             ),
-            Self::TimberLevy => language.pick("+150 wood now", "立即获得 150 木材"),
-            Self::Bounty => {
-                language.pick("Kill credit doubled for 120 s", "120 秒内击杀的杀敌数翻倍")
-            }
+            Self::TimberLevy => language.pick("150 wood at once.", "立即获得 150 木材。"),
+            Self::Bounty => language.pick(
+                "For 120 s every kill brings two skulls.",
+                "120 秒内，每次击杀获得 2 枚骷髅。",
+            ),
             Self::EliteHunt => language.pick(
-                "Next 3 elites drop +60 wood",
-                "接下来 3 只精英额外掉落 60 木材",
+                "The next 3 elites drop 60 more wood each.",
+                "接下来 3 名精英敌人各多掉落 60 木材。",
             ),
             Self::Tempering => language.pick(
-                "A random learned skill +1 rank (may pass the cap by 1)",
-                "随机一个已学技能 +1 级（可超上限 1 级）",
+                "One of your skills rises by a rank, even past its highest.",
+                "随机一个已学技能提升 1 级，可以突破上限。",
             ),
             Self::Baptism => language.pick(
-                "Remove the least-progressed unfinished bond; refund 40 wood per card",
-                "移除进度最低的未完成羁绊，每张卡返还 40 木材",
+                "The bond you have least of is undone, and each of its cards gives back 40 wood.",
+                "舍弃进度最低的羁绊，每张卡牌返还 40 木材。",
             ),
-            Self::ForcedMarch => language.pick("Next boss rewards ×1.5", "下一个首领奖励 ×1.5"),
-            Self::TreasureMap => language.pick("Gold challenge rewards +30%", "金币挑战奖励 +30%"),
-            Self::ArmoryDonation => language.pick("All skill cooldowns −6%", "全部技能冷却 −6%"),
-            Self::FateReroll => language.pick("+3 refreshes", "刷新次数 +3"),
+            Self::ForcedMarch => language.pick(
+                "The next boss brings half as much again.",
+                "下一名首领的奖励提高一半。",
+            ),
+            Self::TreasureMap => {
+                language.pick("Gold trials bring 30% more gold.", "金币挑战的奖励 +30%。")
+            }
+            Self::ArmoryDonation => language.pick(
+                "All skills are ready again 6% sooner.",
+                "所有技能的冷却 −6%。",
+            ),
+            Self::FateReroll => language.pick("3 more redeals.", "重新发牌的次数 +3。"),
         }
     }
 
     pub const fn cost(self, language: GameLanguage) -> &'static str {
         match self {
-            Self::BloodOath => language.pick("Max health −15%", "最大生命 −15%"),
-            Self::IronBulwark => language.pick("Move speed −8%", "移动速度 −8%"),
-            Self::AllIn => language.pick("Lose all gold", "失去全部金币"),
+            Self::BloodOath => language.pick("−15% life.", "生命上限 −15%。"),
+            Self::IronBulwark => language.pick("−8% speed.", "移动速度 −8%。"),
+            Self::AllIn => language.pick("all your gold is gone.", "失去全部金币。"),
             Self::TimberLevy => language.pick(
-                "Next 3 bond draws cost +50%",
-                "接下来 3 次羁绊抽取价格 +50%",
+                "the next 3 bonds cost 50% more wood.",
+                "接下来 3 次抽取羁绊所需的木材 +50%。",
             ),
-            Self::Bounty => language.pick("Enemy damage +20% meanwhile", "期间敌人伤害 +20%"),
-            Self::EliteHunt => {
-                language.pick("Those elites spawn with +40% health", "这些精英生命 +40%")
+            Self::Bounty => language.pick(
+                "enemies deal 20% more damage meanwhile.",
+                "期间敌人伤害 +20%。",
+            ),
+            Self::EliteHunt => language.pick(
+                "those elites have 40% more life.",
+                "这些精英敌人生命 +40%。",
+            ),
+            Self::Tempering => language.pick("−10% life.", "生命上限 −10%。"),
+            Self::Baptism => language.pick(
+                "its cards and what they do are lost.",
+                "失去该羁绊的卡牌与效果。",
+            ),
+            Self::ForcedMarch => language.pick("it comes 30 s early.", "它提前 30 秒来袭。"),
+            Self::TreasureMap => {
+                language.pick("their bearers have 20% more life.", "运金者的生命 +20%。")
             }
-            Self::Tempering => language.pick("Max health −10%", "最大生命 −10%"),
-            Self::Baptism => {
-                language.pick("Its cards and effects are lost", "失去该羁绊的卡片与效果")
-            }
-            Self::ForcedMarch => language.pick("It arrives 30 s early", "它提前 30 秒出现"),
-            Self::TreasureMap => language.pick("Its targets have +20% health", "其目标生命 +20%"),
-            Self::ArmoryDonation => language.pick("Costs 1,500 gold", "花费 1,500 金币"),
+            Self::ArmoryDonation => language.pick("it costs 1,500 gold.", "花费 1,500 金币。"),
             Self::FateReroll => language.pick(
-                "Lose 1 life (keeps at least 1)",
-                "失去 1 条命（至少保留 1 条）",
+                "one life is lost, though never the last.",
+                "失去 1 条命，但不会是最后一条。",
             ),
         }
     }

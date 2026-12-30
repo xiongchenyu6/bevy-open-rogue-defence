@@ -313,13 +313,10 @@ impl MarketItem {
     pub(crate) fn effect_text(self, language: GameLanguage) -> &'static str {
         let (english, chinese) = match self {
             Self::CorePatch => ("The gate regains 200 life.", "城门恢复 200 点耐久。"),
-            Self::SkillTuner => (
-                "One more chance to deal other cards.",
-                "多一次更换卡牌的机会。",
-            ),
+            Self::SkillTuner => ("One more redeal.", "重新发牌的次数 +1。"),
             Self::BondCompass => (
-                "The next bond draft leans towards the bond you have most of.",
-                "下一次羁绊抽取偏向进度最高的羁绊。",
+                "The next draw of bonds favours the one you have most of.",
+                "下一次抽取羁绊时，更容易出现进度最高的羁绊。",
             ),
             Self::SlowHourglass => (
                 "All enemies move at 50% speed for 15 s.",
@@ -337,11 +334,11 @@ impl MarketItem {
                 "+18% spell radius, +10% spell power, +10% resistance pierced.",
                 "法术范围 +18%，法术强度 +10%，法术穿透 +10%。",
             ),
-            Self::HardenedPlate => ("+6 armor, +20% life.", "护甲 +6，最大生命 +20%。"),
+            Self::HardenedPlate => ("+6 armor, +20% life.", "护甲 +6，生命上限 +20%。"),
             Self::SpiritDrum => ("Summons strike 25% faster.", "召唤物攻击速度 +25%。"),
             Self::WindBoots => (
                 "+15% speed, +8% evasion, and you can dodge 15% sooner.",
-                "移动速度 +15%，闪避率 +8%，闪避冷却 -15%。",
+                "移动速度 +15%，闪避率 +8%，闪避冷却 −15%。",
             ),
             Self::EchoCore => (
                 "Every spell has a 20% chance to echo at 45% strength.",
@@ -382,7 +379,7 @@ impl MarketItem {
             ),
             Self::WorldAnchor => (
                 "Bosses are 15% slower. Nothing can stun you for 1 s after a dodge.",
-                "首领移动速度 -15%。闪避后 1 秒内免疫控制。",
+                "首领移动速度 −15%。闪避后 1 秒内免疫控制。",
             ),
             Self::LegionStandard => (
                 "One more summon, and all of them take 30% more of your strength.",
