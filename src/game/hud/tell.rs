@@ -201,9 +201,9 @@ impl State<'_> {
                 ),
                 kit::GOLD,
             ),
-            Reading::Gold => (kit::whole(session.gold as f32), kit::PAPER),
-            Reading::Wood => (kit::whole(session.wood as f32), kit::PAPER),
-            Reading::Skulls => (kit::whole(session.kills as f32), kit::PAPER),
+            Reading::Gold => (purse(session.gold), kit::PAPER),
+            Reading::Wood => (purse(session.wood), kit::PAPER),
+            Reading::Skulls => (purse(session.kills), kit::PAPER),
             Reading::SkillPrice if self.draft.waits(DraftKind::Skill) => self.put_off(),
             Reading::SkillPrice if session.skill_points > 0 => (self.free(), kit::GREEN),
             Reading::SkillPrice => (
@@ -572,9 +572,29 @@ pub(super) fn explain(
     }
 }
 
+/// What is in a purse. A longer number would end under the button beside it.
+fn purse(amount: u32) -> String {
+    match amount {
+        0..100_000 => kit::whole(amount as f32),
+        _ => format!("{}k", amount / 1_000),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_purse_is_written_in_thousands() {
+        for (amount, text) in [
+            (903, "903"),
+            (22_650, "22,650"),
+            (99_999, "99,999"),
+            (123_456, "123k"),
+        ] {
+            assert_eq!(purse(amount), text);
+        }
+    }
 
     #[test]
     fn a_challenge_waits_opens_runs_and_rests() {
