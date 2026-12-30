@@ -679,12 +679,9 @@ fn name(parent: &mut ChildSpawnerCommands, offer: &Offer, size: f32, justify: Ju
     }
     if !offer.marks.is_empty() {
         parent
+            // a large family stands closer together
             .spawn((
-                Node {
-                    flex_wrap: FlexWrap::Wrap,
-                    row_gap: px(3),
-                    ..kit::row(4.0)
-                },
+                kit::row(if offer.marks.len() > 6 { 2.0 } else { 4.0 }),
                 Pickable::IGNORE,
             ))
             .with_children(|row| {
