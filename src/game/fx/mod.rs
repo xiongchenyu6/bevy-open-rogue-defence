@@ -7,6 +7,7 @@ mod numbers;
 mod recipes;
 
 pub use chips::{Chip, Solid};
+pub use numbers::Struck;
 pub use recipes::{DUST, Pool, colour_of, hot};
 
 use super::{
@@ -62,7 +63,7 @@ pub enum Shape {
     Leaf,
     /// flash of a hit; number of needles, seed, how hollow it is, how much longer they are to its right
     Burst,
-    /// figure of a number; which
+    /// figure of a number; its place in the row on the sheet
     Digit,
     /// soft shadow
     Shade,
@@ -425,6 +426,8 @@ pub struct Fx {
     chips: Vec<Chip>,
     brief_chips: Vec<Chip>,
     tolls: Vec<numbers::Toll>,
+    /// The heaviest number of the last moments.
+    heaviest: f32,
     flares: Vec<Flare>,
     /// Where great fires broke out just now, and how long ago.
     fires: Vec<(Vec3, f32)>,
@@ -525,6 +528,7 @@ impl Fx {
         self.chips.clear();
         self.brief_chips.clear();
         self.tolls.clear();
+        self.heaviest = 0.0;
     }
 
     /// 0..1. Its own dice: how sparks fly must never change how a run goes.
@@ -749,6 +753,7 @@ fn fly(
     mut sheet: ResMut<FxSheet>,
     mut stage: Option<ResMut<Stage>>,
     quads: Option<Res<Quads>>,
+    window: Option<Res<super::kit::Shape>>,
     mut layers: Query<&mut Mesh3d, With<MoteLayer>>,
     mut order: Local<Vec<(u8, f32, u32)>>,
 ) {
@@ -757,7 +762,9 @@ fn fly(
     } else {
         time.delta_secs()
     };
-    fx.call_tolls(dt);
+    // a phone shows as many metres on fewer inches
+    let scale = window.map_or(1.0, |shape| shape.pick(1.0, 1.35, 1.6));
+    fx.call_tolls(dt, scale);
     fx.fires.retain_mut(|(_, age)| {
         *age += dt;
         *age < 0.5

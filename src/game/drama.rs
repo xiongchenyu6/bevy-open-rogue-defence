@@ -8,7 +8,7 @@ use super::{
     deeds::{Deeds, Watch},
     encounter_bosses::EncounterBoss,
     figures::{Corpse, Figure},
-    fx::{DUST, Film, Fx, Mote, Painter, Shape, Show, colour_of, hot},
+    fx::{DUST, Film, Fx, Mote, Painter, Shape, Show, Struck, colour_of, hot},
     hit_feedback::{HitEvent, HitFeedback, HitFeedbackSet, HitStop, HitWeight},
 };
 use bevy::{platform::collections::HashMap, prelude::*};
@@ -235,7 +235,16 @@ fn hits_land(
             }
         }
         let head = event.position + Vec3::Y * tall * 1.02;
-        fx.number(event.target, head, event.amount, colour, event.critical);
+        fx.number(
+            event.amount,
+            Struck {
+                who: event.target,
+                at: head,
+                colour,
+                great: event.critical,
+                lord: event.weight == HitWeight::Boss,
+            },
+        );
     }
 }
 

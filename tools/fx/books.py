@@ -1,4 +1,4 @@
-"""Draws the little films of fire, dust and water, frame by frame, and the digits, on one sheet.
+"""Draws the little films of fire, dust and water, frame by frame, and the figures of numbers, on one sheet.
 
 python tools/fx/books.py <sheet.webp> [preview.jpg] [clip ...]     named clips are drawn again on the sheet that is there
 
@@ -301,33 +301,36 @@ def film(job):
     return name, i, small
 
 
-def digits(sheet):
-    """0 to 9, 64 pixels each, from (1024, 3072) to the right. Red: the figure, alpha: with its outline."""
+def figures(sheet):
+    """`FIGURES`, 64 pixels each, from (1024, 3072) to the right. Red: the figure, alpha: with its outline."""
     fine = 4
     font = ImageFont.truetype(FONT, 50 * fine)
-    for i in range(10):
+    for i, figure in enumerate(FIGURES):
         layers = []
         for stroke in (1.6, 6.5):
             cell = Image.new("L", (64 * fine, 64 * fine))
-            ImageDraw.Draw(cell).text((32 * fine, 32 * fine), str(i), 255, font, anchor="mm", stroke_width=round(stroke * fine))
+            # letters stand on the line of the digits
+            high = sum(font.getbbox("0", anchor="ls")[1::2]) / 2
+            ImageDraw.Draw(cell).text((32 * fine, 32 * fine - high), figure, 255, font, anchor="ms", stroke_width=round(stroke * fine))
             layers.append(np.asarray(cell.resize((64, 64), Image.Resampling.BOX), np.float32) / 255)
         px = sheet[3072:3136, 1024 + i * 64 : 1088 + i * 64]
         px[..., 0], px[..., 1:3], px[..., 3] = layers[0], 0, layers[1]
 
 
 FONT = "assets/fonts/title.ttf"
+FIGURES = "0123456789.km"  # as in src/game/fx/numbers.rs
 TALL = 3584
 
 
 def main():
-    names = sys.argv[3:] or [*CLIPS, "digits"]
+    names = sys.argv[3:] or [*CLIPS, "figures"]
     sheet = np.zeros((TALL, WIDE, 4), np.float32)
     if sys.argv[3:]:
         sheet[:] = np.asarray(Image.open(sys.argv[1]), np.float32) / 255
         sheet[..., :3] **= 2
-    if "digits" in names:
-        digits(sheet)
-        names.remove("digits")
+    if "figures" in names:
+        figures(sheet)
+        names.remove("figures")
     flows = [("fire", i, px) for i, px in enumerate(flames(*CLIPS["fire"][2:]))] if "fire" in names else []
     with Pool(8) as pool:
         for name, i, px in chain(flows, pool.imap_unordered(film, [(n, i) for n in names if n != "fire" for i in range(CLIPS[n][2])])):
