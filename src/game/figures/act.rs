@@ -283,6 +283,8 @@ impl Figure {
         }
         self.aim = None;
         self.tempo = 1.0;
+        // what held it lets go: a dead body has its own colours
+        self.marks = Marks::default();
         self.fallen = Some(0.0);
         self.wish = Some(Wish {
             clip: falls[which],
@@ -726,9 +728,13 @@ mod tests {
         let moves = moves(look);
         let mut figure = Figure::new(look);
         let mut at = Vec3::ZERO;
+        figure.marks.frost = 1.0;
+        run(&mut figure, &moves, 1.0, Vec3::ZERO, &mut at);
+        assert!(figure.marked.x > 0.9);
         figure.fall(Vec2::X);
         run(&mut figure, &moves, 1.2, Vec3::ZERO, &mut at);
         assert!(!figure.gone() && figure.dissolve == 0.0);
+        assert!(figure.marked.x < 0.05, "ice on a dead body");
         run(&mut figure, &moves, 2.0, Vec3::ZERO, &mut at);
         assert!(figure.gone());
     }

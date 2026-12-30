@@ -4,7 +4,7 @@ blender -b -P beast.py -- prep <raw.glb> <name> <work>      clean mesh ($THIN: p
 blender -b -P beast.py -- rig <name> <work> <outdir>        joints of beasts.json, weights ($WEIGHTS: python and script), moves -> <outdir>/<name>.glb and .png
 
 Beasts look along -Y and stand on z 0, metres; their left side is x > 0. In beasts.json: `tall` metres, `turn` degrees about z until the raw
-model looks along -Y, `faces`, `spine` the joints hips, waist, shoulders, neck, head and tip of the nose as [y, z], `jaw` hinge and tip, `tail` its joints,
+model looks along -Y, `mirror` swaps left and right (the viewer sees the left side of those who come up the road), `faces`, `spine` the joints hips, waist, shoulders, neck, head and tip of the nose as [y, z], `jaw` hinge and tip, `tail` its joints,
 `legs` name: [hip, knee, ankle, toe] as [x, y, z] of the left one, or both by themselves (`paw_l`, `paw_r`) when the model takes a step (`paw` in front, `foot` behind, so that the packer can read the pace from the hind feet; `arm` hangs free),
 `wing` [root, bend, tip] of the left one, `feelers` {count, ring, top, low}, `mood` how it moves (see moves). Moves: idle, walk, run, bite@blow, roar, sleep, rise, fall."""
 import json, math, os, subprocess, sys, tempfile
@@ -64,7 +64,9 @@ def prep(raw, spec, work):
     for o in list(sc.objects):
         if o != body: bpy.data.objects.remove(o)
     me = body.data; a = math.radians(spec.get("turn", 0)); co = points(me) @ np.array([[math.cos(a), math.sin(a), 0], [-math.sin(a), math.cos(a), 0], [0, 0, 1]])
-    lo, hi = co.min(0), co.max(0); k = spec["tall"] / (hi[2] - lo[2]); co = (co - [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]]) * k; me.vertices.foreach_set("co", co.astype(np.float32).ravel()); me.update()
+    lo, hi = co.min(0), co.max(0); k = spec["tall"] / (hi[2] - lo[2]); co = (co - [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]]) * k; co *= [-1 if spec.get("mirror") else 1, 1, 1]; me.vertices.foreach_set("co", co.astype(np.float32).ravel())
+    if spec.get("mirror"): me.flip_normals()
+    me.update()
     # the file splits the skin along the seams of its texture; decimated like that it would tear open
     bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=2e-5 * spec["tall"]); bm.to_mesh(me); bm.free()
     old = next(n.image for n in me.materials[0].node_tree.nodes if n.type == "TEX_IMAGE" and any(l.to_socket.name == "Base Color" for l in n.outputs[0].links))

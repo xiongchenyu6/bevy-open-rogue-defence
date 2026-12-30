@@ -109,6 +109,15 @@ fn line_of(ink: vec3<f32>, marks: vec4<f32>) -> vec3<f32> {
     return mix(line, COLD * 0.85, min(marks.x * 1.4, 1.0) * 0.85);
 }
 
+// Kin of somebody else: the same painting in other colours, deep in its hollows and pale on its heights.
+fn dyed(paint: vec3<f32>, dye: vec3<f32>) -> vec3<f32> {
+    let bright = dot(paint, vec3(0.30, 0.59, 0.11));
+    let low = mix(dye * dye * 0.10, dye * 0.50, smoothstep(0.0, 0.14, bright));
+    let high = mix(low, mix(dye, vec3(1.0), 0.45), smoothstep(0.12, 0.55, bright));
+    // what was warm stays a little warmer
+    return high * mix(vec3(1.0), paint / max(bright, 0.02), 0.22);
+}
+
 @fragment
 fn fragment(in: Out) -> @location(0) vec4<f32> {
     let flash = textureLoad(rows, vec2(0, in.row), 0);
@@ -119,9 +128,8 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     var skin = textureSample(skin_map, skin_sampler, in.uv);
     // paint has no gloss: no speck is much brighter than what is around it
     skin = vec4(min(skin.rgb, textureSampleBias(skin_map, skin_sampler, in.uv, 3.0).rgb * 1.45 + 0.015), skin.a);
-    // kin of somebody else: the same painting in other colours
     let dye = textureLoad(rows, vec2(5, in.row), 0);
-    skin = vec4(mix(skin.rgb, dye.rgb * sqrt(dot(skin.rgb, vec3(0.30, 0.59, 0.11))) * 0.9, dye.w), skin.a);
+    skin = vec4(mix(skin.rgb, dyed(skin.rgb, dye.rgb), dye.w), skin.a);
     let burn = noise(in.world.xy * 7.0 + state.w * 31.0) * 0.65 + noise(in.world.zy * 19.0) * 0.35;
     if (burn < state.x * 1.05) { discard; }
     if (state.y > 0.0) {
