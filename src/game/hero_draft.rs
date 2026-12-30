@@ -1,13 +1,14 @@
 //! The commanders who offer themselves: what each of them brings and how the cards lie in every
 //! shape of window. Who comes and what the choice does is decided in `hero.rs`.
-use super::{HeroChoiceButton, HeroOffer, HeroState};
+use super::{HeroChoiceButton, HeroOffer, HeroState, StayButton};
 use crate::game::{
-    ControlScheme, GameLanguage, RecruitmentProgress, RecruitmentSource, SelectedHero, SkillId,
+    ControlScheme, GameLanguage, HeroKind, RecruitmentProgress, RecruitmentSource, SelectedHero,
+    SkillId,
     asset_readiness::Needed,
     basic_attack_details::weapon_name,
     content::{Attribute, HEROES, SKILLS},
     hero_abilities::{passive_effect, passive_name, ultimate_effect, ultimate_name},
-    kit::{self, Arrive, Frame, Press, Raise, Shape, words},
+    kit::{self, Arrive, Frame, Hint, Press, Raise, Shape, words},
     localization::{hero_name, skill_name},
     settings, skill_details,
 };
@@ -26,6 +27,8 @@ pub(super) struct Face {
     keys: bool,
     /// the card that lies open where there is no room for all of them
     open: Option<HeroOffer>,
+    /// who has the command and may keep it
+    stays: Option<HeroKind>,
 }
 
 /// Nobody chooses among blank cards: the portraits are there before the battle begins.
@@ -90,6 +93,7 @@ pub(super) fn lay(
         language: *language,
         keys: !scheme.touch() && !scheme.controller(),
         open: state.preview.filter(|_| *shape != Shape::Wide),
+        stays: progress.pending.map(|_| leader.kind),
     });
     if *laid == face {
         return;
@@ -142,6 +146,7 @@ pub(super) fn lay(
                             });
                         }
                     });
+                stay(table, &face);
                 return;
             }
             // one card lies open, the others beside or under it are folded
@@ -177,6 +182,9 @@ pub(super) fn lay(
                             for offer in offers {
                                 folded(list, offer, *offer == open, &face);
                             }
+                            if shape == Shape::Low {
+                                stay(list, &face);
+                            }
                         });
                     place
                         .spawn((
@@ -190,21 +198,73 @@ pub(super) fn lay(
                         ))
                         .with_children(|card| {
                             whole(card, &assets, &open, &face);
-                            kit::button(
-                                card,
-                                Press::Gold,
-                                language.pick("Take command", "由其出战"),
-                                None,
-                                Node {
-                                    width: percent(100),
-                                    min_height: px(shape.pick(0, 38, 50)),
-                                    ..default()
-                                },
-                                (HeroChoiceButton(open), Name::new("Commander card 0")),
-                            );
+                            card.spawn(Node {
+                                width: percent(100),
+                                ..kit::row(8.0)
+                            })
+                            .with_children(|ways| {
+                                if shape == Shape::Tall {
+                                    stay(ways, &face);
+                                }
+                                kit::button(
+                                    ways,
+                                    Press::Gold,
+                                    language.pick("Take command", "由其出战"),
+                                    None,
+                                    Node {
+                                        flex_grow: 1.0,
+                                        min_height: px(shape.pick(0, 38, 50)),
+                                        padding: UiRect::axes(px(10), px(6)),
+                                        ..default()
+                                    },
+                                    (HeroChoiceButton(open), Name::new("Commander card 0")),
+                                );
+                            });
                         });
                 });
         });
+}
+
+/// Nobody has to be taken.
+fn stay(parent: &mut ChildSpawnerCommands, face: &Face) {
+    let (shape, language) = (face.shape, face.language);
+    let Some(leader) = face.stays else {
+        return;
+    };
+    let name = hero_name(language, leader);
+    let label = format!(
+        "{}{}",
+        if language.is_chinese() {
+            format!("仍由{name}指挥")
+        } else {
+            format!("Keep {name}")
+        },
+        if face.keys { "  (V)" } else { "" }
+    );
+    kit::button(
+        parent,
+        Press::Plain,
+        label,
+        None,
+        Node {
+            min_height: px(shape.pick(42, 38, 50)),
+            margin: UiRect::top(px(shape.pick(18, 0, 0))),
+            padding: UiRect::axes(px(shape.pick(18, 10, 10)), px(6)),
+            ..default()
+        },
+        (
+            StayButton,
+            kit::Back,
+            Hint::new(
+                language.pick("Nobody new", "暂不更换"),
+                language.pick(
+                    "The call stays with you as a golden fruit: with it you can call them again whenever you want.",
+                    "这次机会会化为一枚职业果实，之后随时可以再次招募。",
+                ),
+            ),
+            Name::new("Commander stays"),
+        ),
+    );
 }
 
 fn head(
@@ -433,7 +493,6 @@ fn folded(list: &mut ChildSpawnerCommands, offer: &HeroOffer, open: bool, face: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::HeroKind;
 
     fn app(window: Vec2, language: GameLanguage) -> App {
         let mut app = kit::bench::app(window, language);
@@ -495,6 +554,12 @@ mod tests {
                             .collect();
                         assert!(taken.contains(looked_at));
                         assert_eq!(taken.len(), Shape::of(window).pick(3, 1, 1));
+                        let stays = kit::bench::shows(&mut app, "Commander stays");
+                        assert_eq!(
+                            stays,
+                            pending.is_some(),
+                            "only a second one can be declined"
+                        );
                     }
                 }
             }

@@ -60,6 +60,16 @@ impl RecruitmentProgress {
         self.pending = None;
         true
     }
+
+    /// Nobody was chosen. The call is not lost: what a level has brought waits as a fruit.
+    pub fn put_off(&mut self) {
+        if let Some(call @ RecruitmentSource::Milestone(_)) = self.pending
+            && self.claim(call)
+        {
+            self.fruit_count += 1;
+        }
+        self.pending = None;
+    }
 }
 
 pub const HERO_REVIVE_BASE_SECONDS: f32 = 8.0;
@@ -807,25 +817,30 @@ pub enum DraftChoice {
         skill: SkillId,
         path: super::skill_evolution::UrEvolutionPath,
     },
+    /// `old` goes with its ranks, so that `new` can be learned.
     ReplaceSkill {
         old: SkillId,
         new: SkillId,
     },
     Bond(BondCardId),
-    ReplaceBond(BondId),
+    /// `old` goes with all its cards, so that the first one of another family can come.
+    ReplaceBond {
+        old: BondId,
+        new: BondCardId,
+    },
     Encounter(super::encounters::EncounterId),
 }
 
 impl DraftChoice {
-    /// Encounters and bond replacements use the neutral frame.
+    /// Of what is gained. Encounters use the neutral frame.
     pub fn rarity(self) -> Rarity {
         match self {
             Self::Skill(skill) | Self::Evolution { skill, .. } | Self::EvolveUr { skill, .. } => {
                 skill.definition().rarity
             }
             Self::ReplaceSkill { new, .. } => new.definition().rarity,
-            Self::Bond(bond) => bond.rarity(),
-            Self::ReplaceBond(_) | Self::Encounter(_) => Rarity::R,
+            Self::Bond(new) | Self::ReplaceBond { new, .. } => new.rarity(),
+            Self::Encounter(_) => Rarity::R,
         }
     }
 
@@ -835,8 +850,7 @@ impl DraftChoice {
                 skill.title()
             }
             Self::ReplaceSkill { new, .. } => new.title(),
-            Self::Bond(bond) => bond.title().to_string(),
-            Self::ReplaceBond(bond) => bond.title().to_string(),
+            Self::Bond(new) | Self::ReplaceBond { new, .. } => new.title().to_string(),
             Self::Encounter(event) => event.name(super::GameLanguage::English).to_string(),
         }
     }
@@ -846,18 +860,7 @@ impl DraftChoice {
 pub enum DraftKind {
     Skill,
     Bond,
-    BondReplacement,
     Encounter,
-}
-
-impl DraftKind {
-    /// What the button is called that this hand came from: giving a family up makes room for a bond.
-    fn drawn_as(self) -> Self {
-        match self {
-            Self::BondReplacement => Self::Bond,
-            kind => kind,
-        }
-    }
 }
 
 #[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -867,39 +870,32 @@ pub struct DraftState {
     #[serde(skip)]
     pub root: Option<Entity>,
     pub kind: Option<DraftKind>,
-    /// The new family already selected from a full seven-slot bond hand.
-    /// It is applied only after the player chooses an existing family to remove.
-    pub pending_bond_replacement: Option<BondCardId>,
+    /// He has taken a card for which something has to go: `choices` asks what, and this is the hand
+    /// it came from.
+    #[serde(skip)]
+    pub(super) before: Vec<DraftChoice>,
     /// Hands put off for later while another kind of hand is on the table.
-    pub(super) aside: Vec<(DraftKind, Vec<DraftChoice>, Option<BondCardId>)>,
+    pub(super) aside: Vec<(DraftKind, Vec<DraftChoice>)>,
 }
 
 impl DraftState {
     /// Lays the hand that is up aside and takes up the one that waits for `kind`, if there is one.
     pub(super) fn turn_to(&mut self, kind: DraftKind) {
-        if self.kind.is_some_and(|up| up.drawn_as() == kind) {
+        if self.kind == Some(kind) {
             return;
         }
         if let Some(up) = self.kind.take() {
-            self.aside.push((
-                up,
-                std::mem::take(&mut self.choices),
-                self.pending_bond_replacement.take(),
-            ));
+            self.aside.push((up, std::mem::take(&mut self.choices)));
         }
-        if let Some(place) = (self.aside.iter()).position(|(up, ..)| up.drawn_as() == kind) {
-            let (up, choices, replacement) = self.aside.swap_remove(place);
-            self.kind = Some(up);
-            self.choices = choices;
-            self.pending_bond_replacement = replacement;
+        if let Some(place) = self.aside.iter().position(|(up, _)| *up == kind) {
+            let (up, choices) = self.aside.swap_remove(place);
+            (self.kind, self.choices) = (Some(up), choices);
         }
     }
 
     /// Is there a hand of `kind` that is paid for and not yet decided?
     pub fn waits(&self, kind: DraftKind) -> bool {
-        (self.aside.iter().map(|(up, ..)| *up))
-            .chain(self.kind)
-            .any(|up| up.drawn_as() == kind)
+        self.kind == Some(kind) || self.aside.iter().any(|(up, _)| *up == kind)
     }
 }
 

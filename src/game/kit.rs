@@ -473,19 +473,22 @@ pub fn number_key(card: &mut ChildSpawnerCommands, number: usize) {
     .with_child(title(number.to_string(), 15.0, SOFT));
 }
 
+/// The keys that take the first things of a row.
+pub const NUMBERS: [KeyCode; 9] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+];
+
 /// The place of the number key that went down.
 pub fn number_pressed(keys: &ButtonInput<KeyCode>) -> Option<usize> {
-    [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-    ]
-    .iter()
-    .position(|key| keys.just_pressed(*key))
+    NUMBERS.iter().position(|key| keys.just_pressed(*key))
 }
 
 /// Splits a text into numbers with their signs and units, and what stands between them.

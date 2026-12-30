@@ -1,5 +1,5 @@
 //! Pause and speed.
-use super::super::ControllerInput;
+use super::super::{ControllerInput, hero::HeroState};
 use super::*;
 use bevy::{time::Virtual, window::PrimaryWindow};
 
@@ -45,13 +45,17 @@ fn ask(
     windows: Query<&Window, With<PrimaryWindow>>,
     buttons: Query<&Tap, With<PauseButton>>,
     session: Res<GameSession>,
+    draft: Res<DraftState>,
+    heroes: Res<HeroState>,
     mut wish: ResMut<PauseWish>,
     mut looked: Local<bool>,
 ) {
     let looks = windows.single().is_ok_and(|window| window.focused);
     let turned_away = *looked && !looks;
     *looked = looks;
-    wish.0 |= !session.paused
+    // cards and commanders hold the battle and know no way out of it; every other page has its own
+    let choosing = draft.root.is_some() || heroes.offered().is_some();
+    wish.0 |= (!session.paused || choosing)
         && !session.finished
         && (turned_away
             || keyboard.any_just_pressed([KeyCode::KeyP, KeyCode::Escape])
@@ -95,19 +99,25 @@ mod tests {
     }
 
     #[test]
-    fn a_battle_that_already_stands_still_is_not_paused_again() {
+    fn a_page_with_a_way_out_of_its_own_is_not_paused() {
         let mut app = App::new();
         let mut keys = ButtonInput::<KeyCode>::default();
         keys.press(KeyCode::Escape);
         app.insert_resource(keys)
             .init_resource::<GameSession>()
+            .init_resource::<DraftState>()
+            .init_resource::<HeroState>()
             .init_resource::<PauseWish>()
             .add_systems(Update, ask);
-        app.update();
-        assert!(app.world().resource::<PauseWish>().0);
-        app.insert_resource(PauseWish(false));
+        let wished = |app: &mut App| {
+            app.insert_resource(PauseWish(false));
+            app.update();
+            app.world().resource::<PauseWish>().0
+        };
+        assert!(wished(&mut app));
         app.world_mut().resource_mut::<GameSession>().paused = true;
-        app.update();
-        assert!(!app.world().resource::<PauseWish>().0);
+        assert!(!wished(&mut app));
+        app.world_mut().resource_mut::<DraftState>().root = Some(Entity::PLACEHOLDER);
+        assert!(wished(&mut app));
     }
 }

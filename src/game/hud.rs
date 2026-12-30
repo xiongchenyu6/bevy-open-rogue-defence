@@ -506,6 +506,8 @@ fn corner_buttons(parent: &mut ChildSpawnerCommands, size: f32, keys: bool) {
             pause::PauseButton,
             Topic::Pause,
             Hint::default(),
+            // the cards of a draft do not cover it
+            GlobalZIndex(160),
             Name::new("Battle pause"),
         ),
     );
@@ -1116,7 +1118,9 @@ fn slots(
 fn offers(state: State, mut offers: Query<(&Offer, &mut Visibility)>) {
     for (offer, mut visibility) in &mut offers {
         let open = match offer {
-            Offer::Recruit => state.recruitment.fruit_count > 0,
+            Offer::Recruit => {
+                state.recruitment.fruit_count > 0 && state.fusion.somebody_left(state.hero.kind)
+            }
             Offer::Encounter => state.encounters.banked > 0 || state.encounters.pending(),
         };
         visibility.set_if_neq(if open {

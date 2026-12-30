@@ -118,6 +118,10 @@ impl HeroState {
 #[derive(Component)]
 pub(super) struct HeroChoiceButton(pub(super) HeroOffer);
 
+/// Whoever has the command keeps it.
+#[derive(Component)]
+pub(super) struct StayButton;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct HeroOffer {
     pub(super) kind: HeroKind,
@@ -150,6 +154,7 @@ struct HeroChoiceInput<'w, 's> {
     keyboard: Option<ResMut<'w, ButtonInput<KeyCode>>>,
     choices: Query<'w, 's, (&'static kit::Tap, &'static HeroChoiceButton)>,
     folded: Query<'w, 's, (&'static kit::Tap, &'static draft::Unfold)>,
+    stays: Query<'w, 's, &'static kit::Tap, With<StayButton>>,
     readiness: Option<Res<'w, super::AssetReadiness>>,
 }
 fn handle_hero_choice(
@@ -182,6 +187,19 @@ fn handle_hero_choice(
         chosen = state.offers.get(index).copied();
         keys.clear();
     }
+    let mut stays = input.stays.iter().any(|tap| tap.0);
+    // the key that calls them sends them away
+    if let Some(keys) = input.keyboard.as_deref_mut()
+        && keys.just_pressed(KeyCode::KeyV)
+    {
+        stays = true;
+        keys.clear();
+    }
+    if stays && progress.pending.is_some() {
+        progress.put_off();
+        close_overlay(&mut commands, &mut session, &mut state);
+        return;
+    }
     if chosen.is_some() {
         state.preview = chosen;
     } else {
@@ -194,6 +212,8 @@ fn handle_hero_choice(
         if offer.kind == selected_hero.kind || !progress.claim(source) {
             return;
         }
+        // who was not chosen is not asked again
+        state.offer_generation += 1;
         fusion.record_absorbed(vitals.kind);
         let missing_health = vitals.max_health - vitals.health;
         if let Some(runtime) = runtime.as_deref_mut() {
@@ -222,16 +242,11 @@ fn handle_hero_choice(
             &mut vitals,
         );
     }
-    let skill = fusion.starting_skill(offer.kind).unwrap_or_else(|| {
-        SkillId(
-            SKILLS
-                .iter()
-                .position(|skill| skill.id == offer.starting_skill)
-                .expect("valid starting skill") as u8,
-        )
-    });
-    fusion.register_starting_skill(offer.kind, skill);
-    let index = usize::from(skill.0);
+    let index = SKILLS
+        .iter()
+        .position(|skill| skill.id == offer.starting_skill)
+        .expect("valid starting skill");
+    fusion.register_starting_skill(offer.kind, SkillId(index as u8));
     build.skills[index] = build.skills[index].max(
         HEROES[offer.kind.index()]
             .rarity
@@ -266,6 +281,7 @@ fn trigger_recruitment(
         || session.finished
         || !vitals.can_act()
         || vitals.health <= 0.
+        || !fusion.somebody_left(selected.kind)
     {
         return;
     }
@@ -280,7 +296,10 @@ fn trigger_recruitment(
         return;
     };
     progress.pending = Some(source);
-    state.offer_generation = state.offer_generation.saturating_add(1);
+    // a level brings new faces; a fruit calls those who were sent away the last time
+    if source != RecruitmentSource::Fruit {
+        state.offer_generation += 1;
+    }
     let offers =
         roll_recruitment_offers(run_seed.0, state.offer_generation, selected.kind, &fusion);
     session.paused = true;
@@ -436,33 +455,30 @@ fn close_overlay(commands: &mut Commands, session: &mut GameSession, state: &mut
 }
 
 fn roll_hero_offers(seed: u64, generation: u32) -> Vec<HeroOffer> {
-    roll_offers(seed, generation, None)
+    roll_offers(seed, generation, |kind| {
+        HEROES[kind.index()].rarity == Rarity::R
+    })
 }
+/// Nobody comes twice.
 fn roll_recruitment_offers(
     seed: u64,
     generation: u32,
     current: HeroKind,
     fusion: &HeroFusion,
 ) -> Vec<HeroOffer> {
-    let mut offers = roll_offers(seed, generation, Some(current));
-    for offer in &mut offers {
-        if let Some(skill) = fusion.starting_skill(offer.kind) {
-            offer.starting_skill = SKILLS[usize::from(skill.0)].id;
-        }
-    }
-    offers
+    roll_offers(seed, generation, |kind| {
+        kind != current && !fusion.has(kind)
+    })
 }
-fn roll_offers(seed: u64, generation: u32, current: Option<HeroKind>) -> Vec<HeroOffer> {
+/// Up to three of those who may come.
+fn roll_offers(seed: u64, generation: u32, may: impl Fn(HeroKind) -> bool) -> Vec<HeroOffer> {
     let mut rng = RunRng::from_seed(
         seed ^ HERO_OFFER_SEED_SALT
             ^ (u64::from(generation) + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
     );
     let mut pool: Vec<_> = HeroKind::ALL
         .into_iter()
-        .filter(|kind| {
-            Some(*kind) != current
-                && (current.is_some() || HEROES[kind.index()].rarity == Rarity::R)
-        })
+        .filter(|kind| may(*kind))
         .collect();
     let mut offers = Vec::new();
     while !pool.is_empty() && offers.len() < HERO_OFFER_COUNT {
@@ -621,6 +637,9 @@ mod tests {
         app.world_mut().resource_mut::<PlayerBuild>().skills.fill(0);
         app.world_mut().resource_mut::<PlayerBuild>().skills[..6].fill(5);
         app.world_mut().resource_mut::<SkillEvolution>().tiers[0] = 3;
+        app.world_mut()
+            .resource_mut::<HeroFusion>()
+            .register_starting_skill(HeroKind::StormSavant, SkillId(0));
         app.update();
         let offer = HeroOffer {
             kind: HeroKind::GroveArtificer,
@@ -643,34 +662,102 @@ mod tests {
                 .resource::<HeroFusion>()
                 .has(HeroKind::StormSavant)
         );
-        assert_eq!(app.world().resource::<HeroFusion>().count(), 1);
-        assert_eq!(
-            app.world()
-                .resource::<HeroFusion>()
-                .starting_skill(offer.kind),
-            Some(SkillId(index as u8))
-        );
+        let fusion = app.world().resource::<HeroFusion>();
+        assert_eq!(fusion.count(), 1);
+        assert_eq!(fusion.skill_capacity(), 7, "his skill brings its own slot");
     }
 
     #[test]
-    fn repeated_hero_offers_reuse_first_skill_instead_of_gifting_new_slots() {
+    fn nobody_is_offered_who_has_already_served() {
         let mut fusion = HeroFusion::default();
-        let kind = HeroKind::GroveArtificer;
-        let index = SKILLS
-            .iter()
-            .position(|skill| skill.id == "bolt_turret")
-            .unwrap();
-        fusion.register_starting_skill(kind, SkillId(index as u8));
-        let mut seen = 0;
-        for seed in 1..50 {
-            for offer in roll_recruitment_offers(seed, 1, HeroKind::StormSavant, &fusion) {
-                if offer.kind == kind {
-                    assert_eq!(offer.starting_skill, "bolt_turret");
-                    seen += 1;
-                }
+        for (served, kind) in HeroKind::ALL.into_iter().enumerate().skip(1) {
+            let left = HeroKind::COUNT - served;
+            for seed in 1..20 {
+                let offers = roll_recruitment_offers(seed, 1, HeroKind::ALL[0], &fusion);
+                assert_eq!(offers.len(), left.min(HERO_OFFER_COUNT));
+                assert!(
+                    offers
+                        .iter()
+                        .all(|offer| offer.kind != HeroKind::ALL[0] && !fusion.has(offer.kind))
+                );
             }
+            fusion.record_absorbed(kind);
         }
-        assert!(seen > 0);
+        // when everybody has served, neither a level nor a fruit calls anybody
+        let mut app = recruitment_app(40);
+        app.insert_resource(fusion);
+        app.update();
+        assert!(app.world().resource::<HeroState>().root.is_none());
+        assert!(!app.world().resource::<GameSession>().paused);
+    }
+
+    fn offered(app: &App) -> Vec<HeroOffer> {
+        app.world().resource::<HeroState>().offers.clone()
+    }
+
+    #[test]
+    fn whoever_has_the_command_can_keep_it_and_the_call_is_not_lost() {
+        let mut app = recruitment_app(10);
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.update();
+        let first = offered(&app);
+        let button = app.world_mut().spawn((StayButton, kit::Tap(true))).id();
+        app.update();
+        app.world_mut().despawn(button);
+        assert_eq!(
+            app.world().resource::<SelectedHero>().kind,
+            HeroKind::StormSavant
+        );
+        let progress = app.world().resource::<RecruitmentProgress>();
+        assert_eq!((progress.fruit_count, progress.claimed_milestones), (1, 1));
+        assert!(progress.pending.is_none());
+        assert!(app.world().resource::<HeroState>().root.is_none());
+        app.update();
+        assert!(!app.world().resource::<GameSession>().paused);
+
+        // V calls the same three, and sends them away again
+        let press_v = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyV);
+            app.update();
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .reset_all();
+        };
+        for _ in 0..2 {
+            app.world_mut()
+                .resource_mut::<RecruitmentProgress>()
+                .requested = true;
+            app.update();
+            assert_eq!(offered(&app), first);
+            press_v(&mut app);
+            assert!(app.world().resource::<HeroState>().root.is_none());
+            assert_eq!(app.world().resource::<RecruitmentProgress>().fruit_count, 1);
+        }
+        // the next level brings others
+        app.world_mut().resource_mut::<GameSession>().level = 20;
+        app.update();
+        assert_ne!(offered(&app), first);
+        take(&mut app);
+        let progress = app.world().resource::<RecruitmentProgress>();
+        assert_eq!(progress.fruit_count, 1, "the fruit is still there");
+        assert_eq!(progress.claimed_milestones, 0b11);
+    }
+
+    #[test]
+    fn the_first_commander_has_to_be_chosen() {
+        let mut app = recruitment_app(1);
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, open_hero_selector.before(handle_hero_choice));
+        app.world_mut().resource_mut::<SelectedHero>().locked = false;
+        app.update();
+        app.world_mut().spawn((StayButton, kit::Tap(true)));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyV);
+        app.update();
+        assert!(app.world().resource::<HeroState>().root.is_some());
     }
 
     #[test]

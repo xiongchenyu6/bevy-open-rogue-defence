@@ -142,6 +142,8 @@ pub enum DraftAction {
     Refresh,
     Abandon,
     Later,
+    /// Nothing is given up; the hand comes back.
+    Back,
 }
 
 #[derive(Component)]

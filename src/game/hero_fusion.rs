@@ -37,14 +37,15 @@ impl HeroFusion {
             .count()
             .saturating_sub(1)
     }
-    pub fn starting_skill(&self, kind: HeroKind) -> Option<super::SkillId> {
-        self.starting_skills[kind.index()]
-    }
     pub fn has(&self, kind: HeroKind) -> bool {
         self.absorbed[kind.index()]
     }
     pub fn count(&self) -> usize {
         self.absorbed.iter().filter(|owned| **owned).count()
+    }
+    /// Somebody is left who has not yet served.
+    pub fn somebody_left(&self, current: HeroKind) -> bool {
+        self.kinds(current).count() < HeroKind::COUNT
     }
     pub fn kinds(&self, current: HeroKind) -> impl Iterator<Item = HeroKind> + '_ {
         HeroKind::ALL
@@ -333,12 +334,6 @@ mod tests {
         assert_eq!(fusion.count(), 1);
         assert_eq!(fusion.kinds(HeroKind::StoneWarden).count(), 1);
         assert_eq!(fusion.kinds(HeroKind::StormSavant).count(), 2);
-        fusion.register_starting_skill(HeroKind::StoneWarden, super::super::SkillId(4));
-        fusion.register_starting_skill(HeroKind::StoneWarden, super::super::SkillId(5));
-        assert_eq!(
-            fusion.starting_skill(HeroKind::StoneWarden),
-            Some(super::super::SkillId(4))
-        );
     }
     #[test]
     fn echoes_rotate_at_fixed_cadence_without_multiplying_with_collection_size() {
@@ -382,12 +377,6 @@ mod tests {
         fusion.register_starting_skill(HeroKind::GroveArtificer, super::super::SkillId(17));
         assert_eq!(fusion.skill_capacity(), 7);
         fusion.record_absorbed(HeroKind::GroveArtificer);
-        fusion.register_starting_skill(HeroKind::StormSavant, super::super::SkillId(12));
-        assert_eq!(fusion.skill_capacity(), 7);
-        assert_eq!(
-            fusion.starting_skill(HeroKind::StormSavant),
-            Some(super::super::SkillId(0))
-        );
         fusion.register_starting_skill(HeroKind::FrostOracle, super::super::SkillId(2));
         assert_eq!(fusion.skill_capacity(), 8);
     }

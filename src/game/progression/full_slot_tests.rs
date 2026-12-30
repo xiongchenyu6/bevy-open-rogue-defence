@@ -29,6 +29,17 @@ fn full_bar(seed: u64, capped: bool) -> App {
     app
 }
 
+/// The skills of a hand that are not in the bar.
+fn new_ones(choices: &[DraftChoice], build: &PlayerBuild) -> Vec<SkillId> {
+    choices
+        .iter()
+        .filter_map(|choice| match choice {
+            DraftChoice::Skill(skill) if build.skill_rank(*skill) == 0 => Some(*skill),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn full_slot_normal_g_can_offer_unlearned_unlocked_skill() {
     let mut replacements = 0;
@@ -37,23 +48,7 @@ fn full_slot_normal_g_can_offer_unlearned_unlocked_skill() {
         tests::tap_g(&mut app);
         let draft = app.world().resource::<DraftState>();
         assert_eq!(draft.kind, Some(DraftKind::Skill));
-        let count = draft
-            .choices
-            .iter()
-            .filter(|choice| matches!(choice, DraftChoice::ReplaceSkill { .. }))
-            .count();
-        assert!(count <= 3);
-        let new_ids: Vec<_> = draft
-            .choices
-            .iter()
-            .filter_map(|c| {
-                if let DraftChoice::ReplaceSkill { new, .. } = c {
-                    Some(*new)
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let new_ids = new_ones(&draft.choices, app.world().resource::<PlayerBuild>());
         assert_eq!(
             new_ids
                 .iter()
@@ -62,14 +57,12 @@ fn full_slot_normal_g_can_offer_unlearned_unlocked_skill() {
                 .len(),
             new_ids.len()
         );
-        for choice in &draft.choices {
-            if let DraftChoice::ReplaceSkill { old, new } = choice {
-                assert!(app.world().resource::<PlayerBuild>().skill_rank(*old) > 0);
-                assert_eq!(app.world().resource::<PlayerBuild>().skill_rank(*new), 0);
-                assert!(matches!(new.definition().rarity, Rarity::Sr | Rarity::Ssr));
-            }
-        }
-        replacements += count;
+        assert!(
+            new_ids
+                .iter()
+                .all(|new| matches!(new.definition().rarity, Rarity::Sr | Rarity::Ssr))
+        );
+        replacements += new_ids.len();
     }
     println!("FULL_SLOT_NORMAL_G seeds=128 replacements={replacements}");
     assert!(
@@ -86,37 +79,33 @@ fn full_slot_normal_g_with_capped_owned_skills_still_opens_distinct_swaps() {
     println!("FULL_SLOT_CAPPED choices={:?}", draft.choices);
     assert_eq!(draft.kind, Some(DraftKind::Skill));
     assert_eq!(draft.choices.len(), 3);
-    assert!(
-        draft
-            .choices
-            .iter()
-            .all(|c| matches!(c, DraftChoice::ReplaceSkill { .. }))
-    );
-    assert!(matches!(draft.choices[0], DraftChoice::ReplaceSkill { .. }));
+    let build = app.world().resource::<PlayerBuild>();
+    assert_eq!(new_ones(&draft.choices, build).len(), 3);
 }
 
-fn swap_hand() -> (App, usize, SkillId, SkillId) {
+/// A hand with a new skill in it for which there is no room, and its place.
+fn swap_hand() -> (App, usize, SkillId) {
     for seed in 0..128 {
         let mut app = full_bar(seed, false);
         tests::tap_g(&mut app);
-        let found = app
-            .world()
-            .resource::<DraftState>()
-            .choices
-            .iter()
-            .enumerate()
-            .find_map(|(i, c)| {
-                if let DraftChoice::ReplaceSkill { old, new } = c {
-                    Some((i, *old, *new))
-                } else {
-                    None
-                }
-            });
-        if let Some((i, old, new)) = found {
-            return (app, i, old, new);
+        let choices = &app.world().resource::<DraftState>().choices;
+        let new = new_ones(choices, app.world().resource::<PlayerBuild>());
+        if let Some(new) = new.first() {
+            let place = choices.iter().position(|c| *c == DraftChoice::Skill(*new));
+            return (app, place.unwrap(), *new);
         }
     }
     panic!("no normal-G replacement across128seeds");
+}
+
+/// The page that asks which skill goes, after the new one was taken.
+fn asked() -> (App, SkillId) {
+    let (mut app, i, new) = swap_hand();
+    // the third skill has grown least, the first one most
+    let mut build = app.world_mut().resource_mut::<PlayerBuild>();
+    build.skills[..6].copy_from_slice(&[5, 3, 1, 2, 4, 4]);
+    tests::press_choice(&mut app, i);
+    (app, new)
 }
 fn stats(app: &App) -> (f32, f32, f32, u8, u8, f32) {
     let b = app.world().resource::<PlayerBuild>();
@@ -130,8 +119,42 @@ fn stats(app: &App) -> (f32, f32, f32, u8, u8, f32) {
     )
 }
 #[test]
+fn a_full_bar_asks_which_skill_goes_and_the_weakest_come_first() {
+    let (mut app, new) = asked();
+    let draft = app.world().resource::<DraftState>();
+    assert!(draft.root.is_some());
+    assert_eq!(draft.kind, Some(DraftKind::Skill));
+    let build = app.world().resource::<PlayerBuild>();
+    let ranks: Vec<_> = draft
+        .choices
+        .iter()
+        .map(|choice| match choice {
+            DraftChoice::ReplaceSkill { old, new: wanted } if *wanted == new => {
+                build.skill_rank(*old)
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(ranks, [1, 2, 3, 4, 4, 5]);
+    // nothing has gone yet, and he can think better of it
+    let hand = draft.before.clone();
+    let back = app
+        .world_mut()
+        .query::<(Entity, &DraftActionButton)>()
+        .iter(app.world())
+        .find(|(_, action)| action.0 == DraftAction::Back)
+        .unwrap()
+        .0;
+    tests::tap(&mut app, back);
+    let draft = app.world().resource::<DraftState>();
+    assert_eq!(draft.choices, hand);
+    assert!(draft.before.is_empty() && draft.root.is_some());
+    assert_eq!(active_skill_slots(app.world().resource::<PlayerBuild>()), 6);
+}
+#[test]
 fn full_slot_paid_ui_swap_resets_the_rank_and_leaves_the_rest_alone() {
-    let (mut app, i, old, new) = swap_hand();
+    let (mut app, new) = asked();
+    let old = SkillId(2);
     assert_eq!(app.world().resource::<GameSession>().gold, 0);
     assert_eq!(app.world().resource::<GameSession>().skill_points, 0);
     assert_eq!(app.world().resource::<SkillEconomy>().paid_draws, 1);
@@ -141,7 +164,7 @@ fn full_slot_paid_ui_swap_resets_the_rank_and_leaves_the_rest_alone() {
     );
     let before = stats(&app);
     app.world_mut().resource_mut::<SkillEvolution>().tiers[usize::from(old.0)] = 2;
-    tests::press_choice(&mut app, i);
+    tests::press_choice(&mut app, 0);
     assert_eq!(app.world().resource::<PlayerBuild>().skill_rank(old), 0);
     assert_eq!(app.world().resource::<PlayerBuild>().skill_rank(new), 1);
     assert_eq!(active_skill_slots(app.world().resource::<PlayerBuild>()), 6);
@@ -159,7 +182,7 @@ fn full_slot_paid_ui_swap_resets_the_rank_and_leaves_the_rest_alone() {
 }
 #[test]
 fn full_slot_swap_later_preserves_the_same_paid_hand() {
-    let (mut app, _, _, _) = swap_hand();
+    let (mut app, _, _) = swap_hand();
     let choices = app.world().resource::<DraftState>().choices.clone();
     let entity = app
         .world_mut()
@@ -178,14 +201,14 @@ fn full_slot_swap_later_preserves_the_same_paid_hand() {
 #[test]
 fn full_slot_swap_commit_rechecks_unlock_full_bar_and_new_ownership() {
     for invalid in 0..3 {
-        let (mut app, i, old, new) = swap_hand();
+        let (mut app, new) = asked();
         match invalid {
             0 => app.world_mut().resource_mut::<GameSession>().level = 2,
-            1 => app.world_mut().resource_mut::<PlayerBuild>().skills[usize::from(old.0)] = 0,
+            1 => app.world_mut().resource_mut::<PlayerBuild>().skills[2] = 0,
             _ => app.world_mut().resource_mut::<PlayerBuild>().skills[usize::from(new.0)] = 1,
         }
         let ranks = app.world().resource::<PlayerBuild>().skills;
-        tests::press_choice(&mut app, i);
+        tests::press_choice(&mut app, 0);
         assert_eq!(app.world().resource::<PlayerBuild>().skills, ranks);
         assert!(app.world().resource::<DraftState>().root.is_some());
         assert_eq!(
@@ -241,16 +264,13 @@ fn full_slot_sampler_seed_replay_stage_gates_and_last_upgrades_are_optional() {
                 }
                 let mut ids = std::collections::HashSet::new();
                 let mut hand_ur = 0;
-                for choice in &a {
-                    if let DraftChoice::ReplaceSkill { old, new } = choice {
-                        assert!(build.skill_rank(*old) > 0);
-                        assert!(ids.insert(new.0));
-                        assert!(replacement_skill_available(*new, level, elapsed, &build));
-                        swaps += 1;
-                        if new.definition().rarity == Rarity::Ur {
-                            hand_ur += 1;
-                            ur += 1;
-                        }
+                for new in new_ones(&a, &build) {
+                    assert!(ids.insert(new.0));
+                    assert!(replacement_skill_available(new, level, elapsed, &build));
+                    swaps += 1;
+                    if new.definition().rarity == Rarity::Ur {
+                        hand_ur += 1;
+                        ur += 1;
                     }
                 }
                 assert!(hand_ur <= 1);
@@ -292,8 +312,13 @@ fn full_slot_native_seed_catalog_uses_actual_sampler() {
                 &mut DraftAntiDrought::default(),
                 6,
             );
-            if choices.iter().any(|c|matches!(c,DraftChoice::ReplaceSkill{new,..} if new.definition().rarity==rarity)) {
-                println!("FULL_SLOT_NATIVE_SEED rarity={rarity:?} seed={seed}");found=true;break;
+            if new_ones(&choices, &build)
+                .iter()
+                .any(|new| new.definition().rarity == rarity)
+            {
+                println!("FULL_SLOT_NATIVE_SEED rarity={rarity:?} seed={seed}");
+                found = true;
+                break;
             }
         }
         assert!(found);
@@ -318,7 +343,7 @@ fn full_slot_ordinary_sky_seed_catalog_uses_actual_sampler() {
             6,
         );
         if choices.contains(&DraftChoice::Skill(SkillId(24)))
-            && choices.iter().all(|c| matches!(c, DraftChoice::Skill(_)))
+            && new_ones(&choices, &build).is_empty()
         {
             println!("FULL_SLOT_ORDINARY_SEED seed={seed} choices={choices:?}");
             found = true;

@@ -7,8 +7,10 @@ use crate::game::{
     controller_input::ControllerDisabled,
     kit::{self, Arrive, Asleep, Fact, Frame, Hint, Press, Raise, Shape, Worth, words},
     localization::{bond_card_name, bond_name, skill_name},
+    settings,
     skill_details::{self, Book},
-    skill_evolution, ur_evolution,
+    skill_evolution::{self, SkillEvolution},
+    ur_evolution,
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 use std::borrow::Cow;
@@ -23,6 +25,9 @@ pub(super) struct TakeButton;
 
 /// Opens the table for the cards in `draft`; [`deal`] lays them on it.
 pub(super) fn open(commands: &mut Commands, draft: &mut DraftState) {
+    if let Some(old) = draft.root.take() {
+        commands.entity(old).despawn();
+    }
     let root = commands
         .spawn((DraftRoot, Name::new("Draft"), kit::veil(150)))
         .id();
@@ -69,11 +74,17 @@ pub(super) struct Teller<'w> {
     book: Book<'w>,
     session: Res<'w, GameSession>,
     draft: Res<'w, DraftState>,
+    evolution: Res<'w, SkillEvolution>,
 }
 
 impl Teller<'_> {
     fn pick(&self, en: &'static str, zh: &'static str) -> &'static str {
         self.book.language.pick(en, zh)
+    }
+
+    /// The cards are what he has, and one of them goes.
+    fn gives_up(&self) -> bool {
+        !self.draft.before.is_empty()
     }
 
     fn heading(&self) -> String {
@@ -86,9 +97,10 @@ impl Teller<'_> {
             );
         }
         match self.draft.kind {
+            Some(DraftKind::Bond) if self.gives_up() => self.pick("Give up a bond", "舍弃一组羁绊"),
             Some(DraftKind::Bond) => self.pick("Draw a bond", "抽取羁绊"),
-            Some(DraftKind::BondReplacement) => self.pick("Give up a bond", "舍弃一组羁绊"),
             Some(DraftKind::Encounter) => self.pick("A stranger at the gate", "城门来客"),
+            _ if self.gives_up() => self.pick("Give up a skill", "舍弃一个技能"),
             _ => self.pick("Learn a skill", "学习技能"),
         }
         .into()
@@ -97,17 +109,25 @@ impl Teller<'_> {
     /// One line under the heading where the cards alone do not explain what is asked.
     fn question(&self) -> Option<String> {
         let language = *self.book.language;
-        let new = self.draft.pending_bond_replacement?;
-        Some(if language.is_chinese() {
-            format!(
+        let chinese = language.is_chinese();
+        Some(match self.draft.choices.first()? {
+            DraftChoice::ReplaceBond { new, .. } if chinese => format!(
                 "手中已有七组羁绊。为「{}」舍弃其中一组，其卡片与效果随之失去。",
-                bond_card_name(language, new)
-            )
-        } else {
-            format!(
+                bond_card_name(language, *new)
+            ),
+            DraftChoice::ReplaceBond { new, .. } => format!(
                 "You hold seven bonds. One of them has to go, with all its cards, to make room for {}.",
-                bond_card_name(language, new)
-            )
+                bond_card_name(language, *new)
+            ),
+            DraftChoice::ReplaceSkill { new, .. } if chinese => format!(
+                "技能位已满。为「{}」舍弃其中一个，其等级随之失去。",
+                skill_name(language, *new)
+            ),
+            DraftChoice::ReplaceSkill { new, .. } => format!(
+                "Every place is taken. One skill has to go, with its ranks, to make room for {}.",
+                skill_name(language, *new)
+            ),
+            _ => return None,
         })
     }
 
@@ -130,14 +150,19 @@ impl Teller<'_> {
         match choice {
             DraftChoice::Skill(skill) => {
                 let rank = build.skill_rank(skill);
+                let full = super::active_skill_slots(build) >= self.evolution.skill_capacity();
                 Offer {
                     picture: skill.definition().id.into(),
                     title: skill_name(language, skill),
-                    kind: if rank == 0 {
-                        self.pick("New skill", "新技能").into()
-                    } else {
+                    kind: if rank > 0 {
                         rank_words(language, rank + 1)
+                    } else if full {
+                        self.pick("New: another skill has to go", "新技能：需舍弃一个技能")
+                            .into()
+                    } else {
+                        self.pick("New skill", "新技能").into()
                     },
+                    ousts: rank == 0 && full,
                     marks: marks(rank, 1, skill.definition().max_rank),
                     text: skill_details::sentence(language, skill).into(),
                     facts: self.book.facts(skill, rank, build),
@@ -168,22 +193,18 @@ impl Teller<'_> {
                     .into(),
                 ..blank
             },
-            DraftChoice::ReplaceSkill { old, new } => {
-                let mut without = build.clone();
-                without.skills[usize::from(old.0)] = 0;
+            DraftChoice::ReplaceSkill { old, .. } => {
+                let rank = build.skill_rank(old);
+                let path = self.evolution.paths[usize::from(old.0)];
                 Offer {
-                    picture: new.definition().id.into(),
-                    title: skill_name(language, new),
-                    kind: format!(
-                        "{}{}",
-                        self.pick("Replaces ", "取代："),
-                        skill_name(language, old)
+                    picture: old.definition().id.into(),
+                    rarity: old.definition().rarity,
+                    title: path.map_or_else(
+                        || skill_name(language, old),
+                        |path| ur_evolution::name(language, old, path).into(),
                     ),
-                    ousts: true,
-                    marks: marks(0, 1, new.definition().max_rank),
-                    text: skill_details::sentence(language, new).into(),
-                    facts: self.book.facts(new, 0, &without),
-                    hint: self.book.footnote(new, 0),
+                    marks: marks(rank, 0, old.definition().max_rank),
+                    hint: self.book.telling(old, rank),
                     ..blank
                 }
             }
@@ -212,8 +233,9 @@ impl Teller<'_> {
                     ..blank
                 }
             }
-            DraftChoice::ReplaceBond(family) => Offer {
+            DraftChoice::ReplaceBond { old: family, .. } => Offer {
                 picture: family.definition().id.into(),
+                rarity: Rarity::R,
                 title: bond_name(language, family),
                 marks: family
                     .definition()
@@ -337,6 +359,8 @@ enum Lie {
     Across,
     /// only picture, title and marks; for more than four cards
     Small,
+    /// the same side by side in rows; for all skills he has
+    Rows,
 }
 
 pub(super) fn deal(
@@ -370,6 +394,7 @@ pub(super) fn deal(
         .map(|choice| teller.offer(*choice))
         .collect();
     let lie = match *shape {
+        _ if offers.len() > 7 => Lie::Rows,
         _ if offers.len() > 4 => Lie::Small,
         // the pictures of a hand are equally large, and make room when one card has much to say
         Shape::Wide if offers.iter().any(|offer| offer.lines() > 7) => Lie::Upright(82),
@@ -392,6 +417,14 @@ pub(super) fn deal(
         .entity(root)
         .despawn_children()
         .with_children(|table| {
+            // on a monitor the button of the battle can be pressed, on a phone the cards cover it
+            if *shape != Shape::Wide {
+                table
+                    .spawn(kit::at(auto(), px(10), px(10), auto()))
+                    .with_children(|corner| {
+                        settings::medal(corner, *teller.book.language, shape.pick(0.0, 38.0, 44.0));
+                    });
+            }
             let size = shape.pick(34.0, 24.0, 27.0);
             table
                 .spawn(Node {
@@ -422,32 +455,44 @@ pub(super) fn deal(
                         ));
                     }
                 });
-            table
-                .spawn(Node {
-                    flex_direction: if *shape == Shape::Tall && lie == Lie::Across {
-                        FlexDirection::Column
-                    } else {
-                        FlexDirection::Row
-                    },
-                    flex_wrap: if lie == Lie::Small {
-                        FlexWrap::Wrap
-                    } else {
-                        FlexWrap::NoWrap
-                    },
-                    justify_content: JustifyContent::Center,
-                    column_gap: px(shape.pick(24.0, 10.0, 10.0)),
-                    row_gap: px(10),
-                    margin: UiRect::vertical(px(shape.pick(18.0, 8.0, 14.0))),
-                    // the cards of a phone are parts of this width
-                    width: shape.pick(auto(), percent(98), percent(98)),
-                    max_width: percent(98),
-                    ..default()
-                })
-                .with_children(|row| {
-                    for (index, offer) in offers.iter().enumerate() {
-                        card(row, offer, index, *shape, lie, keys, again);
-                    }
-                });
+            let mut row = table.spawn(Node {
+                flex_direction: if *shape == Shape::Tall && lie == Lie::Across {
+                    FlexDirection::Column
+                } else {
+                    FlexDirection::Row
+                },
+                flex_wrap: if matches!(lie, Lie::Small | Lie::Rows) {
+                    FlexWrap::Wrap
+                } else {
+                    FlexWrap::NoWrap
+                },
+                justify_content: JustifyContent::Center,
+                column_gap: px(shape.pick(24.0, 10.0, 10.0)),
+                row_gap: px(10),
+                margin: UiRect::vertical(px(shape.pick(18.0, 8.0, 14.0))),
+                // the cards of a phone are parts of this width
+                width: shape.pick(auto(), percent(98), percent(98)),
+                max_width: percent(98),
+                ..default()
+            });
+            row.with_children(|row| {
+                for (index, offer) in offers.iter().enumerate() {
+                    card(row, offer, index, *shape, lie, keys, again);
+                }
+            });
+            if lie == Lie::Rows {
+                row.insert(kit::Scroll::default())
+                    .entry::<Node>()
+                    .and_modify(|mut node| {
+                        node.overflow = Overflow::scroll_y();
+                        node.min_height = px(0);
+                        node.row_gap = px(6);
+                        node.column_gap = px(8);
+                        // a card that is held up and the numbers under the last row stay whole
+                        node.padding = UiRect::vertical(px(12));
+                        node.margin = UiRect::ZERO;
+                    });
+            }
             table
                 .spawn(Node {
                     flex_wrap: FlexWrap::Wrap,
@@ -476,17 +521,15 @@ fn choices(row: &mut ChildSpawnerCommands, teller: &Teller, shape: Shape, touch:
         if action == DraftAction::Refresh && teller.session.skill_rerolls == 0 {
             row.commands().entity(button).insert(Asleep);
         }
-        if action == DraftAction::Later {
+        if matches!(action, DraftAction::Later | DraftAction::Back) {
             row.commands().entity(button).insert(kit::Back);
         }
     };
     let zh = teller.book.language.is_chinese();
     let kind = teller.draft.kind;
     let left = teller.session.skill_rerolls;
-    if !matches!(
-        kind,
-        Some(DraftKind::BondReplacement | DraftKind::Encounter)
-    ) {
+    let gives_up = teller.gives_up();
+    if !gives_up && kind != Some(DraftKind::Encounter) {
         let label = teller.pick("Other cards", "换一批");
         action(
             DraftAction::Refresh,
@@ -499,7 +542,7 @@ fn choices(row: &mut ChildSpawnerCommands, teller: &Teller, shape: Shape, touch:
             },
         );
     }
-    if kind != Some(DraftKind::Encounter) {
+    if !gives_up && kind != Some(DraftKind::Encounter) {
         let label = teller.pick("Take none", "全部放弃");
         action(
             DraftAction::Abandon,
@@ -511,21 +554,38 @@ fn choices(row: &mut ChildSpawnerCommands, teller: &Teller, shape: Shape, touch:
             ),
         );
     }
-    let label = teller.pick("Later", "稍后");
-    action(
-        DraftAction::Later,
-        label.into(),
-        label,
-        teller.pick(
-            "Back into battle. The cards wait for you, already paid.",
-            "返回战场。这手牌会保留，无需再次付费。",
-        ),
-    );
+    if gives_up {
+        let label = teller.pick("Back", "返回");
+        action(
+            DraftAction::Back,
+            label.into(),
+            label,
+            teller.pick(
+                "To the cards on the table. Nothing is given up.",
+                "回到刚才的手牌，不舍弃任何东西。",
+            ),
+        );
+    } else {
+        let label = teller.pick("Later", "稍后");
+        action(
+            DraftAction::Later,
+            label.into(),
+            label,
+            teller.pick(
+                "Back into battle. The cards wait for you, already paid.",
+                "返回战场。这手牌会保留，无需再次付费。",
+            ),
+        );
+    }
     if touch {
         let take = kit::button(
             row,
             Press::Gold,
-            teller.pick("Take", "选取"),
+            if gives_up {
+                teller.pick("Give up", "舍弃")
+            } else {
+                teller.pick("Take", "选取")
+            },
             None,
             Node {
                 min_width: px(shape.pick(180.0, 150.0, 130.0)),
@@ -559,6 +619,11 @@ fn card(
             (percent(23.5), px(92)),
             (percent(47), px(92)),
         ),
+        Lie::Rows => shape.pick(
+            (px(182), px(78)),
+            (percent(19), px(62)),
+            (percent(48.5), px(62)),
+        ),
     };
     let mut card = row.spawn((
         kit::Raise::default(),
@@ -575,6 +640,7 @@ fn card(
                 Lie::Upright(_) => 20,
                 Lie::Across => 15,
                 Lie::Small => 12,
+                Lie::Rows => shape.pick(12, 9, 9),
             })),
             ..default()
         },
@@ -627,7 +693,12 @@ fn card(
                 shape == Shape::Tall,
             );
         }
-        Lie::Small if shape != Shape::Wide => {
+        Lie::Small | Lie::Rows if lie == Lie::Rows || shape != Shape::Wide => {
+            let (picture, size) = if lie == Lie::Small || shape == Shape::Wide {
+                (50.0, 15.0)
+            } else {
+                (40.0, 13.0)
+            };
             card.spawn(Node {
                 width: percent(100),
                 height: percent(100),
@@ -636,7 +707,7 @@ fn card(
             .with_children(|head| {
                 kit::tile(
                     head,
-                    50.0,
+                    picture,
                     offer.picture.clone(),
                     (Worth(offer.rarity), Pickable::IGNORE),
                 );
@@ -644,10 +715,10 @@ fn card(
                     flex_shrink: 1.0,
                     ..kit::column(4.0)
                 })
-                .with_children(|words| name(words, offer, 15.0, Justify::Left));
+                .with_children(|words| name(words, offer, size, Justify::Left));
             });
         }
-        Lie::Small => {
+        Lie::Small | Lie::Rows => {
             kit::tile(
                 card,
                 92.0,
@@ -657,7 +728,7 @@ fn card(
             name(card, offer, 17.0, Justify::Center);
         }
     });
-    if keys {
+    if keys && index < kit::NUMBERS.len() {
         card.with_children(|card| kit::number_key(card, index + 1));
     }
 }

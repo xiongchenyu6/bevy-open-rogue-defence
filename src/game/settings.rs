@@ -154,6 +154,10 @@ fn input(
         keyboard.clear();
         return;
     }
+    // the guide lies over this page and leads back to it
+    if guide.as_ref().is_some_and(|guide| guide.guide) {
+        return;
+    }
     // while the files of the gate come in, nothing stands there that could be paused
     if readiness.is_some_and(|gate| !gate.ready) && !menu.0 {
         return;
@@ -162,8 +166,7 @@ fn input(
         .as_deref_mut()
         .is_some_and(|wish| std::mem::take(&mut wish.0));
     if !state.open {
-        let blocked = guide.as_ref().is_some_and(|guide| guide.guide);
-        if !blocked && (wished || opens.iter().any(|tap| tap.0)) {
+        if wished || opens.iter().any(|tap| tap.0) {
             state.begin(&mut session);
             keyboard.clear();
         }
@@ -185,7 +188,6 @@ fn input(
     match wanted {
         Do::Back => state.finish(&mut session),
         Do::Guide => {
-            state.finish(&mut session);
             if let Some(guide) = &mut guide {
                 guide.guide = true;
             }
@@ -314,7 +316,8 @@ fn lay(
     pages: Query<Entity, With<Page>>,
     mut drawn: Local<Option<Face>>,
 ) {
-    let face = around.state.open.then(|| around.face());
+    let reads = around.guide.as_ref().is_some_and(|guide| guide.guide);
+    let face = (around.state.open && !reads).then(|| around.face());
     if *drawn == face && pages.is_empty() == face.is_none() {
         return;
     }
@@ -737,6 +740,22 @@ mod tests {
         assert_eq!(held(&app), (true, true));
         tap(&mut app, Do::Back);
         assert_eq!(held(&app), (false, true));
+    }
+
+    #[test]
+    fn the_guide_leads_back_to_this_page() {
+        let mut app = page();
+        app.init_resource::<OnboardingState>();
+        wish(&mut app);
+        tap(&mut app, Do::Guide);
+        assert!(app.world().resource::<OnboardingState>().guide);
+        press(&mut app, KeyCode::Escape);
+        assert_eq!(held(&app), (true, true), "the key belongs to the guide");
+        app.world_mut().resource_mut::<OnboardingState>().guide = false;
+        app.update();
+        assert_eq!(held(&app), (true, true));
+        press(&mut app, KeyCode::Escape);
+        assert_eq!(held(&app), (false, false));
     }
 
     #[test]

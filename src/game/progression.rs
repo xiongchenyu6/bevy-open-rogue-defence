@@ -308,9 +308,6 @@ fn request_bond_draft(
         continuation.enabled = false;
         return;
     }
-    if session.elapsed < FIRST_FREE_BOND_AT {
-        return;
-    }
     draft.turn_to(DraftKind::Bond);
     if draft.kind.is_some() {
         if economy.pending_payment.is_none() {
@@ -431,7 +428,6 @@ fn open_draft(
     session.paused = true;
     draft.choices = choices;
     draft.kind = Some(kind);
-    draft.pending_bond_replacement = None;
     draft::open(commands, draft);
 }
 
@@ -512,22 +508,7 @@ fn pick_skill_choices(
     drought.skill_missed_preference = !choices
         .iter()
         .any(|skill| tags_match_preference(skill.definition().tags, selected, build));
-    let old = if slots_full && choices.iter().any(|id| build.skill_rank(*id) == 0) {
-        let owned: Vec<_> = (0..SKILLS.len())
-            .map(|index| SkillId(index as u8))
-            .filter(|id| build.skill_rank(*id) > 0)
-            .collect();
-        Some(owned[rng.next_u32() as usize % owned.len()])
-    } else {
-        None
-    };
-    choices
-        .into_iter()
-        .map(|new| match old {
-            Some(old) if build.skill_rank(new) == 0 => DraftChoice::ReplaceSkill { old, new },
-            _ => DraftChoice::Skill(new),
-        })
-        .collect()
+    choices.into_iter().map(DraftChoice::Skill).collect()
 }
 
 fn late_skill_choices(
@@ -981,9 +962,7 @@ fn handle_draft_actions(
     };
     match button.0 {
         DraftAction::Refresh => {
-            if session.skill_rerolls == 0
-                || matches!(kind, DraftKind::BondReplacement | DraftKind::Encounter)
-            {
+            if session.skill_rerolls == 0 {
                 return;
             }
             let choices = match kind {
@@ -999,7 +978,7 @@ fn handle_draft_actions(
                 DraftKind::Bond => {
                     pick_bond_choices_at(&mut rng, &build, &selected, &mut drought, None, &session)
                 }
-                DraftKind::BondReplacement | DraftKind::Encounter => return,
+                DraftKind::Encounter => return,
             };
             let choices = if kind == DraftKind::Skill {
                 late_skill_choices(choices, &build, &evolution, &mut rng)
@@ -1011,9 +990,6 @@ fn handle_draft_actions(
             }
             session.skill_rerolls -= 1;
             draft.choices = choices;
-            if let Some(root) = draft.root.take() {
-                commands.entity(root).despawn();
-            }
             draft::open(&mut commands, &mut draft);
         }
         DraftAction::Abandon => {
@@ -1036,6 +1012,10 @@ fn handle_draft_actions(
                 commands.entity(root).despawn();
             }
             session.paused = false;
+        }
+        DraftAction::Back => {
+            draft.choices = std::mem::take(&mut draft.before);
+            draft::open(&mut commands, &mut draft);
         }
     }
 }
@@ -1106,10 +1086,12 @@ fn choose(
             if skill_economy.pending_payment.is_none() {
                 return;
             }
-            // New skills at a full bar require an explicit old → new replacement card.
             if build.skill_rank(skill) == 0
                 && active_skill_slots(build) >= evolution.skill_capacity()
             {
+                let oust = |old| DraftChoice::ReplaceSkill { old, new: skill };
+                let owned = weakest_first(build, evolution);
+                give_up(owned.into_iter().map(oust).collect(), commands, draft);
                 return;
             }
             raise_skill(skill, build);
@@ -1155,30 +1137,31 @@ fn choose(
                 return;
             }
             if build.bond(card.family()) == 0 && build.active_bond_count() >= BOND_SLOT_LIMIT {
-                begin_bond_replacement(card, commands, session, build, draft);
+                let families = BondId::ALL
+                    .into_iter()
+                    .filter(|family| build.bond(*family) > 0 && !build.bond_complete(*family))
+                    .map(|old| DraftChoice::ReplaceBond { old, new: card });
+                give_up(families.collect(), commands, draft);
                 return;
             }
             recruitment.fruit_count = recruitment
                 .fruit_count
                 .saturating_add(apply_bond(card, session, build));
         }
-        DraftChoice::ReplaceBond(family) => {
-            let Some(card) = draft.pending_bond_replacement else {
-                return;
-            };
+        DraftChoice::ReplaceBond { old, new } => {
             if bond_economy.pending_payment.is_none()
-                || draft.kind != Some(DraftKind::BondReplacement)
-                || build.bond(family) == 0
-                || build.bond_complete(family)
-                || !bond_card_available(card, build)
-                || !bond_stage_available(card, session)
-                || build.bond(card.family()) > 0
+                || draft.kind != Some(DraftKind::Bond)
+                || build.bond(old) == 0
+                || build.bond_complete(old)
+                || !bond_card_available(new, build)
+                || !bond_stage_available(new, session)
+                || build.bond(new.family()) > 0
             {
                 return;
             }
             recruitment.fruit_count = recruitment
                 .fruit_count
-                .saturating_add(replace_bond(family, card, session, build));
+                .saturating_add(replace_bond(old, new, session, build));
         }
         DraftChoice::Encounter(event) => {
             if draft.kind != Some(DraftKind::Encounter)
@@ -1194,7 +1177,7 @@ fn choose(
         {
             Some(DraftKind::Skill)
         }
-        Some(DraftKind::Bond | DraftKind::BondReplacement)
+        Some(DraftKind::Bond)
             if bond_economy.free_draw_available
                 || session.wood >= bond_cost(session, encounters) =>
         {
@@ -1223,39 +1206,39 @@ fn clear_draft(
     }
     match draft.kind {
         Some(DraftKind::Skill) => skill_economy.pending_payment = None,
-        Some(DraftKind::Bond | DraftKind::BondReplacement) => bond_economy.pending_payment = None,
+        Some(DraftKind::Bond) => bond_economy.pending_payment = None,
         Some(DraftKind::Encounter) | None => {}
     }
     draft.choices.clear();
+    draft.before.clear();
     draft.kind = None;
-    draft.pending_bond_replacement = None;
     session.paused = false;
 }
 
-fn begin_bond_replacement(
-    new_bond: BondCardId,
-    commands: &mut Commands,
-    session: &mut GameSession,
-    build: &PlayerBuild,
-    draft: &mut DraftState,
-) {
-    let choices: Vec<DraftChoice> = BondId::ALL
-        .into_iter()
-        .filter(|bond| build.bond(*bond) > 0 && !build.bond_complete(*bond))
-        .take(BOND_SLOT_LIMIT)
-        .map(DraftChoice::ReplaceBond)
+/// The card he took has no room: he is asked what goes for it.
+fn give_up(what: Vec<DraftChoice>, commands: &mut Commands, draft: &mut DraftState) {
+    if !what.is_empty() {
+        draft.before = std::mem::replace(&mut draft.choices, what);
+        draft::open(commands, draft);
+    }
+}
+
+/// The skills he has; those he would miss least come first.
+fn weakest_first(build: &PlayerBuild, evolution: &SkillEvolution) -> Vec<SkillId> {
+    let mut owned: Vec<_> = (0..SKILLS.len())
+        .map(|index| SkillId(index as u8))
+        .filter(|skill| build.skill_rank(*skill) > 0)
         .collect();
-    if choices.is_empty() {
-        return;
-    }
-    if let Some(root) = draft.root.take() {
-        commands.entity(root).despawn();
-    }
-    session.paused = true;
-    draft.choices = choices;
-    draft.kind = Some(DraftKind::BondReplacement);
-    draft.pending_bond_replacement = Some(new_bond);
-    draft::open(commands, draft);
+    owned.sort_by_key(|skill| {
+        let index = usize::from(skill.0);
+        (
+            evolution.paths[index].is_some(),
+            evolution.tiers[index],
+            build.skill_rank(*skill),
+            skill.definition().rarity.index(),
+        )
+    });
+    owned
 }
 
 fn replace_bond(
@@ -1485,7 +1468,7 @@ mod tests {
         install_test_bond_draft(
             &mut app,
             vec![DraftChoice::Bond(card)],
-            None,
+            Vec::new(),
             BondDrawPayment::Free,
         );
         app.world_mut()
@@ -1513,7 +1496,7 @@ mod tests {
         install_test_bond_draft(
             &mut app,
             vec![DraftChoice::Bond(card)],
-            None,
+            Vec::new(),
             BondDrawPayment::Free,
         );
         press_first_choice(&mut app);
@@ -1750,7 +1733,7 @@ mod tests {
     fn install_test_bond_draft(
         app: &mut App,
         choices: Vec<DraftChoice>,
-        replacement: Option<BondCardId>,
+        before: Vec<DraftChoice>,
         payment: BondDrawPayment,
     ) {
         let root = app.world_mut().spawn(DraftRoot).id();
@@ -1762,6 +1745,7 @@ mod tests {
             DraftAction::Refresh,
             DraftAction::Abandon,
             DraftAction::Later,
+            DraftAction::Back,
         ] {
             let button = app
                 .world_mut()
@@ -1773,12 +1757,8 @@ mod tests {
             let mut draft = app.world_mut().resource_mut::<DraftState>();
             draft.choices = choices;
             draft.root = Some(root);
-            draft.kind = Some(if replacement.is_some() {
-                DraftKind::BondReplacement
-            } else {
-                DraftKind::Bond
-            });
-            draft.pending_bond_replacement = replacement;
+            draft.kind = Some(DraftKind::Bond);
+            draft.before = before;
         }
         app.world_mut()
             .resource_mut::<BondEconomy>()
@@ -2339,7 +2319,7 @@ mod tests {
         install_test_bond_draft(
             &mut app,
             vec![DraftChoice::Bond(BondCardId::AgilityTraining)],
-            None,
+            Vec::new(),
             BondDrawPayment::Free,
         );
         let before = app.world().resource::<PlayerBuild>().owned_bond_cards;
@@ -2379,8 +2359,8 @@ mod tests {
         assert_eq!(app.world().resource::<GameSession>().bond_draws, 0);
     }
 
-    #[test]
-    fn replacement_later_preserves_payment_and_only_removes_selected_family() {
+    /// Seven families are begun, and a card of an eighth one is on the table; what goes for it?
+    fn seven_and_one_more() -> App {
         let mut app = test_app();
         {
             let mut session = app.world_mut().resource_mut::<GameSession>();
@@ -2397,17 +2377,19 @@ mod tests {
         }
         install_test_bond_draft(
             &mut app,
-            vec![DraftChoice::ReplaceBond(BondId::Ascension)],
-            Some(BondCardId::JudgeBrush),
+            vec![DraftChoice::ReplaceBond {
+                old: BondId::Ascension,
+                new: BondCardId::JudgeBrush,
+            }],
+            vec![DraftChoice::Bond(BondCardId::JudgeBrush)],
             BondDrawPayment::Wood(10),
         );
-        press_action(&mut app, DraftAction::Later);
-        tap_f(&mut app);
-        assert_eq!(app.world().resource::<GameSession>().wood, 90);
-        assert_eq!(
-            app.world().resource::<BondEconomy>().pending_payment,
-            Some(BondDrawPayment::Wood(10))
-        );
+        app
+    }
+
+    #[test]
+    fn a_family_goes_with_its_cards_and_nothing_else_does() {
+        let mut app = seven_and_one_more();
         press_choice(&mut app, 0);
         let build = app.world().resource::<PlayerBuild>();
         assert_eq!(build.bond(BondId::Ascension), 0);
@@ -2417,34 +2399,38 @@ mod tests {
     }
 
     #[test]
-    fn abandoning_replacement_preserves_owned_cards_and_grants_refresh() {
-        let mut app = test_app();
-        app.world_mut()
-            .resource_mut::<PlayerBuild>()
-            .owned_bond_cards[BondCardId::DivineMight.index()] = true;
-        let before = app.world().resource::<PlayerBuild>().owned_bond_cards;
-        let rerolls = app.world().resource::<GameSession>().skill_rerolls;
-        install_test_bond_draft(
-            &mut app,
-            vec![DraftChoice::ReplaceBond(BondId::Ascension)],
-            Some(BondCardId::JudgeBrush),
-            BondDrawPayment::Free,
-        );
-        press_action(&mut app, DraftAction::Abandon);
+    fn whoever_gives_nothing_up_gets_the_hand_back_and_it_stays_paid() {
+        let mut app = seven_and_one_more();
+        let owned = app.world().resource::<PlayerBuild>().owned_bond_cards;
+        press_action(&mut app, DraftAction::Back);
+        let draft = app.world().resource::<DraftState>();
+        assert_eq!(draft.choices, [DraftChoice::Bond(BondCardId::JudgeBrush)]);
+        assert!(draft.before.is_empty() && draft.root.is_some());
         assert_eq!(
             app.world().resource::<PlayerBuild>().owned_bond_cards,
-            before
+            owned
         );
+        assert!(app.world().resource::<GameSession>().paused);
+        // the hand can be put off as any other
+        press_action(&mut app, DraftAction::Later);
+        tap_f(&mut app);
+        assert_eq!(app.world().resource::<GameSession>().wood, 90);
         assert_eq!(
-            app.world().resource::<GameSession>().skill_rerolls,
-            rerolls + 1
+            app.world().resource::<BondEconomy>().pending_payment,
+            Some(BondDrawPayment::Wood(10))
         );
-        assert!(
-            app.world()
-                .resource::<DraftState>()
-                .pending_bond_replacement
-                .is_none()
-        );
+    }
+
+    #[test]
+    fn a_bond_can_be_drawn_as_soon_as_there_is_wood_for_it() {
+        let mut app = test_app();
+        {
+            let mut session = app.world_mut().resource_mut::<GameSession>();
+            (session.elapsed, session.wood) = (0.5, 10);
+        }
+        tap_f(&mut app);
+        assert!(app.world().resource::<DraftState>().root.is_some());
+        assert_eq!(app.world().resource::<GameSession>().wood, 0);
     }
 
     #[test]
@@ -2537,6 +2523,24 @@ mod tests {
     }
 
     #[test]
+    fn whoever_has_the_wood_draws_before_the_first_gift_and_still_gets_it() {
+        let mut app = bond_app(1.0, 10);
+        tap_f(&mut app);
+        assert_eq!(app.world().resource::<GameSession>().wood, 0);
+        assert_eq!(
+            app.world().resource::<BondEconomy>().pending_payment,
+            Some(BondDrawPayment::Wood(10))
+        );
+        take_first(&mut app);
+        app.world_mut().resource_mut::<GameSession>().elapsed = FIRST_FREE_BOND_AT;
+        app.update();
+        assert_eq!(
+            app.world().resource::<BondEconomy>().pending_payment,
+            Some(BondDrawPayment::Free)
+        );
+    }
+
+    #[test]
     fn the_first_bonds_open_by_themselves_and_pending_actions_never_double_charge() {
         let mut app = test_app();
         {
@@ -2548,7 +2552,6 @@ mod tests {
             .resource_mut::<SkillEconomy>()
             .first_free_granted = true;
         app.update();
-        tap_f(&mut app);
         assert!(app.world().resource::<DraftState>().kind.is_none());
         assert!(!app.world().resource::<BondEconomy>().free_draw_available);
 
@@ -2684,12 +2687,6 @@ mod tests {
             assert_eq!(app.world().resource::<SkillEvolution>().tiers[6], 2);
             previous = Some(kind);
         }
-        assert_eq!(
-            app.world()
-                .resource::<HeroFusion>()
-                .starting_skill(HeroKind::StormSavant),
-            Some(SkillId(0))
-        );
     }
     #[test]
     fn full_skill_bar_rolls_unique_new_skills_alongside_owned_upgrades() {
@@ -2709,15 +2706,12 @@ mod tests {
             assert_eq!(choices.len(), 3);
             let mut new_ids = Vec::new();
             for choice in choices {
-                match choice {
-                    DraftChoice::Skill(skill) => assert!(build.skill_rank(skill) > 0),
-                    DraftChoice::ReplaceSkill { old, new } => {
-                        assert!(build.skill_rank(old) > 0);
-                        assert_eq!(build.skill_rank(new), 0);
-                        assert!(!new_ids.contains(&new));
-                        new_ids.push(new);
-                    }
-                    _ => panic!("unexpected ordinary sampler choice"),
+                let DraftChoice::Skill(skill) = choice else {
+                    panic!("unexpected ordinary sampler choice");
+                };
+                if build.skill_rank(skill) == 0 {
+                    assert!(!new_ids.contains(&skill));
+                    new_ids.push(skill);
                 }
             }
             replacements += new_ids.len();

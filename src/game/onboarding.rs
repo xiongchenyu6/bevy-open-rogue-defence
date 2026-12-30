@@ -219,8 +219,6 @@ pub struct OnboardingState {
     now: Option<Now>,
     rest: f32,
     walked: f32,
-    /// whether the battle stood still before the page was opened
-    held: Option<bool>,
 }
 
 impl Default for OnboardingState {
@@ -231,7 +229,6 @@ impl Default for OnboardingState {
             now: None,
             rest: REST,
             walked: 0.0,
-            held: None,
         }
     }
 }
@@ -621,24 +618,18 @@ struct Guide;
 
 fn listen(
     mut state: ResMut<OnboardingState>,
-    mut session: ResMut<GameSession>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     buttons: Query<&Tap, With<Guide>>,
 ) {
     if !state.guide {
         return;
     }
-    if state.held.is_none() {
-        state.held = Some(session.paused);
-    }
-    session.paused = true;
     let done = keys.any_just_pressed([KeyCode::Escape, KeyCode::Enter, KeyCode::Space])
         || buttons.iter().any(|tap| tap.0);
     // the page takes every key, so that none of them does something behind it
     keys.clear();
     if done {
         state.guide = false;
-        session.paused = state.held.take().unwrap_or(false);
     }
 }
 
@@ -891,22 +882,17 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_holds_the_battle_takes_the_keys_and_gives_both_back() {
-        for before in [false, true] {
-            let mut app = app();
-            app.world_mut().resource_mut::<GameSession>().paused = before;
-            app.world_mut().resource_mut::<OnboardingState>().guide = true;
-            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.press(KeyCode::KeyG);
-            app.update();
-            assert!(app.world().resource::<GameSession>().paused);
-            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            assert!(!keys.just_pressed(KeyCode::KeyG));
-            keys.press(KeyCode::Escape);
-            app.update();
-            assert_eq!(app.world().resource::<GameSession>().paused, before);
-            assert!(!app.world().resource::<OnboardingState>().guide);
-        }
+    fn the_guide_takes_the_keys_and_gives_them_back() {
+        let mut app = app();
+        app.world_mut().resource_mut::<OnboardingState>().guide = true;
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyG);
+        app.update();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        assert!(!keys.just_pressed(KeyCode::KeyG));
+        keys.press(KeyCode::Escape);
+        app.update();
+        assert!(!app.world().resource::<OnboardingState>().guide);
     }
 
     #[test]

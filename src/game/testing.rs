@@ -173,8 +173,8 @@ mod screens {
     use super::*;
     use crate::game::{
         BondCardId, BondId, ControlScheme, DraftChoice, DraftKind, DraftState, EncounterId,
-        EncounterState, GameLanguage, GameSession, PlayerBuild, RecruitmentProgress, SkillEconomy,
-        SkillId, SpawnDirector, UrEvolutionPath,
+        EncounterState, GameLanguage, GameSession, HeroKind, PlayerBuild, RecruitmentProgress,
+        SkillEconomy, SkillId, SpawnDirector, UrEvolutionPath,
         kit::{Shape, bench},
         market::test_stock,
         progression::BondEconomy,
@@ -254,6 +254,9 @@ mod screens {
         }
     }
 
+    /// So many skills are seen at once when one of them has to go; more of them can be scrolled.
+    const SEEN: usize = 14;
+
     /// Everything a hand can hold, as many as lie side by side, and the rank its skills have already.
     fn hands() -> Vec<(DraftKind, u8, Vec<DraftChoice>)> {
         let skills: Vec<_> = (0..SkillId::COUNT).map(|id| SkillId(id as u8)).collect();
@@ -265,10 +268,6 @@ mod screens {
             for rank in [0, 1, 4] {
                 hands.push((DraftKind::Skill, rank, hand(&DraftChoice::Skill)));
             }
-            // the skill with the longest name goes
-            let old = SkillId(6);
-            let ousted = hand(&|new| DraftChoice::ReplaceSkill { old, new });
-            hands.push((DraftKind::Skill, 0, ousted));
             let grown = hand(&|skill| DraftChoice::Evolution { skill, tier: 2 });
             hands.push((DraftKind::Skill, 5, grown));
         }
@@ -281,8 +280,21 @@ mod screens {
             hands.push((DraftKind::Bond, 1, hand));
         }
         for seven in BondId::ALL.chunks(7) {
-            let hand = seven.iter().map(|family| DraftChoice::ReplaceBond(*family));
-            hands.push((DraftKind::BondReplacement, 1, hand.collect()));
+            let new = BondCardId::ALL[0];
+            let hand = seven
+                .iter()
+                .map(|old| DraftChoice::ReplaceBond { old: *old, new });
+            hands.push((DraftKind::Bond, 1, hand.collect()));
+        }
+        // a bar has room for six skills, and for one more with every commander
+        for owned in [6, 7, 8, SEEN, 6 + HeroKind::COUNT - 1] {
+            for some in skills.chunks(owned) {
+                let new = SkillId(6);
+                let hand = some
+                    .iter()
+                    .map(|old| DraftChoice::ReplaceSkill { old: *old, new });
+                hands.push((DraftKind::Skill, 3, hand.collect()));
+            }
         }
         for three in EncounterId::ALL.chunks(3) {
             let hand = three.iter().map(|event| DraftChoice::Encounter(*event));
@@ -302,26 +314,54 @@ mod screens {
                 let mut build = world.resource_mut::<PlayerBuild>();
                 build.skills.fill(0);
                 for choice in &choices {
-                    if let DraftChoice::Skill(skill) | DraftChoice::Evolution { skill, .. } = choice
+                    if let DraftChoice::Skill(skill)
+                    | DraftChoice::Evolution { skill, .. }
+                    | DraftChoice::ReplaceSkill { old: skill, .. } = choice
                     {
                         build.skills[usize::from(skill.0)] = rank;
                     }
                 }
                 let mut draft = world.resource_mut::<DraftState>();
                 draft.kind = Some(kind);
+                draft.before = match choices[0] {
+                    DraftChoice::ReplaceSkill { new, .. } => vec![DraftChoice::Skill(new)],
+                    DraftChoice::ReplaceBond { new, .. } => vec![DraftChoice::Bond(new)],
+                    _ => Vec::new(),
+                };
+                let count = choices.len();
                 draft.choices = choices;
-                draft.pending_bond_replacement =
-                    (kind == DraftKind::BondReplacement).then_some(BondCardId::ALL[0]);
                 // the cards are laid out again
                 app.insert_resource(language);
                 for _ in 0..3 {
                     app.update();
                 }
                 faults.extend(bench::faults(app));
+                let seen = (1..=count).filter(|card| whole(app, &format!("Card {card}")));
+                let seen = seen.count();
+                if seen < count.min(SEEN) {
+                    faults.push(format!("{seen} of {count} cards are seen"));
+                }
             }
             faults
         });
         assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// It lies in the window with all its sides.
+    fn whole(app: &mut App, named: &str) -> bool {
+        let world = app.world_mut();
+        let window = world.query::<&Window>().single(world).unwrap().size();
+        world
+            .query::<(&Name, &ComputedNode, &UiGlobalTransform)>()
+            .iter(world)
+            .filter(|(name, ..)| name.as_str() == named)
+            .any(|(_, node, at)| {
+                let (from, to) = (
+                    at.translation - node.size / 2.0,
+                    at.translation + node.size / 2.0,
+                );
+                from.min_element() >= 0.0 && to.x <= window.x && to.y <= window.y
+            })
     }
 
     #[test]
@@ -365,6 +405,51 @@ mod screens {
             }
         }
         faults.into_iter().collect()
+    }
+
+    /// Cards and commanders have no way back into the battle, but the pause page has one out of it.
+    #[test]
+    fn cards_and_commanders_can_be_paused() {
+        let mut app = late();
+        let paused = |app: &App| app.world().resource::<GameSession>().paused;
+        press(&mut app, KeyCode::KeyG);
+        for (window, button) in [
+            (bench::WINDOWS[0], "Battle pause"),
+            (bench::WINDOWS[2], "Settings open"),
+            (bench::WINDOWS[4], "Settings open"),
+        ] {
+            resize(&mut app, window);
+            bench::settle(&mut app);
+            for by_key in [true, false] {
+                if by_key {
+                    press(&mut app, KeyCode::Escape);
+                } else {
+                    click(&mut app, button);
+                }
+                app.update();
+                assert!(bench::shows(&mut app, "Settings"), "{window} {by_key}");
+                press(&mut app, KeyCode::Escape);
+                app.update();
+                assert!(!bench::shows(&mut app, "Settings"));
+                assert!(bench::shows(&mut app, "Draft") && paused(&app));
+            }
+        }
+        resize(&mut app, bench::WINDOWS[0]);
+        bench::settle(&mut app);
+        click(&mut app, "Later");
+        app.update();
+        press(&mut app, KeyCode::KeyV);
+        app.update();
+        assert!(bench::shows(&mut app, "Commander recruitment"));
+        press(&mut app, KeyCode::Escape);
+        app.update();
+        assert!(bench::shows(&mut app, "Settings"));
+        press(&mut app, KeyCode::Escape);
+        app.update();
+        assert!(bench::shows(&mut app, "Commander recruitment") && paused(&app));
+        press(&mut app, KeyCode::KeyV);
+        app.update();
+        assert!(!bench::shows(&mut app, "Commander recruitment") && !paused(&app));
     }
 
     #[test]

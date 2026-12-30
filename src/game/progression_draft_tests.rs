@@ -21,9 +21,9 @@ fn skill_hands_do_not_guarantee_the_highest_rank_or_a_fixed_first_slot() {
         );
         assert_eq!(choices.len(), 3);
         assert!(choices.iter().all(|choice| match choice {
-            DraftChoice::Skill(skill) => build.skill_rank(*skill) > 0,
-            DraftChoice::ReplaceSkill { old, new } =>
-                build.skill_rank(*old) > 0 && replacement_skill_available(*new, 30, 600.0, &build),
+            DraftChoice::Skill(skill) =>
+                build.skill_rank(*skill) > 0
+                    || replacement_skill_available(*skill, 30, 600.0, &build),
             _ => false,
         }));
         missed_highest += usize::from(!choices.contains(&DraftChoice::Skill(SkillId(0))));
@@ -85,8 +85,14 @@ fn ur_replacements_compete_in_the_weighted_full_bar_pool() {
             &mut DraftAntiDrought::default(),
             6,
         );
-        ur_hands+=usize::from(choices.iter().any(|c|matches!(c,DraftChoice::ReplaceSkill{new,..} if new.definition().rarity==Rarity::Ur)));
-        sr_hands+=usize::from(choices.iter().any(|c|matches!(c,DraftChoice::ReplaceSkill{new,..} if new.definition().rarity==Rarity::Sr)));
+        let brings = |rarity| {
+            choices.iter().any(|choice| {
+                matches!(choice, DraftChoice::Skill(new)
+                    if build.skill_rank(*new) == 0 && new.definition().rarity == rarity)
+            })
+        };
+        ur_hands += usize::from(brings(Rarity::Ur));
+        sr_hands += usize::from(brings(Rarity::Sr));
     }
     assert!(
         ur_hands > 0 && ur_hands < sr_hands,
@@ -106,7 +112,7 @@ fn ur_replacements_compete_in_the_weighted_full_bar_pool() {
     assert!(
         choices
             .iter()
-            .all(|c| matches!(c, DraftChoice::ReplaceSkill { .. }))
+            .all(|c| matches!(c, DraftChoice::Skill(new) if build.skill_rank(*new) == 0))
     );
 }
 
@@ -139,11 +145,11 @@ fn final_full_bar_hands_never_combine_owned_ur_upgrades_and_new_ur_replacements(
         for choice in choices {
             match choice {
                 DraftChoice::Skill(skill) if skill.definition().rarity == Rarity::Ur => {
-                    upgraded_ur += 1;
-                    ur_cards += 1;
-                }
-                DraftChoice::ReplaceSkill { new, .. } if new.definition().rarity == Rarity::Ur => {
-                    replaced_ur += 1;
+                    if build.skill_rank(skill) > 0 {
+                        upgraded_ur += 1;
+                    } else {
+                        replaced_ur += 1;
+                    }
                     ur_cards += 1;
                 }
                 _ => {}
